@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -191,24 +192,44 @@ const stopLead = "BUDDY: mail reached you as this turn ended, so the Stop hook k
 // not inferring busy (D-016): the mark is withheld because the hook itself
 // is continuing the turn.
 //
+// AND THE OWED-MAIL LINE (D-242, owedLine): a session that holds a claim, has
+// exchanged mail with a live peer and has no wait that can still wake it is
+// told so, between stopLead and the mail in a held turn (its bytes off the
+// drain's room), or in a turn held for it alone after the idle mark. Same
+// guard: never on stop_hook_active.
+//
 // CONSIDERED AND CUT. Delivering the mail as additionalContext on Stop: the
 // documentation says the conversation continues for that too, but whether it
 // sets stop_hook_active on the next Stop is unmeasured, and the loop guard
 // rests on it; `decision: block` is documented to.
 func stopTurn(st *store.Store, h hookInput, env Env, since, fence time.Time) error {
+	owed := ""
+	if !h.StopHookActive {
+		owed = owedLine(h.SessionID, nowOf(env), st)
+	}
+	return stopTurnOwed(st, h, env, since, fence, owed)
+}
+
+// stopTurnOwed is stopTurn with its owed-mail line already judged: stopBoth's
+// fallback, when the fleet's transaction never began, passes the line it read
+// over BOTH ledgers, so a fleet wait still silences it (Fable cross-check:
+// re-judged on the home alone, a pending `buddy fleet wait --for-mail` was
+// ignored and the turn held).
+func stopTurnOwed(st *store.Store, h hookInput, env Env, since, fence time.Time, owed string) error {
 	label := ""
 	if si, known, err := st.SessionByID(h.SessionID); err == nil && known {
 		label = si.Label
 	}
 	now := nowOf(env)
 	var deliverErr error
-	_, err := st.StopTurn(h.SessionID, label, since, fence, !h.StopHookActive, func(msgs []store.InboxMsg) ([]int64, error) {
-		shown := beatDrain(msgs, len(stopLead), now)
+	out, err := st.StopTurn(h.SessionID, label, since, fence, !h.StopHookActive, func(msgs []store.InboxMsg) ([]int64, error) {
+		shown := beatDrain(msgs, len(stopLead)+len(owed), now)
 		if len(shown) == 0 {
 			return nil, nil
 		}
 		var b strings.Builder
 		b.WriteString(stopLead)
+		b.WriteString(owed)
 		ids := writeInbox(&b, shown, now)
 		enc, err := json.Marshal(map[string]any{"decision": "block", "reason": b.String()})
 		if err == nil {
@@ -226,7 +247,111 @@ func stopTurn(st *store.Store, h hookInput, env Env, since, fence time.Time) err
 		// next msg names the wake, rather than leave no idle mark at all.
 		_ = st.MarkIdle(h.SessionID, since, fence)
 	}
+	if err == nil && out == store.StopIdle && owed != "" {
+		holdOwed(env, owed)
+	}
 	return err
+}
+
+// owedHint is the Stop's owed-mail line (D-242), ahead of any mail in a held
+// turn's reason, or the whole reason of a turn held for it alone. %s is the
+// wait verb: `buddy wait`, or `buddy fleet wait` when only the fleet owes.
+// It names no peer, label or count, so nothing in it is untrusted.
+const owedHint = "BUDDY: you hold a claim and a live peer has exchanged mail with you this session, but no wait is declared, so a reply sent while you rest wakes nothing. Arm `%[1]s --for-mail --block` under run_in_background (`%[1]s --until 2h` if idle on purpose; nothing if a background job will wake you), then end the turn (D-242).\n"
+
+// owedLine is owedHint for a session on st alone, or "" when it is not owed
+// mail or a wait can still wake it. Its Stop's fence is StopTurn's: the line
+// is printed only on an outcome that admitted the turn.
+//
+// WHY AT THE STOP AND HOLDING THE TURN (the operator's word, 2026-11-21
+// ~05:45Z, on design #2050). Stop text reaches the model only by continuing
+// the turn: additionalContext on Stop continues it too (D-099's cut), and a
+// systemMessage reaches only the operator. Bounded: never on
+// stop_hook_active (the caller), so at most one step per turn end; any
+// declared wait silences it, `--until 2h` included. CUT: SessionStart (the
+// turn ends long after it), status and who (a view read on demand never
+// reaches a resting session), and the line on msg's result alone, which
+// misses a coordinator that reads a READY and sends nothing: the incident's
+// shape.
+func owedLine(id string, now time.Time, st *store.Store) string {
+	return owedOf(id, now, st, nil).line(true, false)
+}
+
+// owedState is what the owed-mail line rests on, read once before a Stop's
+// transactions: which ledger owes, and whether the line may print at all.
+// The fences are applied after (line): a ledger whose fence refused this
+// Stop (a late predecessor's turn) must not make the line by its own owing
+// (Codex code pass: a fleet registration newer than the turn, with a claim
+// and mail, held a turn the home alone admitted, naming `buddy fleet wait`).
+type owedState struct {
+	home, fleet bool // the ledger owes (OwesMail)
+	// quiet: a read failed or a live wait is declared in EITHER ledger, so
+	// the line never prints. A wait silences whatever the fence: the safe
+	// direction for a view.
+	quiet bool
+}
+
+// owedOf reads both halves (fleet nil for a session on one ledger). Owes are
+// read first; the waits only when something owes. Every read error answers
+// quiet: a hint that cannot be judged is not printed, and the Stop is exactly
+// D-099's (invariant 2's chat-hook register: a view never costs the hook).
+func owedOf(id string, now time.Time, st, fleet *store.Store) owedState {
+	var o owedState
+	var err error
+	if o.home, err = st.OwesMail(id); err != nil {
+		return owedState{quiet: true}
+	}
+	if fleet != nil {
+		if o.fleet, err = fleet.OwesMail(id); err != nil {
+			return owedState{quiet: true}
+		}
+	}
+	if !o.home && !o.fleet {
+		return o
+	}
+	for _, s := range []*store.Store{st, fleet} {
+		if s == nil {
+			continue
+		}
+		if armed, err := s.WaitArmed(id, now); err != nil || armed {
+			return owedState{quiet: true}
+		}
+	}
+	return o
+}
+
+// line is the owed-mail line over the ledgers whose fence admitted this
+// Stop: owed if either admitted ledger owes; `buddy fleet wait` when only the
+// fleet does, since a home mail wait does not wake on fleet mail.
+func (o owedState) line(homeAdmitted, fleetAdmitted bool) string {
+	h, f := o.home && homeAdmitted, o.fleet && fleetAdmitted
+	if o.quiet || (!h && !f) {
+		return ""
+	}
+	if !h {
+		return fmt.Sprintf(owedHint, "buddy fleet wait")
+	}
+	return fmt.Sprintf(owedHint, "buddy wait")
+}
+
+// reserve is the bytes a Stop's drain leaves for the line before the fences
+// say which form prints: the longer form whenever any form can.
+func (o owedState) reserve() int {
+	if o.quiet || (!o.home && !o.fleet) {
+		return 0
+	}
+	return len(fmt.Sprintf(owedHint, "buddy fleet wait"))
+}
+
+// holdOwed holds a turn that took no mail for owedHint alone: the idle mark
+// is already written, exactly as without it, and the held step's first tool
+// call's beat retracts it (a msg in between names a wake: one redundant short
+// turn, D-208's accepted cost). A failed write is dropped: the session rests
+// as it would have, which is the failure a hint may cost.
+func holdOwed(env Env, line string) {
+	if enc, err := json.Marshal(map[string]any{"decision": "block", "reason": line}); err == nil {
+		_, _ = env.Stdout.Write(append(enc, '\n'))
+	}
 }
 
 // resampleFootprint is busy's read of the transcript before it answers the

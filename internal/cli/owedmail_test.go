@@ -1,0 +1,512 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/JsizzleR/buddy-system/internal/store"
+)
+
+// D-242: the Stop hook's owed-mail hint. bravo is the session judged, alpha
+// its live peer. Each silence has its positive control: the first case, the
+// same fixture with every ingredient present, holds the turn.
+
+func TestStopHoldsOnceForOwedMail(t *testing.T) {
+	hint := fmt.Sprintf(owedHint, "buddy wait")
+	claimB := func(t *testing.T, f *fixture) {
+		t.Helper()
+		if _, errw, code := f.run(t, f.wtB, "", "claim", "item", "--session", "sess-b", "--desc", "d", "--scope", "pkg"); code != 0 {
+			t.Fatal(errw)
+		}
+	}
+	fromA := func(t *testing.T, f *fixture, body string) {
+		t.Helper()
+		f.asSession("sess-a", func() {
+			if _, errw, code := f.run(t, f.repo, "", "msg", "bravo", body); code != 0 {
+				t.Fatal(errw)
+			}
+		})
+	}
+	// toA is bravo writing to alpha (its READY), then the beat that would
+	// follow, so nothing of bravo's own is queued at its Stop.
+	toA := func(t *testing.T, f *fixture) {
+		t.Helper()
+		f.asSession("sess-b", func() {
+			if _, errw, code := f.run(t, f.wtB, "", "msg", "alpha", "READY"); code != 0 {
+				t.Fatal(errw)
+			}
+		})
+	}
+	waitB := func(t *testing.T, f *fixture, args ...string) {
+		t.Helper()
+		f.asSession("sess-b", func() {
+			if _, errw, code := f.run(t, f.wtB, "", append([]string{"wait"}, args...)...); code != 0 {
+				t.Fatal(errw)
+			}
+		})
+	}
+	cases := []struct {
+		name   string
+		setup  func(t *testing.T, f *fixture)
+		active bool // stop_hook_active
+		// want: "" nothing printed; "hint" the hint alone; "mail" the
+		// hint between stopLead and the mail; "mail-only" mail, no hint.
+		want string
+		idle bool // the roster reports bravo idle afterwards
+	}{
+		// The incident's shape and the positive control for every silence
+		// below: a claim, a READY sent, no wait. Held for the hint alone,
+		// and the idle mark is written exactly as without it.
+		{"claim, a READY sent, no wait", func(t *testing.T, f *fixture) { claimB(t, f); toA(t, f) }, false, "hint", true},
+		{"claim, a ruling received and drained, no wait", func(t *testing.T, f *fixture) {
+			claimB(t, f)
+			fromA(t, f, "GO")
+			f.run(t, f.wtB, hookJSON("sess-b", f.wtB, "Bash", ""), "beat")
+		}, false, "hint", true},
+		// Mail queued at the Stop: ONE document, the line between stopLead
+		// and the inbox block, no second step.
+		{"claim, mail queued at the Stop", func(t *testing.T, f *fixture) { claimB(t, f); fromA(t, f, "take the router bundle") }, false, "mail", false},
+		// Never twice in a row.
+		{"already continued once", func(t *testing.T, f *fixture) { claimB(t, f); toA(t, f) }, true, "", true},
+		// Any declared wait silences it.
+		{"a timer declared", func(t *testing.T, f *fixture) { claimB(t, f); toA(t, f); waitB(t, f, "--until", "2h") }, false, "", true},
+		{"a mail wait declared", func(t *testing.T, f *fixture) { claimB(t, f); toA(t, f); waitB(t, f, "--for-mail", "--until", "2h") }, false, "", true},
+		// A mail wait that LANDED is spent (D-208): the mail is handed over
+		// and the line says to arm another.
+		{"a mail wait landed by the mail queued now", func(t *testing.T, f *fixture) {
+			claimB(t, f)
+			toA(t, f)
+			waitB(t, f, "--for-mail", "--until", "2h")
+			fromA(t, f, "LANDED")
+		}, false, "mail", false},
+		{"no claim held", func(t *testing.T, f *fixture) { toA(t, f) }, false, "", true},
+		{"no mail exchanged", claimB, false, "", true},
+		{"the peer said bye", func(t *testing.T, f *fixture) {
+			claimB(t, f)
+			toA(t, f)
+			if _, errw, code := f.run(t, f.repo, hookJSON("sess-a", f.repo, "", ""), "bye"); code != 0 {
+				t.Fatal(errw)
+			}
+		}, false, "", true},
+		{"mail queued but no claim", func(t *testing.T, f *fixture) { fromA(t, f, "hello") }, false, "mail-only", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			boundedParallel(t)
+			f := newFixture(t)
+			f.initAndHello(t)
+			tc.setup(t, f)
+			out, errw, code := f.run(t, f.wtB, stopPayload("sess-b", f.wtB, tc.active, ""), "idle")
+			if code != 0 {
+				t.Fatalf("idle: exit %d: %s", code, errw)
+			}
+			reason, blocked := stopBlock(t, out)
+			switch tc.want {
+			case "":
+				if blocked {
+					t.Fatalf("want no hold, got:\n%s", reason)
+				}
+			case "hint":
+				if reason != hint {
+					t.Fatalf("want the hint alone as the reason, got:\n%q", reason)
+				}
+			case "mail":
+				i, j := strings.Index(reason, stopLead), strings.Index(reason, hint)
+				k := strings.Index(reason, "BUDDY MESSAGES")
+				if i != 0 || j != len(stopLead) || k < j+len(hint) {
+					t.Fatalf("want stopLead, then the hint, then the inbox block (%d %d %d):\n%s", i, j, k, reason)
+				}
+			case "mail-only":
+				if !strings.HasPrefix(reason, stopLead) || strings.Contains(reason, "no wait is declared") {
+					t.Fatalf("want the mail without the hint:\n%s", reason)
+				}
+			}
+			row := sessionRow(t, f, "bravo")
+			if got := strings.Contains(row, " idle "); got != tc.idle {
+				t.Fatalf("idle on the roster=%v, want %v:\n  %s", got, tc.idle, row)
+			}
+		})
+	}
+}
+
+// The hint costs the drain its bytes: the room beatDrain leaves for mail
+// shrinks by exactly the line's length, so a held turn's reason stays under
+// the budget a Stop without it keeps (D-099, D-224). Two messages are sized
+// so their lines fill the room a Stop WITHOUT the hint leaves, to the byte:
+// with the hint the second stays queued for the next drain.
+func TestOwedHintComesOffTheDrainRoom(t *testing.T) {
+	boundedParallel(t)
+	f := newFixture(t)
+	f.initAndHello(t)
+	if _, errw, code := f.run(t, f.wtB, "", "claim", "item", "--session", "sess-b", "--desc", "d", "--scope", "pkg"); code != 0 {
+		t.Fatal(errw)
+	}
+	send := func(body string) {
+		f.asSession("sess-a", func() {
+			if _, errw, code := f.run(t, f.repo, "", "msg", "bravo", body); code != 0 {
+				t.Fatal(errw)
+			}
+		})
+	}
+	hint := fmt.Sprintf(owedHint, "buddy wait")
+	without := helloBudget - len(stopLead) - len(inboxHeader)
+	with := without - len(hint)
+	target := min(without, maxDrainBytes) // what boundDrain would also pass
+	if target <= with {
+		t.Fatalf("no window between the two rooms (%d, %d): the budgets moved; resize this test", with, without)
+	}
+	body1 := "ONE" + strings.Repeat("x", 4087) // both bodies under the 4096 cap
+	send(body1)
+	st, err := store.Open(filepath.Join(f.repo, ".git", "buddy.db"), func() time.Time { return f.clock })
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := st.Undelivered("sess-b", "bravo")
+	st.Close()
+	if err != nil || len(q) != 1 {
+		t.Fatalf("one queued message, got %d %v", len(q), err)
+	}
+	line1 := len(inboxLine(q[0], nil, f.clock))
+	overhead := line1 - len(body1)
+	body2 := "TWO" + strings.Repeat("y", target-line1-overhead-3)
+	send(body2)
+	out, errw, code := f.run(t, f.wtB, stopPayload("sess-b", f.wtB, false, ""), "idle")
+	if code != 0 {
+		t.Fatalf("idle: %d %s", code, errw)
+	}
+	reason, blocked := stopBlock(t, out)
+	if !blocked || !strings.Contains(reason, hint) || !strings.Contains(reason, "ONE") {
+		t.Fatalf("want the hint and the first message held:\n%.400s", reason)
+	}
+	if strings.Contains(reason, "TWO") {
+		t.Fatalf("the hint's bytes must come off the drain's room: the second message rode along (%d bytes)", len(reason))
+	}
+	if next, _, _ := f.run(t, f.wtB, hookJSON("sess-b", f.wtB, "Bash", ""), "beat"); !strings.Contains(next, "TWO") {
+		t.Fatalf("the message that did not fit stays queued for the next drain:\n%.300s", next)
+	}
+}
+
+// The line's size as the design (#2050) put it.
+func TestOwedHintFitsTheStopBudget(t *testing.T) {
+	hint := fmt.Sprintf(owedHint, "buddy fleet wait")
+	if n := len(hint); n != 341 {
+		t.Fatalf("the fleet's form is %d bytes; it is 329 plus `fleet ` twice (341)", n)
+	}
+	if n := len(fmt.Sprintf(owedHint, "buddy wait")); n != 329 {
+		t.Fatalf("the hint is %d bytes, design #2050 says 329", n)
+	}
+}
+
+// A session on both ledgers (D-193): owed if either owes, silenced by a live
+// wait in either, and the line names `buddy fleet wait` when only the fleet
+// owes, since a home mail wait would not wake it for fleet mail.
+func TestStopBothOwedMail(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, fe *fleetEnv)
+		want  string // "" none, else the verb the hint names
+		mail  bool   // mail queued too: stopLead, the hint, then the inbox
+		// active is stop_hook_active: never twice in a row, on two ledgers too.
+		active bool
+	}{
+		{"only the fleet owes", func(t *testing.T, fe *fleetEnv) {
+			fe.as(t, "sess-x", fe.repo, "fleet", "claim", "item", "--desc", "d", "--scope", ".buddy/slot/item")
+			fe.as(t, "sess-x", fe.repo, "fleet", "msg", "orc-1", "READY")
+		}, "buddy fleet wait", false, false},
+		{"the home owes", func(t *testing.T, fe *fleetEnv) {
+			fe.as(t, "sess-x", fe.repo, "claim", "item", "--desc", "d", "--scope", "pkg")
+			fe.as(t, "sess-x", fe.repo, "msg", "alpha", "READY")
+		}, "buddy wait", false, false},
+		{"the home owes, home mail queued at the Stop", func(t *testing.T, fe *fleetEnv) {
+			fe.as(t, "sess-x", fe.repo, "claim", "item", "--desc", "d", "--scope", "pkg")
+			fe.as(t, "sess-x", fe.repo, "msg", "alpha", "READY")
+			fe.as(t, "sess-a", fe.repo, "msg", "sess-x", "GO on the next item")
+		}, "buddy wait", true, false},
+		{"the home owes, already continued once", func(t *testing.T, fe *fleetEnv) {
+			fe.as(t, "sess-x", fe.repo, "claim", "item", "--desc", "d", "--scope", "pkg")
+			fe.as(t, "sess-x", fe.repo, "msg", "alpha", "READY")
+		}, "", false, true},
+		{"the fleet owes, a home timer silences it", func(t *testing.T, fe *fleetEnv) {
+			fe.as(t, "sess-x", fe.repo, "fleet", "claim", "item", "--desc", "d", "--scope", ".buddy/slot/item")
+			fe.as(t, "sess-x", fe.repo, "fleet", "msg", "orc-1", "READY")
+			fe.as(t, "sess-x", fe.repo, "wait", "--until", "2h")
+		}, "", false, false},
+		{"the home owes, a fleet mail wait silences it", func(t *testing.T, fe *fleetEnv) {
+			fe.as(t, "sess-x", fe.repo, "claim", "item", "--desc", "d", "--scope", "pkg")
+			fe.as(t, "sess-x", fe.repo, "msg", "alpha", "READY")
+			fe.as(t, "sess-x", fe.repo, "fleet", "wait", "--for-mail", "--until", "2h")
+		}, "", false, false},
+		{"neither owes", func(t *testing.T, fe *fleetEnv) {
+			fe.as(t, "sess-x", fe.repo, "fleet", "msg", "orc-1", "READY")
+		}, "", false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			boundedParallel(t)
+			fe, _ := bothEnv(t)
+			if _, errw, code := fe.hook(t, "hello", "sess-x", fe.repo); code != 0 {
+				t.Fatal(errw)
+			}
+			tc.setup(t, fe)
+			out, errw, code := fe.run(t, fe.repo, stopPayload("sess-x", fe.repo, tc.active, ""), "idle")
+			if code != 0 {
+				t.Fatalf("idle: %d %s", code, errw)
+			}
+			reason, blocked := stopBlock(t, out)
+			if tc.want == "" {
+				if blocked {
+					t.Fatalf("want no hold:\n%s", reason)
+				}
+				return
+			}
+			want := fmt.Sprintf(owedHint, tc.want)
+			if tc.mail {
+				if !strings.HasPrefix(reason, stopLead+want) || !strings.Contains(reason, "GO on the next item") {
+					t.Fatalf("want stopLead, the hint, then the mail:\n%s", reason)
+				}
+				return
+			}
+			if reason != want {
+				t.Fatalf("want the hint naming %q:\n%q", tc.want, reason)
+			}
+		})
+	}
+}
+
+// stopBoth's room loses the line's bytes too: two home messages sized to fill,
+// to the byte, the room a two-ledger Stop WITHOUT the hint leaves; with it the
+// second stays queued.
+func TestStopBothOwedHintComesOffTheDrainRoom(t *testing.T) {
+	boundedParallel(t)
+	fe, _ := bothEnv(t)
+	if _, errw, code := fe.hook(t, "hello", "sess-x", fe.repo); code != 0 {
+		t.Fatal(errw)
+	}
+	if _, errw, code := fe.as(t, "sess-x", fe.repo, "claim", "item", "--desc", "d", "--scope", "pkg"); code != 0 {
+		t.Fatal(errw)
+	}
+	send := func(body string) {
+		if _, errw, code := fe.as(t, "sess-a", fe.repo, "msg", "sess-x", body); code != 0 {
+			t.Fatal(errw)
+		}
+	}
+	hint := fmt.Sprintf(owedHint, "buddy wait")
+	without := helloBudget - len(stopLead) - len(inboxHeader) - fleetLeadMax
+	with := without - len(hint)
+	target := min(without, maxDrainBytes)
+	if target <= with {
+		t.Fatalf("no window between the two rooms (%d, %d): the budgets moved; resize this test", with, without)
+	}
+	body1 := "ONE" + strings.Repeat("x", 4000)
+	send(body1)
+	st, err := store.Open(filepath.Join(fe.repo, ".git", "buddy.db"), func() time.Time { return fe.clock })
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := st.Undelivered("sess-x", "")
+	st.Close()
+	if err != nil || len(q) != 1 {
+		t.Fatalf("one queued message, got %d %v", len(q), err)
+	}
+	line1 := len(inboxLine(q[0], nil, fe.clock))
+	body2 := "TWO" + strings.Repeat("y", target-line1-(line1-len(body1))-3)
+	send(body2)
+	out, errw, code := fe.run(t, fe.repo, stopPayload("sess-x", fe.repo, false, ""), "idle")
+	if code != 0 {
+		t.Fatalf("idle: %d %s", code, errw)
+	}
+	reason, blocked := stopBlock(t, out)
+	if !blocked || !strings.HasPrefix(reason, stopLead+hint) || !strings.Contains(reason, "ONE") {
+		t.Fatalf("want stopLead, the hint and the first message:\n%.500s", reason)
+	}
+	if strings.Contains(reason, "TWO") {
+		t.Fatalf("the hint's bytes must come off stopBoth's room: the second message rode along (%d bytes)", len(reason))
+	}
+}
+
+// The line is printed over the ledgers whose fence ADMITTED the Stop (Codex
+// code pass): a refused ledger's owing never makes it, and a wait anywhere or
+// a read error keeps it quiet.
+func TestOwedLineCountsOnlyAdmittedLedgers(t *testing.T) {
+	home, fleet := fmt.Sprintf(owedHint, "buddy wait"), fmt.Sprintf(owedHint, "buddy fleet wait")
+	cases := []struct {
+		o          owedState
+		hAdm, fAdm bool
+		want       string
+	}{
+		{owedState{home: true}, true, true, home},
+		{owedState{fleet: true}, true, true, fleet},
+		{owedState{home: true, fleet: true}, true, true, home},
+		{owedState{fleet: true}, true, false, ""},                // the fleet refused: its owing does not count
+		{owedState{home: true, fleet: true}, false, true, fleet}, // the home refused: the fleet's form
+		{owedState{home: true}, false, true, ""},
+		{owedState{home: true, quiet: true}, true, true, ""},
+		{owedState{}, true, true, ""},
+	}
+	for i, tc := range cases {
+		if got := tc.o.line(tc.hAdm, tc.fAdm); got != tc.want {
+			t.Errorf("case %d %+v admitted(%v,%v): got %q, want %q", i, tc.o, tc.hAdm, tc.fAdm, got, tc.want)
+		}
+	}
+	if (owedState{home: true}).reserve() != len(fleet) || (owedState{}).reserve() != 0 || (owedState{fleet: true, quiet: true}).reserve() != 0 {
+		t.Fatal("reserve is the longer form whenever a form can print, else 0")
+	}
+}
+
+// End to end: the session's fleet registration is NEWER than the turn the
+// Stop reports (a late predecessor's Stop for the fleet; the home admits it),
+// and only the fleet owes. The fleet's fence refuses, so nothing holds the
+// turn. Control: the same ledgers, a turn after the fleet registration, hold
+// it naming `buddy fleet wait`.
+func TestStopBothRefusedFleetMakesNoOwedLine(t *testing.T) {
+	for _, c := range []struct{ late, mail bool }{{true, false}, {false, false}, {true, true}, {false, true}} {
+		late, mail := c.late, c.mail
+		t.Run(fmt.Sprintf("late=%v,mail=%v", late, mail), func(t *testing.T) {
+			boundedParallel(t)
+			fe, _ := bothEnv(t)
+			t0 := fe.clock
+			delete(fe.env, EnvFleet)
+			fe.hook(t, "hello", "sess-x", fe.repo)
+			fe.env[EnvFleet] = "inv"
+			fe.clock = t0.Add(10 * time.Minute)
+			fe.hook(t, "hello", "sess-x", fe.mkdirPlain(t, "lane"))
+			fe.clock = fe.clock.Add(time.Minute)
+			if _, errw, code := fe.as(t, "sess-x", fe.repo, "fleet", "claim", "item", "--desc", "d", "--scope", ".buddy/slot/item"); code != 0 {
+				t.Fatal(errw)
+			}
+			if _, errw, code := fe.as(t, "sess-x", fe.repo, "fleet", "msg", "orc-1", "READY"); code != 0 {
+				t.Fatal(errw)
+			}
+			if mail {
+				// Home mail the home admits holds the turn either way; the
+				// line inside its document is the fence's question.
+				if _, errw, code := fe.as(t, "sess-a", fe.repo, "msg", "sess-x", "home ruling"); code != 0 {
+					t.Fatal(errw)
+				}
+			}
+			turn := fe.clock
+			if late {
+				turn = t0.Add(5 * time.Minute)
+			}
+			out, errw, code := fe.run(t, fe.repo, stopTranscript(t, fe, "sess-x", turn), "idle")
+			if code != 0 {
+				t.Fatalf("idle: %d %s", code, errw)
+			}
+			reason, blocked := stopBlock(t, out)
+			if mail {
+				hint := fmt.Sprintf(owedHint, "buddy fleet wait")
+				if !strings.Contains(reason, "home ruling") || strings.Contains(reason, hint) == late {
+					t.Fatalf("home mail held; the fleet's line only when its fence admits (late=%v):\n%s", late, reason)
+				}
+				return
+			}
+			if late && blocked {
+				t.Fatalf("the fleet refused this Stop, so its owing must not hold the turn:\n%s", reason)
+			}
+			if !late && reason != fmt.Sprintf(owedHint, "buddy fleet wait") {
+				t.Fatalf("control: an admitted fleet that owes holds the turn naming `buddy fleet wait`:\n%q", reason)
+			}
+		})
+	}
+}
+
+// One ledger: a Stop whose fence refuses it (a turn that ended before this
+// incarnation registered: a late predecessor's Stop) prints no line, however
+// the incarnation owes. Control: the same ledger, a turn after it registered.
+func TestStopRefusedFenceMakesNoOwedLine(t *testing.T) {
+	for _, late := range []bool{true, false} {
+		t.Run(fmt.Sprintf("late=%v", late), func(t *testing.T) {
+			boundedParallel(t)
+			f := newFixture(t)
+			t0 := f.clock
+			f.clock = t0.Add(10 * time.Minute)
+			f.initAndHello(t)
+			f.clock = f.clock.Add(time.Minute)
+			if _, errw, code := f.run(t, f.wtB, "", "claim", "item", "--session", "sess-b", "--desc", "d", "--scope", "pkg"); code != 0 {
+				t.Fatal(errw)
+			}
+			f.asSession("sess-b", func() {
+				if _, errw, code := f.run(t, f.wtB, "", "msg", "alpha", "READY"); code != 0 {
+					t.Fatal(errw)
+				}
+			})
+			turn := f.clock
+			if late {
+				turn = t0.Add(5 * time.Minute)
+			}
+			tr := filepath.Join(t.TempDir(), "b.jsonl")
+			writeLines(t, tr, userRecord(turn.Add(-time.Second), false), reply(turn, 1000))
+			b, _ := json.Marshal(map[string]any{"session_id": "sess-b", "cwd": f.wtB, "hook_event_name": "Stop", "transcript_path": tr})
+			out, errw, code := f.run(t, f.wtB, string(b), "idle")
+			if code != 0 {
+				t.Fatalf("idle: %d %s", code, errw)
+			}
+			reason, blocked := stopBlock(t, out)
+			if late && blocked {
+				t.Fatalf("the fence refused this Stop: no line:\n%s", reason)
+			}
+			if !late && reason != fmt.Sprintf(owedHint, "buddy wait") {
+				t.Fatalf("control: an admitted Stop that owes holds the turn:\n%q", reason)
+			}
+		})
+	}
+}
+
+// stopBoth's fallback (the fleet's transaction never began: its write lock
+// held past busy_timeout) keeps the line it read over BOTH ledgers: a pending
+// fleet mail wait silences the home's owing. Control: no fleet wait, the
+// fallback holds the turn for the home's owing. Each case waits out the
+// fleet's 5 s busy_timeout.
+func TestStopBothContendedFleetKeepsTheTwoLedgerLine(t *testing.T) {
+	for _, fleetWait := range []bool{true, false} {
+		t.Run(fmt.Sprintf("fleetWait=%v", fleetWait), func(t *testing.T) {
+			boundedParallel(t)
+			fe, _ := bothEnv(t)
+			fe.hook(t, "hello", "sess-x", fe.repo)
+			fe.clock = fe.clock.Add(time.Minute)
+			if _, errw, code := fe.as(t, "sess-x", fe.repo, "claim", "item", "--desc", "d", "--scope", "pkg"); code != 0 {
+				t.Fatal(errw)
+			}
+			if _, errw, code := fe.as(t, "sess-x", fe.repo, "msg", "alpha", "READY"); code != 0 {
+				t.Fatal(errw)
+			}
+			if fleetWait {
+				if _, errw, code := fe.as(t, "sess-x", fe.repo, "fleet", "wait", "--for-mail", "--until", "2h"); code != 0 {
+					t.Fatal(errw)
+				}
+			}
+			var out bytes.Buffer
+			env := Env{Stdout: &out, Stderr: io.Discard, Cwd: fe.repo, Now: func() time.Time { return fe.clock },
+				Getenv: func(k string) string { return fe.env[k] }}
+			home, _, err := openRepo(fe.repo, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer home.Close()
+			fst, frc, err := openFleetLedger(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fb := &fleetBeside{st: fst, rc: frc}
+			defer fb.close()
+			release := holdWriteLock(t, filepath.Join(fe.home, ".buddy", "fleets", "inv", "buddy.db"))
+			defer release()
+			if err := stopBoth(home, fb, hookInput{SessionID: "sess-x", Cwd: fe.repo}, env, fe.clock, fe.clock); err != nil {
+				t.Fatal(err)
+			}
+			reason, blocked := stopBlock(t, out.String())
+			if fleetWait && blocked {
+				t.Fatalf("a pending fleet mail wait silences the line, in the fallback too:\n%s", reason)
+			}
+			if !fleetWait && reason != fmt.Sprintf(owedHint, "buddy wait") {
+				t.Fatalf("control: the fallback holds the turn for the home's owing:\n%q", reason)
+			}
+		})
+	}
+}

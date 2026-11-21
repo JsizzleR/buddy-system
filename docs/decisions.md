@@ -6814,6 +6814,8 @@ printing or draining. `agent_type` alone (a `claude --agent` main thread) is
 not the marker. Test: `TestSubagentHelloLeavesTheParentsMailQueued`, with the
 main-thread positive control; the guard removed in a private copy, it failed.
 
+*Amended by D-242:* the same Stop also holds a turn for the owed-mail line, alone or between the lead and the inbox block, under the same `stop_hook_active` guard.
+
 ## D-100 — A scope's backslashes fold before the absolute check; the removal doors can still name a legacy row
 
 2026-10-20. Found by reading during D-096 (`authority add '\handoff-at'`
@@ -16137,6 +16139,8 @@ migration's column shape, which ALTER appends last with the same declaration). C
 no-block step named a bare `wait check`); round 2: 0 raised. Each fold's test was watched to fail
 with the fold reverted (27 mutants across the item, all killed).
 
+*Amended by D-242:* a landed mail wait counts as no wait at the Stop that follows, so a claim holder with a live mail peer is told to declare another.
+
 ## D-209 — A coordinator admits lanes one at a time, each after the last one's first report and a memory check that counts the whole machine; a resume after a crash follows `skills/buddy-fleet/resume.md`; `env-check.sh` WARNs on RAM per session and on user-scope MCP servers that run a command (amends D-144)
 
 2026-11-17 · issue #144 (repo side); lane mem-admit
@@ -17852,3 +17856,31 @@ What the rows say together:
 - index: CLAUDE.md § Decisions, the "Memory slot" line
 - charter: the safety half's line in "What this project is" names D-241 beside D-238 and D-239 (+7 bytes: D-239 had already spent the clause's "gate's" trim)
 - amends: D-238 ("macOS only" becomes macOS and Linux; init refuses only where no reader is)
+
+## D-242 — The Stop hook holds one step to say a wait is owed: a session that holds an open claim, exchanged a direct message with a live peer this incarnation, and has no wait that can still wake it is told so, on the Stop D-099 holds for mail or on one held for the line alone; never on `stop_hook_active`, never twice, silenced by any wait still pending (amends D-099, D-208)
+
+2026-11-21 (UTC) · lanes idle-wait-hint and idle-wait-hint-2 (Opus 5.5 at high, run r1120c, class code, tier lite, Fable 5.2 cross-check the operator's word) under orc-13. The operator in orc-13's pane at ~21:10Z on 2026-11-20, after orc-13 said nothing warns a coordinator that has lanes working and no wait armed: "yes lets open a lane with fable for this", then "i mean fable 5.2 for checks"; and at ~05:45Z on 2026-11-21, asked whether the hint should hold the turn (design #2050): "yes".
+
+**Why.** orc-13 let a `buddy wait --for-mail` land and did not declare another; a lane's READY sent while it idled would have woken nothing. The Stop hook hands mail over only at the turn's end (D-099), a mail wait lands once (D-208), and nothing told a resting session that holds work others report on that it had armed nothing.
+
+**The condition** (`store.OwesMail`, `store.WaitArmed`; columns only, no message text read), judged by the Stop on Claude's main thread (Codex `idle` is unsupported):
+1. the session holds an open claim, any claim: nothing in buddy reads the name `orc-` (D-101, D-030);
+2. a live other session (a row with no `ended`) is the other end of an inbox row to or from it, created at or after its `started`: never a broadcast, the operator at a bare terminal (`sender_session` ''), an unresolved sender, adapter mail (D-076) or its own send to itself;
+3. no wait of its current incarnation is open and PENDING by `Wait.Verdict`: absent, cleared, LANDED (a landed mail wait is spent) or past its deadline all count as none.
+A lane that parked its item at READY holds nothing (D-133) and is never told; a full-tier lane on `wait --on <run>` is silent; a timer (`--until 2h`) silences a coordinator idle on purpose. On two ledgers (D-193): owed if either owes, silenced by a live wait in either, and the line names `buddy fleet wait` when only the fleet owes, since a home mail wait does not wake on fleet mail.
+
+**What it prints.** No mail queued: the idle mark exactly as before, then a Stop `{"decision":"block","reason":LINE}`; mail queued: LINE between D-099's lead and the inbox block, in the same reason, its bytes off the drain's room (329; 341 in the fleet form, which a two-ledger Stop reserves before its fences say which form prints). Only a ledger whose fence ADMITTED the Stop counts its owing (a late predecessor's fleet registration never makes the line), and stopBoth's fallback, when the fleet's transaction never began, keeps the line read over both ledgers. LINE names no peer, label or count, so nothing in it is untrusted (invariant 9 has nothing to fence). It refuses nothing (invariant 10) and a read error prints nothing, leaving the Stop D-099's.
+
+**Why hold the turn.** Stop text reaches the model only by continuing the turn: `additionalContext` on Stop continues it too (D-099's cut) and a `systemMessage` reaches only the operator. Bounded: never on `stop_hook_active`, so at most one step per turn end. False positives, each one held step (one request reading the cached prompt): a coordinator waiting for the operator until it declares a timer, a session waiting on its own background job, two peers that swapped one message. The idle mark stays on a held-for-the-line Stop; the step's first tool call's beat retracts it, and a msg in between names a wake (one redundant short turn, D-208's accepted cost).
+
+**Cut.** The line on `msg`'s result alone (the no-hold alternative): it misses a coordinator that reads a READY and sends nothing, the incident's shape. SessionStart (the turn ends long after it), `status` and `who` (a view read on demand never reaches a resting session). A "lanes not DONE" test: DONE is message text. An index on claims(session_id): measured on a copy of this repository's ledger (421 claims, 1294 messages, 426 sessions) the claim read is 0.30 ms and the correspondent read 0.43 ms, against idle's 26 ms p50 and the 100 ms budget; the claim read runs first and short-circuits.
+
+**Recorded open** (Fable cross-check, answered, not changed): (1) a held step that declares `--until 2h` (or nothing) and then takes a peer's msg after its last tool call leaves that mail queued at the next Stop, which `stop_hook_active` keeps from draining: D-099's own residual, now reachable from this hold; `--for-mail --block` is not exposed (its wait lands on the arrival); closing it needs a second hold or a schema change, as D-099 says. (2) A coordinator whose lanes never sent `buddy msg` (briefs in files), or whose every correspondent said bye, is not told: no live correspondent, by design; the first park after opening lanes is silent the same way. (3) Both ledgers owing names `buddy wait`, and a home mail wait then silences the line though fleet mail would not wake it: the rule (silenced by a wait in either) as decided. (4) PENDING is not "will wake": a mail wait without `--block`, or one whose process died, still silences the line; the ledger cannot tell.
+
+**Review.** Lite, with the operator's required Fable 5.2 cross-check. Self-review: 5 raised, 5 fixed (a dead `ErrNoRows` arm; no test held the line's bytes off the drain room, in either Stop; no two-ledger case with mail queued; `stopBoth`'s `stop_hook_active` guard untested, the last three found as mutation survivors). Codex@xhigh code pass (`CODEX_DIFF=ca841a9..14315d0`): 3 raised, 3 fixed: a fleet whose fence refused the Stop still made the line (now judged per admitted ledger, `owedState.line`); a legacy session row named `all` joined an outgoing broadcast (`target<>'all'` said outright); the skill's trim dropped "(1-hour tier)" (restored). Fable 5.2 cross-check (on 14315d0): 14 raised, 10 fixed, 4 answered. Fixed: Codex's fence finding (also inside the mail document, now tested end to end); `stopBoth`'s fallback re-judged on the home alone, ignoring a pending fleet mail wait (`stopTurnOwed` keeps the two-ledger line); USAGE and the header said "can still wake it" for PENDING; no single-ledger refused-fence test; an assertion that could not fail; a wrong byte count in a test message; this paragraph's placeholder; 329 bytes stated for the 341-byte fleet form; no "Amended by" note on D-099 and D-208; the skill's dropped tier. Answered: Recorded open's items 1 to 3, and the read-error arms left untested (no fault seam drives them; each returns D-099's Stop). Mutation check in a private copy: 30 mutants over every clause of both reads, the guard, both budgets, the hold-alone path, each fence and the fallback, all 30 killed by a test.
+
+### Where it lives
+- Code: `internal/store/owedmail.go`; `internal/cli/idlewait.go` (`owedHint`, `owedLine`, `holdOwed`, `stopTurn`), `internal/cli/fleetboth.go` (`stopBoth`). Tests: `internal/store/owedmail_test.go`, `internal/cli/owedmail_test.go`. USAGE "Mail at the end of a turn" (owed mail); the core skill's "Before you park".
+- index: CLAUDE.md § Decisions, the "Parking" line
+- charter: GIVEN 100 names D-242
+- amends: D-099 (a Stop also holds for the owed-mail line), D-208 (a landed mail wait is named at the Stop that follows)

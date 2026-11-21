@@ -1232,6 +1232,20 @@ SessionStart a subagent's compaction fires under the session's id (it carries
 drain holds the ledger's write lock from its read to its mark, so parallel
 tool calls deliver a message once.
 
+**Owed mail at the end of a turn (D-242).** A session that holds an open
+claim, has exchanged a direct message with a live peer since it started, and
+has no wait open and pending (none, cleared, LANDED or past its deadline
+all count as none) is told so by the same Stop: one line, "BUDDY: you hold a claim and
+a live peer has exchanged mail with you this session, but no wait is
+declared…", naming `buddy wait --for-mail --block` and `buddy wait --until
+2h`. With mail queued the line sits between the lead and the inbox block;
+without, the idle mark is written as before and the Stop holds the turn one
+step for the line alone. Never when `stop_hook_active` is true, so never twice
+in a row; any pending wait silences it. Broadcasts, operator mail, adapter
+mail and a peer that said bye do not count. On a home and a fleet ledger it
+counts either, and names `buddy fleet wait` when only the fleet owes. A read
+error prints nothing.
+
 **Mail under Code Mode (D-195).** Claude Code's experimental Code Mode runs
 hooks on background code's output, and when that output lands after the
 turn's Stop, no hook's context in the turn it opens reaches the model

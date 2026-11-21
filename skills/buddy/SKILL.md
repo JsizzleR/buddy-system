@@ -147,12 +147,12 @@ Your prompt cache (1-hour tier) lives an hour past its last use: woken later, a 
 rate; inside the hour, it reads it for a fraction. Nothing wakes you on time
 by itself, so decide BEFORE you end a turn that something else will end:
 
-- **Your own long run** (a test tier you started in the background) that might
-  run past the hour, from about 50 minutes, since run times vary:
+- **Your own long run** (a test tier in the background) that might
+  run past the hour, from about 50 minutes:
   `buddy wait --until <its length plus slack> --note "<the run>"`,
-  then arm `/loop buddy wait check` if the declaration's keep-alive line says
+  then arm `/loop buddy wait check` if its keep-alive line says
   to (not on a 5-minute tier), with NO interval (`50m`, "every 50m": a cron,
-  rounded to 30m). With no `--on` the wait is a timer: it never LANDS, and
+  rounded to 30m). With no `--on` it is a timer: it never LANDS, it
   EXPIRES at its deadline. Whatever the tier, schedule a check of the run
   itself: is its pid still that job? Gone with no final status line is a failed run, not a
   slow one; output growing or flat says neither.
@@ -162,15 +162,16 @@ by itself, so decide BEFORE you end a turn that something else will end:
   --ready`)? KEEP it, with its loop past the hour: a new declaration drops
   your READY.
 - **Arm nothing** if your wake is due within about 50 minutes (a job's
-  exit, a promised message).
+  exit, promised mail).
+- **A Stop says no wait is declared:** arm the mail wait it names, or a
+  timer if idle on purpose.
 - **Woken first by something else** (a completion notice, the operator):
   `buddy wait clear`, then stop the loop (ScheduleWakeup `stop: true`); a
   mail wait only if you no longer want the message.
 - **Not for a park with no known end** (overnight, "until the operator is
-  back"): a check is a turn of about three requests, each reading your whole
+  back"): a check is a turn of about three requests, each reading your
   prompt.
-- **Pace from the check:** wake after the seconds it prints (`next check in
-  50m (3000s from now)`); sooner keeps nothing warmer.
+- **Pace from the check:** wake after the seconds it prints; sooner keeps nothing warmer.
 
 ## Finding out who is who
 

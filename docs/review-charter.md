@@ -858,18 +858,17 @@ ledger row entered through the CLI (D-006).
     with no usage is one line already. Do not propose moving the reason back above the usage.
 
 100. **Mail reaches the session it was sent to (D-099).** A hook payload with `agent_id` (a
-    subagent's tool call, under the PARENT's session id; documented, not measured on a live
-    payload) beats for the session but drains no
-    mail and consumes no authority or LANDED notice; only the dirty-path warning shows.
-    Every drain (beat, busy, idle, `inbox`) holds the ledger's write lock from its read to
-    its mark (`store.Drain`), write first and mark after. `idle` checks for queued legacy
-    mail and records idle in ONE transaction (`store.StopTurn`): mail becomes a Stop
-    `{"decision":"block","reason":…}` and no idle mark, never when `stop_hook_active` is
-    true, never for a subagent or adapter mail; a failed write rests idle. `msg` re-reads the
-    idle register after its insert for the wake. `inbox <id>` re-reads one message addressed
-    to the caller in any state, marks nothing, and refuses every other id alike, with no
-    body. Do not propose marking before writing, a lease column, or a wake for every
-    recently seen recipient.
+    subagent's call, under the PARENT's id; documented, unmeasured) beats but drains no mail
+    and consumes no authority or LANDED notice; only the dirty-path warning shows. Every
+    drain (beat, busy, idle, `inbox`) holds the write lock from read to mark
+    (`store.Drain`), writing first. `idle` reads queued legacy mail and records idle in ONE
+    transaction (`store.StopTurn`): mail becomes a Stop `{"decision":"block","reason":…}`
+    and no idle mark, never on `stop_hook_active`, a subagent or adapter mail; a failed
+    write rests idle. D-242: a claim holder with a live mail peer and no pending wait gets an
+    owed-mail line there, or a Stop held for it alone. `msg` re-reads idle after its insert
+    for the wake. `inbox <id>` re-reads one message of the caller's in any state, marks
+    nothing, refuses every other id alike, bodiless. Do not propose marking before writing,
+    a lease column, or a wake for every recently seen recipient.
 
 101. **A scope's backslashes fold BEFORE the absolute check (D-100).** `\etc`, `\..\x` and a
     lone `\` were stored as "/etc", "/x" and "" (granted, covering no file) at every door

@@ -424,8 +424,16 @@ func stopBoth(home *store.Store, fb *fleetBeside, h hookInput, env Env, since, f
 	hlabel, flabel := labelOf(home, id), labelOf(fb.st, id)
 	now := nowOf(env)
 	drain := !h.StopHookActive
-	room := helloBudget - len(stopLead) - len(inboxHeader) - fleetLeadMax
+	// The owed-mail line (D-242), read over both ledgers before either
+	// transaction (owed if either owes, silenced by a live wait in either)
+	// and printed over the ledgers whose fence admits this Stop (line).
+	owed := owedState{quiet: true}
+	if drain {
+		owed = owedOf(id, now, home, fb.st)
+	}
+	room := helloBudget - len(stopLead) - owed.reserve() - len(inboxHeader) - fleetLeadMax
 	var ran, wrote bool
+	var hout store.StopOutcome
 	var homeErr, writeErr error
 	// The fleet's own error is never the hook's (D4). Before its body (its
 	// lock past busy_timeout, its fence or read failing) ran stays false and
@@ -433,16 +441,18 @@ func stopBoth(home *store.Store, fb *fleetBeside, h hookInput, env Env, since, f
 	// failed fleet commit leaves the fleet's mail queued, and it comes again
 	// once: the at-least-once every drain accepts (the cross-check asked for
 	// these to be named where they happen).
-	_, _ = fb.st.StopHold(id, flabel, since, fenceAt, drain, func(fm []store.InboxMsg, _ bool) ([]int64, bool, error) {
+	fout, _ := fb.st.StopHold(id, flabel, since, fenceAt, drain, func(fm []store.InboxMsg, fadm bool) ([]int64, bool, error) {
 		ran = true
 		var fids []int64
-		_, herr := home.StopHold(id, hlabel, since, fenceAt, drain, func(hm []store.InboxMsg, _ bool) ([]int64, bool, error) {
+		var herr error
+		hout, herr = home.StopHold(id, hlabel, since, fenceAt, drain, func(hm []store.InboxMsg, hadm bool) ([]int64, bool, error) {
 			sh, sf := mergeDrain(hm, fm, room, now)
 			if len(sh)+len(sf) == 0 {
 				return nil, false, nil
 			}
 			var b strings.Builder
 			b.WriteString(stopLead)
+			b.WriteString(owed.line(hadm, fadm))
 			hids := writeInbox(&b, sh, now)
 			f := writeFleetInbox(&b, fb.name(), sf, now)
 			enc, err := json.Marshal(map[string]any{"decision": "block", "reason": b.String()})
@@ -466,8 +476,9 @@ func stopBoth(home *store.Store, fb *fleetBeside, h hookInput, env Env, since, f
 		return fids, wrote, nil
 	})
 	if !ran {
-		// The fleet's transaction never began: today's Stop on the home.
-		return stopTurn(home, h, env, since, fenceAt)
+		// The fleet's transaction never began: today's Stop on the home, its
+		// owed-mail line the one read over both (a fleet wait silences it).
+		return stopTurnOwed(home, h, env, since, fenceAt, owed.line(true, false))
 	}
 	if writeErr != nil {
 		// The write failed, so nothing was marked and the turn is not held:
@@ -487,6 +498,11 @@ func stopBoth(home *store.Store, fb *fleetBeside, h hookInput, env Env, since, f
 		// by holding the home's write lock). The home's error is the hook's,
 		// as today.
 		_ = fb.st.MarkIdle(id, since, fenceAt)
+	}
+	if line := owed.line(hout == store.StopIdle, fout == store.StopIdle); homeErr == nil && !wrote && line != "" {
+		// No mail held the turn, and a ledger that admitted this Stop (and
+		// so marked it idle) owes: the line holds it alone, as stopTurn does.
+		holdOwed(env, line)
 	}
 	return homeErr
 }
