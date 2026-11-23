@@ -82,6 +82,14 @@ type Env struct {
 	// (memslot.go); nil means the real sysctl reading, which a test must never
 	// take: the suite would be judged by the box's real pressure.
 	MemReading func() (memReading, error)
+	// opened is every ledger path this verb asked SQLite to open: errVerb
+	// sets it, and it is nil everywhere else, the gate included. After a
+	// failed write ledgeraccess.go looks for a refused -wal or -shm beside
+	// the ledgers named here, the ones the verb USED: a hook opens from its
+	// payload's cwd and a fleet verb from the fleet home, and rediscovery from
+	// Cwd could blame another repository's files (issue #148, the Codex design
+	// pass's B). A pointer, so a verb's copies of its Env share one record.
+	opened *ledgerTrail
 }
 
 func (e Env) chatStamp() string {
@@ -132,6 +140,12 @@ type verb struct {
 // code an exitErr carries.
 func errVerb(name string, fn func([]string, Env) error) func([]string, Env) int {
 	return func(args []string, env Env) int {
+		if env.opened == nil {
+			env.opened = &ledgerTrail{}
+		}
+		// The explanation runs only after fn returned, so every store the
+		// verb opened is closed: its probes open and close the ledger's files,
+		// which drops any fcntl lock this process still held on them.
 		if err := fn(args, env); err != nil {
 			fmt.Fprintf(env.Stderr, "buddy %s: %v\n", name, explainLedgerAccessIn(name, err, env))
 			var ec exitErr
@@ -1626,6 +1640,7 @@ func openLedgerAt(rc repoContext, env Env) (*store.Store, error) {
 	if err := repoLedgerFleetAlias(rc.ledger, env); err != nil {
 		return nil, err
 	}
+	env.noteLedger(rc.ledger)
 	return store.Open(rc.ledger, env.Now)
 }
 
@@ -2195,6 +2210,7 @@ func cmdInit(args []string, env Env) error {
 	if err := repoLedgerFleetAlias(p, env); err != nil {
 		return fencedOpenErr(err) // a wrapped PathError carries a raw path (invariant 9)
 	}
+	env.noteLedger(p)
 	st, err := store.Open(p, env.Now)
 	if err != nil {
 		return fencedOpenErr(err) // names the ledger's path (openErr)

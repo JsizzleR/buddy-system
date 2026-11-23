@@ -757,13 +757,13 @@ ledger row entered through the CLI (D-006).
     prompt`, any authority-conferring verb or flag. D-109 widens
     the relayed decisions to the item's content and scope (GIVEN 110).
 
-85. **A ledger this process may not write gets its cause and fix named (D-084, D-240).**
-    Codex's workspace-write sandbox keeps git's common dir read-only (measured: CANTOPEN
-    14 at open with no `-wal`/`-shm`, else READONLY 8 on a write). A VERB failing so, over
-    a ledger the OS refuses `O_RDWR` (EPERM/EACCES), appends the cause and "request
-    escalation up front". The gate, not routed through it, denies when its open or a read
-    fails, else judges, writable or not. Do not propose a read-only open for a verb or the
-    gate, or deciding anything from `CODEX_SANDBOX`.
+85. **A ledger this process may not write gets its cause and fix named (D-084, D-240, D-243).**
+    Codex's sandbox keeps git's common dir read-only (CANTOPEN 14 at open, no sidecars,
+    else READONLY 8). A failed VERB names the cause: a ledger refusing `O_RDWR`, "request
+    escalation up front"; else each `-wal`/`-shm` refusing it (probed once stores close)
+    and its fix; `status` too. The gate, routed through neither, denies when its open or a
+    read fails, else judges, writable or not. Never propose a read-only open, sidecar
+    repair, or deciding from `CODEX_SANDBOX`.
 
 86. **Disagreeing native ids refuse, naming the remedy; nothing orders them (D-085).**
     `env -u` the other harness's variable. Measured: a herdr tab takes the herdr server's

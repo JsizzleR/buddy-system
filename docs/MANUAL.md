@@ -822,8 +822,11 @@ Each entry starts with the words you will see.
   guess, and never one merely because it cannot write it. A verb's text names
   the cause and the fix where the system refuses it permission to write the
   ledger file itself (`EACCES` or `EPERM`, a mode or a sandbox; not a
-  read-only filesystem, and not where only a `-wal`/`-shm` beside it is
-  refused); the gate's names the error and, for a ledger it could not open,
+  read-only filesystem). Where the ledger file takes the write and a
+  `-wal`/`-shm` beside it refuses one, the verb names that file instead, as
+  seen after the failure: a `chmod` of that file where it is yours, else its
+  owner or the operator; `buddy status` prints a `SIDECAR` line for it too,
+  since `hello` and `beat` fail with no output (D-243). The gate's text names the error and, for a ledger it could not open,
   sends you to `buddy status` for more. A file you can read can still fail to open: SQLite must find the
   `-wal` and `-shm` files beside the ledger or create them, and where it can
   do neither the refusal carries its `attempt to write a readonly database

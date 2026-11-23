@@ -421,6 +421,7 @@ func openFleetLedger(env Env) (*store.Store, repoContext, error) {
 		return nil, repoContext{}, err
 	}
 	rc := repoContext{ledger: ledger, fleet: name}
+	env.noteLedger(ledger)
 	st, err := store.OpenEscaped(ledger, env.Now, false)
 	if err != nil {
 		return nil, rc, fleetErr{kind: fleetUnavailable, name: name, path: ledger, cause: err}
@@ -636,6 +637,7 @@ func cmdInitFleet(name string, env Env) error {
 	// Escaped, as every fleet open is (Codex code pass, finding 2): a `?` in
 	// $HOME must not end the name and open a repository's ledger instead of
 	// creating this one.
+	env.noteLedger(ledger)
 	st, err := store.OpenEscaped(ledger, env.Now, true)
 	if err != nil {
 		return fencedOpenErr(err)

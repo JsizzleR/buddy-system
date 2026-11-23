@@ -1372,6 +1372,14 @@ without it keeps it, `release --to` carries it. A pid not running at declaration
 is granted, the claim's result line says it already reads GONE, and it reads GONE
 until a re-claim names another job, saying buddy never saw it run, as a mistyped
 pid reads this too; only a malformed pid refuses.
+`status` alone may end with a `SIDECAR` line (D-243): the ledger it read has a
+`-wal` or `-shm` this process could not open for writing (probed after its
+store closed); while one refuses, every write to that ledger fails, `hello` and
+`beat` with no output. It names each file, the OS's answer and what restores it (a `chmod`
+where it is yours, else its owner or the operator; never delete a
+`-wal`). It refuses and repairs nothing and never changes `status`'s exit
+status. A ledger file that itself refuses the write gets no line (the verb's
+text says so), and nor does a fleet beside it (`buddy fleet status` reads it).
 Named by a claim slug, `who <slug>` reports the holder, and its `WAITED ON` line
 lists only the waits on THAT claim and names it (`WAITED ON    on claim "run32" by
 3 session(s), ...`); named any other way, it lists the waits on every claim the

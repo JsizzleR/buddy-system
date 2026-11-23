@@ -100,6 +100,15 @@ func explainLedgerAccessIn(verb string, err error, env Env) error {
 	if err == nil || !looksLikeLedgerAccess(err) {
 		return err
 	}
+	if ok, out := explainLedgerDenied(verb, err, env); ok {
+		return out
+	}
+	return explainSidecars(err, env)
+}
+
+// explainLedgerDenied is D-084's text: ok only where the ledger FILE refuses
+// this process a write. Anything else is left to explainSidecars.
+func explainLedgerDenied(verb string, err error, env Env) (bool, error) {
 	rc, rerr := resolveRepo(env.Cwd)
 	where := "It lives in the git common directory, outside the writable roots of"
 	// "No home ledger" is resolveRepo's errNoLedger, or a repository it
@@ -127,14 +136,23 @@ func explainLedgerAccessIn(verb string, err error, env Env) error {
 		}
 	}
 	if rerr != nil || rc.ledger == "" {
-		return err
+		return false, err
 	}
-	if _, serr := os.Stat(rc.ledger); serr != nil {
-		return err
+	fi, serr := os.Stat(rc.ledger)
+	if serr != nil {
+		return false, err
+	}
+	if !env.opened.holds(fi) {
+		// errVerb recorded the ledgers this verb opened, and the one found
+		// from the process's cwd is not among them: a hook opens from its
+		// payload's cwd, so blaming this one would send the caller to
+		// escalate for a ledger the verb never touched, and hide the one it
+		// did (the Codex code pass of D-243, finding 2).
+		return false, err
 	}
 	denied, why := writeDenied(rc.ledger)
 	if !denied {
-		return err
+		return false, err
 	}
 	keeps := "keeps the git directory read-only"
 	if inFleet {
@@ -144,7 +162,7 @@ func explainLedgerAccessIn(verb string, err error, env Env) error {
 	if v := env.getenv(envCodexSandbox); v != "" {
 		sandbox = "the Codex sandbox ($" + envCodexSandbox + "=" + fence.Line(v, 32) + "), which " + keeps
 	}
-	return fmt.Errorf("%w\n  cause: this process may not write the ledger %s (%s). %s %s.\n"+
+	return true, fmt.Errorf("%w\n  cause: this process may not write the ledger %s (%s). %s %s.\n"+
 		"  fix: run buddy with sandbox escalation requested UP FRONT, for every buddy call (Codex: sandbox_permissions \"require_escalated\"), instead of letting the sandboxed call fail first. "+
 		"Every verb needs write access, read-only ones included: with no peer holding the ledger open, the open itself fails.",
 		err, fence.Line(rc.ledger, 512), fence.Line(why.Error(), 256), where, sandbox)

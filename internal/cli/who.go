@@ -59,7 +59,20 @@ func cmdStatus(args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	err = statusReport(env, st, rc, session)
+	// The SIDECAR line (issue #148, D-243) after the store is closed, never
+	// beside it: its probe opens and closes the -wal and -shm, which would
+	// drop the fcntl locks SQLite holds on them through this process
+	// (sidecar.go). Printed whether or not the report was: a session whose
+	// hello failed into the hook wiring is the one that most needs it, and
+	// its status may be refusing for that very reason. Never an error, so the
+	// exit status is the report's.
+	st.Close()
+	sidecarStatusLine(env, rc.ledger)
+	return err
+}
+
+func statusReport(env Env, st *store.Store, rc repoContext, session string) error {
 	ledgerLine(env, rc)
 	si, err := whoAmI(st, env, session)
 	if err != nil {
@@ -68,8 +81,8 @@ func cmdStatus(args []string, env Env) error {
 	return sessionReport(env, st, rc, si, true, "", false)
 }
 
-// cmdWho. With no argument it reports the caller, exactly as `status` does
-// (D-092): "who am I" is the question a session typing a bare `buddy who`
+// cmdWho. With no argument it reports the caller, as `status` does, bar
+// status's SIDECAR line (D-243) (D-092): "who am I" is the question a session typing a bare `buddy who`
 // was asking — a usage error cost it a round trip on one fleet, and
 // refusing with "use status" would answer a question it understood with a
 // lecture. D-031 refuses what a verb does not understand; an absent target
