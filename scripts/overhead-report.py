@@ -82,6 +82,37 @@ USAGE = ("usage: overhead-report.sh [--weeks N] [--repo] [--jobs N]\n"
 #                      as a share of the prompt tokens of the sessions that
 #                      ended (last main request) that week.
 #   week               local-time Monday of the request's first line.
+#
+# Added by #150/#153 (docs/TAIL-HANDOFF-RESEARCH.md); none moves a number
+# above, each is a new column:
+#   turn               the main requests from one turn start (a user record
+#                      that is no tool result and carries a turnOrigin, or
+#                      is neither meta text nor a tool result) to the next.
+#   trigger            the turn start's kind (TRIGGERS): operator-typed
+#                      (turnOrigin human); peer:buddy-wake (a cross-session
+#                      message whose body is buddy's wake line, wake.go);
+#                      peer:session (any other cross-session message);
+#                      peer:subagent-handback; task:wait|test|subagent|other
+#                      (a background job's notification, by the call that
+#                      started the job); scheduled (a ScheduleWakeup or /loop
+#                      fire); other; (none) before any turn start.
+#   mail sender        the class of each inbox line's [sender] slot read in
+#                      the turn up to the request, from BUDDY MESSAGES hook
+#                      text or a `buddy inbox` result: operator (a slot
+#                      reading `operator`), coordinator (`orc-`), peer (any
+#                      other); several classes are `mixed`. A label is its
+#                      holder's choice: `orc-` is this repo's convention.
+#   act                what a request does: the first of ACT_ORDER among its
+#                      tool calls' acts, text-only for none.
+#   coordination-only+wake  coordination-only with a SendMessage carrying
+#                      buddy's wake line and a ScheduleWakeup call counted as
+#                      coordination too (#149's definition did not).
+#   park               a `buddy release ... --in-run` call (a READY park);
+#                      the READY turn is the turn holding a session's last.
+#   state note         an Edit/Write/MultiEdit of, or a shell redirect or
+#                      tee into, a path ending -state.md or a *handoff*.md
+#                      file name (the fleet skill's note, and the older
+#                      handoff notes), case-insensitive.
 # ======================================================================
 HANDOFF_AT = 300000
 
@@ -183,6 +214,48 @@ TEST_CMD = re.compile(
     r"|swift (?:build|test)\b|xcodebuild\b)")
 PIPE_SINKS = frozenset(["tail", "head", "grep", "tee", "wc", "sort", "uniq", "cut"])
 TEST_FILLER = FILLER_FIRST | FRAME_FIRST | PIPE_SINKS | frozenset(["printf", "exit", ":", "export", "set"])
+
+# #150/#153: a non-buddy, non-test segment's work kind, by its first word.
+GIT_READ = frozenset(["log", "status", "diff", "show", "rev-parse", "branch", "worktree",
+                      "ls-files", "merge-base", "cat-file", "remote", "describe", "rev-list",
+                      "shortlog", "blame", "config", "reflog", "for-each-ref", "name-rev"])
+READ_CMDS = frozenset(["cat", "sed", "head", "tail", "grep", "rg", "ls", "wc", "find", "awk",
+                       "jq", "less", "nl", "diff", "stat", "file", "tree", "fd", "column", "od",
+                       "xxd", "readlink", "realpath", "pwd", "date", "which", "type"])
+# buddy's wake line (internal/cli/wake.go wakeText); check-overhead-report.sh
+# greps its literal. Matched whole, in each form an installed buddy printed:
+# the clock is local and unmarked from 2026-09-27 (c208604) and UTC with a Z
+# from 2026-11-04 (cd76aa9); before c208604 it named no message. A Z-only
+# pattern read every wake a pre-11-04 binary sent as peer:session (749 tail
+# requests in 11-02..11-23, measured).
+WAKE_NEEDLE = "is queued for you ("
+WAKE_LINE = re.compile(r"buddy mail #\d+ is queued for you \(\d\d:\d\d:\d\dZ?\): run buddy inbox"
+                       r"|buddy mail is queued for you: run buddy inbox")
+STATE_NOTE = re.compile(r"(?i)(?:-state|(?:^|/)[^/]*handoff[^/]*)\.md$")
+# The [sender] slot: straight after the id, or after buddy's own links
+# (CORRECTS, SUPERSEDED, declared ...) and their " — " (inboxLine).
+INBOX_SENDER = re.compile(r"(?m)^  #\d+ (?:(?:CORRECTS|SUPERSEDED|declared) [^\n]*? — )?\[(\"?)([^\]\n\"]{0,64})")
+JOB_TOOLS = frozenset(["TaskOutput", "TaskStop", "TaskGet", "TaskList", "BashOutput", "KillShell",
+                       "KillBash", "Monitor", "McpTaskCheck"])
+TRIGGERS = ["operator-typed", "peer:buddy-wake", "peer:session", "peer:subagent-handback",
+            "task:wait", "task:test", "task:subagent", "task:other", "scheduled", "other", "(none)"]
+MAIL_CLASSES = ["none", "coordinator", "peer", "operator", "mixed"]
+LOOK_VERBS = frozenset(["who", "status", "ls", "sessions", "sent", "whose", "authority"])
+# First match wins; a request's act is the earliest of its calls' acts.
+ACT_ORDER = ["release-park", "release", "msg", "wake-delivery", "wait", "schedule-wakeup",
+             "state-note", "test-run", "commit", "edit", "claim", "inbox", "look", "other-buddy",
+             "mcp-chat", "skill", "sendmessage-other", "subagent", "job-control", "git-read",
+             "re-read", "read", "other-bash", "other-tool", "text-only"]
+IN_RUN = re.compile(r"^--?in-run(?:=|$)")
+# Literals of buddy's non-test Go source the #150 definitions rest on;
+# check-overhead-report.sh greps each beside the marker needles: the wake
+# line, an inbox line's head, the park flag.
+SOURCE_NEEDLES = [WAKE_NEEDLE, "buddy mail #", "  #%d ", "--in-run"]
+# Adjacent turns one message can cause twice: a SendMessage wake and the
+# landing of a `buddy wait --block` the recipient had open (#150).
+DOUBLE_WAKE = frozenset([("peer:buddy-wake", "task:wait"), ("task:wait", "peer:buddy-wake")])
+U_PHASES = ["0-no-note", "1-to-note", "2-note", "3-after-note"]
+TASK_NOTE = re.compile(r"<tool-use-id>([^<\s]{1,128})</tool-use-id>")
 
 
 def split_segments(cmd):
@@ -424,9 +497,10 @@ def buddy_verb(tok):
     return v if v in VERBS else "OTHER"
 
 
-def is_git_commit(tok):
+def git_sub(tok):
+    """The git subcommand a stripped token list runs, or None."""
     if not tok or not re.match(r"^(?:.*/)?git$", tok[0]):
-        return False
+        return None
     k = 1
     while k < len(tok):
         t = tok[k]
@@ -435,15 +509,83 @@ def is_git_commit(tok):
         elif t.startswith("-"):
             k += 1
         else:
-            return t == "commit"
-    return False
+            return t
+    return None
+
+
+def is_git_commit(tok):
+    return git_sub(tok) == "commit"
+
+
+GIT_LIST_ONLY = frozenset(["branch", "remote", "config", "reflog", "worktree", "stash", "tag"])
+GIT_LIST_ARGS = frozenset(["list", "show", "--list", "-l", "-a", "-r", "-v", "-vv", "--show-current",
+                           "--get", "--get-all", "--get-regexp"])
+
+
+def work_act(tok):
+    """#150's act for a non-buddy, non-test shell segment: git-read, read or
+    other-bash. A command that writes is other-bash (`git worktree add`,
+    `sed -i`, `find -delete`), Codex code pass on #150."""
+    g = git_sub(tok)
+    if g is not None:
+        rest = tok[tok.index(g) + 1:] if g in tok else []
+        if g in GIT_LIST_ONLY:
+            return "git-read" if not rest or rest[0] in GIT_LIST_ARGS else "other-bash"
+        return "git-read" if g in GIT_READ else "other-bash"
+    w = os.path.basename(tok[0])
+    if w not in READ_CMDS:
+        return "other-bash"
+    if w == "sed" and any(t == "-i" or t.startswith("-i") or t.startswith("--in-place") for t in tok[1:]):
+        return "other-bash"
+    if w == "find" and any(t in ("-delete", "-exec", "-execdir", "-ok", "-okdir") for t in tok[1:]):
+        return "other-bash"
+    return "read"
+
+
+def note_targets(seg):
+    """The files a shell segment writes through `>`, `>>`, `&>`, `>|` or
+    `tee`, from its shell words (a quoted `x > f` is text, not a
+    redirect)."""
+    try:
+        lx = shlex.shlex(seg, posix=True, punctuation_chars=True)
+        lx.whitespace_split = True
+        w = list(lx)
+    except ValueError:
+        return []
+    out = []
+    for i, t in enumerate(w):
+        if t in (">", ">>", "&>", "&>>", ">|") and i + 1 < len(w):
+            out.append(w[i + 1])
+        elif os.path.basename(t) == "tee" and (i == 0 or w[i - 1] in ("|", "&&", ";")):
+            out += [x for x in w[i + 1:] if not x.startswith("-")][:4]
+    return out
+
+
+def verb_act(v, tok):
+    """#150's act for one buddy segment (ACT_ORDER)."""
+    if v == "fleet" and len(tok) > 2 and tok[2] in VERBS:
+        v = tok[2]
+    if v == "release":
+        return "release-park" if any(IN_RUN.match(t) for t in tok) else "release"
+    if v in ("msg", "wait", "claim", "inbox"):
+        return v
+    return "look" if v in LOOK_VERBS else "other-buddy"
 
 
 def judge(cmd, depth=0):
     """-> (verbs in order, other segment count, has_commit, test segments,
-    non-test segments, buddy segments found inside a substitution)."""
-    verbs, other, commit, ntest, nontest, insub = [], 0, False, 0, 0, 0
-    for s in split_segments(cmd):
+    non-test segments, buddy segments found inside a substitution, acts: the
+    #150 act of each outer segment)."""
+    verbs, other, commit, ntest, nontest, insub, acts = [], 0, False, 0, 0, 0, set()
+    segs = split_segments(cmd)
+    if not depth:
+        for i, s in enumerate(segs):
+            tg = note_targets(s)
+            if s.endswith(">") and i + 1 < len(segs):
+                tg += tokens(segs[i + 1])[:1]  # `>| f`: split_segments cut at the `|`
+            if any(STATE_NOTE.search(t) for t in tg):
+                acts.add("state-note")
+    for s in segs:
         bodies, outer = substitutions(s) if depth < SUBST_DEPTH else ([], s)
         tok = strip_prefix(tokens(outer))
         v = buddy_verb(tok)
@@ -453,18 +595,25 @@ def judge(cmd, depth=0):
                 insub += 1
             if not (v == "mem" and len(tok) > 2 and tok[2] == "admit"):
                 nontest += 1
+                if not depth:
+                    acts.add(verb_act(v, tok))
         elif is_git_commit(tok):
             commit = True
             other += 1
             nontest += 1
+            acts.add("commit")
         elif not tok or tok[0] in FILLER_FIRST or tok[0] in FRAME_FIRST:
             pass
         else:
             other += 1
             if TEST_CMD.match(" ".join(tok)):
                 ntest += 1
+                acts.add("test-run")
             elif tok[0] not in TEST_FILLER:
                 nontest += 1
+                acts.add(work_act(tok))
+            elif tok[0] in PIPE_SINKS:
+                acts.add("read")
         # A substitution adds its buddy segments and nothing else: the work
         # inside one serves the command around it (`buddy wait --ready
         # "$(git rev-parse HEAD)"` is a wait), so it neither makes a call
@@ -472,22 +621,27 @@ def judge(cmd, depth=0):
         # move its coordination-only share (1,048 -> 1,034 requests, week of
         # 11-16, measured).
         for body in bodies:
-            sv, _so, _sc, _st, _sn, si = judge(body, depth + 1)
+            sv, _so, _sc, _st, _sn, si, _sa = judge(body, depth + 1)
             verbs += sv
             insub += si
-    return verbs, other, commit, ntest, nontest, insub
+    return verbs, other, commit, ntest, nontest, insub, acts
 
 
 def classify_bash(cmd):
-    """-> dict(verb=first or None, verbs, coord, commit, testonly, loose, insub)"""
-    verbs, other, commit, ntest, nontest, insub = judge(cmd)
+    """-> dict(verb=first or None, verbs, coord, commit, testonly, loose, insub,
+    acts). A test-only call's acts are test-run alone: a `| tail` or a
+    `buddy mem admit` wrapper is the cost of running it."""
+    verbs, other, commit, ntest, nontest, insub, acts = judge(cmd)
+    if ntest > 0 and nontest == 0:
+        acts = {"test-run"} | (acts & {"state-note"})
     loose = 0
     if not verbs:
         for m in LOOSE_BUDDY.finditer(cmd):
             w = m.group(0).split()[-1]
             loose = max(loose, 2 if w in VERBS else 1)
     return dict(verb=verbs[0] if verbs else None, verbs=verbs, coord=bool(verbs) and other == 0,
-                commit=commit, testonly=ntest > 0 and nontest == 0, loose=loose, insub=insub)
+                commit=commit, testonly=ntest > 0 and nontest == 0, loose=loose, insub=insub,
+                acts=acts)
 
 
 # ---------------------------------------------------------------- per file
@@ -521,6 +675,48 @@ def first_kind(s, table):
     return None
 
 
+def senders_of(s):
+    """The mail-sender classes of the inbox lines in s (#150), never a label."""
+    out = set()
+    for m in INBOX_SENDER.finditer(s):
+        lb = m.group(2)
+        out.add("operator" if lb == "operator" or lb.startswith("operator (") else
+                "coordinator" if lb.startswith("orc-") else "peer")
+    return frozenset(out)
+
+
+def turn_trigger(o, m):
+    """A user record's turn-start kind (#150), or None if it starts no turn.
+    task: triggers come back as ("task", tool_use_id) for aggregate to
+    resolve against the call that started the job."""
+    if o.get("isSidechain") or o.get("turnCompanion"):
+        return None
+    c = m.get("content")
+    if isinstance(c, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
+        return None
+    to = o.get("turnOrigin")
+    if not isinstance(to, str):
+        if o.get("isMeta") or not c:
+            return None
+        return "other"
+    if to == "human":
+        return "operator-typed"
+    if to == "peer":
+        og = o.get("origin") if isinstance(o.get("origin"), dict) else {}
+        body = og.get("body") if isinstance(og.get("body"), str) else text_of(c)[0]
+        if WAKE_LINE.fullmatch(body.strip()):
+            return "peer:buddy-wake"
+        if "handback" in og or "senderTaskId" in og:
+            return "peer:subagent-handback"
+        return "peer:session"
+    if to == "task_notification":
+        mt = TASK_NOTE.search(text_of(c)[0][:2000])
+        return ("task", mt.group(1) if mt else "")
+    if to == "scheduled":
+        return "scheduled"
+    return "other"
+
+
 def parse_ts(s):
     if not isinstance(s, str) or not s:
         return None
@@ -537,7 +733,7 @@ def num(v):
 def parse_file(job):
     path, project, subfile, session = job
     R = dict(path=path, project=project, sub=subfile, session=session, first_ts=None,
-             bad=0, lines=0, reqs={}, tools={}, results={}, metas={}, hooks=[], compacts=[],
+             bad=0, lines=0, reqs={}, tools={}, results={}, metas={}, hooks=[], compacts=[], turns=[],
              synth=0, nontext_results=0, deny_python_hook=0, deny_unmatched=0)
     reqs, tools, results = R["reqs"], R["tools"], R["results"]
     try:
@@ -601,6 +797,14 @@ def parse_file(job):
                     elif name == "Read":
                         fp = inp.get("file_path") if isinstance(inp.get("file_path"), str) else ""
                         info["skillfile"] = "/skills/buddy/" in fp or "/skills/buddy-fleet/" in fp
+                        # a digest, held in memory to tell a re-read (#150)
+                        info["rp"] = hashlib.sha1(fp.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+                    elif name in EDIT_TOOLS:
+                        fp = inp.get("file_path") or inp.get("notebook_path") or ""
+                        info["statenote"] = isinstance(fp, str) and bool(STATE_NOTE.search(fp))
+                    elif name == "SendMessage":
+                        msg = inp.get("message") if isinstance(inp.get("message"), str) else ""
+                        info["wake"] = bool(WAKE_LINE.fullmatch(msg.strip()))
                     r[7].append(tid)
                     tools[tid] = info
             elif t == "user":
@@ -635,12 +839,18 @@ def parse_file(job):
                                 R["deny_unmatched"] += 1
                             tid = b.get("tool_use_id")
                             if isinstance(tid, str):
-                                results[tid] = (ordn, blen(s), dk, bool(CLAIM_REFUSED.search(s)), side)
+                                ti = tools.get(tid) or {}
+                                snd = (senders_of(s) if "inbox" in (ti.get("verbs") or ())
+                                       or "BUDDY MESSAGES" in s else frozenset())
+                                results[tid] = (ordn, blen(s), dk, bool(CLAIM_REFUSED.search(s)), side, snd)
                         elif b.get("type") == "text" and isinstance(src, str) and o.get("isMeta"):
                             tx = b.get("text") if isinstance(b.get("text"), str) else ""
                             R["metas"][src] = R["metas"].get(src, 0) + blen(tx)
                 if o.get("isCompactSummary"):
                     R["compacts"].append(ordn)
+                trg = turn_trigger(o, m)
+                if trg is not None:
+                    R["turns"].append((ordn, trg))
             elif t == "system":
                 if o.get("subtype") == "compact_boundary":
                     R["compacts"].append(ordn)
@@ -664,7 +874,8 @@ def parse_file(job):
                     tu = a.get("toolUseID") or o.get("parentUuid") or uuid
                     key = (tu if isinstance(tu, str) else "", ev,
                            hashlib.sha1(txt.encode("utf-8", "surrogatepass")).hexdigest()[:16])
-                    R["hooks"].append((ordn, ts, key, ev, kind, blen(txt), side, uuid))
+                    R["hooks"].append((ordn, ts, key, ev, kind, blen(txt), side, uuid,
+                                       senders_of(txt) if kind == "inbox" else frozenset()))
     return R
 
 
@@ -744,6 +955,51 @@ def project_name(path):
 
 
 # ---------------------------------------------------------------- aggregate
+# The acts a READY step is made of (#150's one-step READY): a park, its
+# message, the wake delivery, the wait, and the closing text.
+READY_ACTS = frozenset(["release-park", "release", "msg", "wake-delivery", "wait",
+                        "schedule-wakeup", "text-only"])
+
+
+def call_acts(info, seen_reads):
+    """One tool call's acts (ACT_ORDER), every one a Bash call holds: a park
+    or a state note beside a msg still marks S's and U's boundaries (Codex
+    code pass on #150). seen_reads holds the digests of the paths the
+    session has Read so far; a Read adds its own."""
+    if info["name"] == "Bash":
+        acts = info.get("acts") or set()
+        return set(acts) if acts else {"other-buddy" if info.get("verbs") else "other-bash"}
+    return {call_act(info, seen_reads)}
+
+
+def call_act(info, seen_reads):
+    """A non-Bash tool call's act."""
+    nm = info["name"]
+    if nm.startswith(MCP_PREFIX):
+        return "mcp-chat"
+    if nm == "Skill":
+        return "skill" if info.get("skill") else "other-tool"
+    if nm == "SendMessage":
+        return "wake-delivery" if info.get("wake") else "sendmessage-other"
+    if nm == "ScheduleWakeup":
+        return "schedule-wakeup"
+    if nm in EDIT_TOOLS:
+        return "state-note" if info.get("statenote") else "edit"
+    if nm == "Read":
+        rp = info.get("rp")
+        if rp in seen_reads:
+            return "re-read"
+        seen_reads.add(rp)
+        return "read"
+    if nm in ("Grep", "Glob", "LSP"):
+        return "read"
+    if nm in JOB_TOOLS:
+        return "job-control"
+    if nm in ("Agent", "Task"):
+        return "subagent"
+    return "other-tool"
+
+
 def aggregate(files, repo_prefix):
     files.sort(key=lambda r: (r["first_ts"] if r["first_ts"] is not None else 9e18, r["path"]))
     scopes = ("machine", "repo") if repo_prefix else ("machine",)
@@ -767,6 +1023,21 @@ def aggregate(files, repo_prefix):
     MB = {s: dd(lambda: [0, 0]) for s in scopes}
     MW = {s: dd(list) for s in scopes}
     NS = {s: dd(list) for s in scopes}
+    # #150/#153 (docs/TAIL-HANDOFF-RESEARCH.md)
+    P = {s: dd(lambda: [0, 0, 0]) for s in scopes}
+    P2 = {s: dd(lambda: [0, 0]) for s in scopes}
+    P3 = {s: dd(lambda: [0, 0]) for s in scopes}
+    Q = {s: dd(lambda: [0, 0]) for s in scopes}
+    Q2 = {s: collections.Counter() for s in scopes}
+    Q3 = {s: dd(lambda: [0, 0]) for s in scopes}
+    RW = {s: dd(float) for s in scopes}
+    SP = {s: dd(list) for s in scopes}
+    SP2 = {s: dd(lambda: [0, 0]) for s in scopes}
+    TT = {s: dd(list) for s in scopes}
+    T2 = {s: dd(lambda: [0, 0, 0, 0, 0]) for s in scopes}
+    U = {s: dd(list) for s in scopes}
+    U2 = {s: dd(lambda: [0, 0]) for s in scopes}
+    U3 = {s: dd(lambda: [0, 0]) for s in scopes}
     cav = collections.Counter()
     for k in ("files", "lines", "bad_lines", "unreadable_files", "synth", "dup_requests_dropped",
               "requests_no_ts", "compaction_boundaries", "tool_use_no_result", "hook_dup_dropped",
@@ -774,7 +1045,8 @@ def aggregate(files, repo_prefix):
               "denials_in_subagent_lines(not in G)", "calls_with_more_than_one_buddy_segment",
               "buddy_segments_inside_command_substitution",
               "bash_loose_buddy_mention_not_counted",
-              "bash_loose_buddy_mention_not_counted_followed_by_a_verb_name"):
+              "bash_loose_buddy_mention_not_counted_followed_by_a_verb_name",
+              "task_notification_job_call_not_found", "main_requests_before_any_turn_start"):
         cav[k] += 0
     seen_mid, seen_tid, seen_res, seen_hook = set(), set(), set(), set()
 
@@ -835,6 +1107,7 @@ def aggregate(files, repo_prefix):
             PREFIX[s][mains[0][4]].append(mains[0][3])
         last_edit_ord = None
         bucket = {}
+        act, coordw, parks, notes, seen_reads = {}, set(), [], [], set()
         for (o, mid, r, prompt, wk) in mains:
             for s in sc:
                 w = A[s][wk]
@@ -847,18 +1120,29 @@ def aggregate(files, repo_prefix):
                 SESS_WEEK[s][wk].add(sess)
                 if prompt > HANDOFF_AT:
                     BIG[s][wk].add(sess)
-            tids = [t for t in r[7] if t not in seen_tid]
+            # a repeated assistant record repeats its tool ids (#150's re-read)
+            tids = [t for t in dict.fromkeys(r[7]) if t not in seen_tid]
             seen_tid.update(tids)
             if not r[7]:
                 bucket[o] = "3-text-only"
+                act[o] = "text-only"
                 continue
             if not tids:
                 bucket[o] = "5-other"
+                act[o] = "other-tool"
                 continue
             kinds, firsts, alltest = set(), [], True
+            wkinds, cacts = set(), set()
             for t in tids:
                 info = tools[t]
                 nm = info["name"]
+                cacts |= call_acts(info, seen_reads)
+                if nm == "Bash" and info.get("coord") or nm.startswith(MCP_PREFIX) or (
+                        nm == "Skill" and info.get("skill")) or (
+                        nm == "SendMessage" and info.get("wake")) or nm == "ScheduleWakeup":
+                    wkinds.add("coord")
+                else:
+                    wkinds.add("other")
                 if nm == "Bash" and info.get("coord"):
                     kinds.add("coord")
                     firsts.append(info["verb"])
@@ -877,6 +1161,16 @@ def aggregate(files, repo_prefix):
                     alltest = False
                 if nm in EDIT_TOOLS or (nm == "Bash" and info.get("commit")):
                     last_edit_ord = o
+            act[o] = min(cacts, key=ACT_ORDER.index)
+            if "release-park" in cacts:
+                parks.append(o)
+            if "state-note" in cacts:
+                notes.append(o)
+            if wkinds == {"coord"}:
+                coordw.add(o)
+                for s in sc:
+                    RW[s][(wk, "coordw_req")] += 1
+                    RW[s][(wk, "coordw_prompt")] += prompt
             if kinds == {"coord"}:
                 bucket[o] = "1-coord-only"
                 for s in sc:
@@ -907,6 +1201,10 @@ def aggregate(files, repo_prefix):
             seen_res.add((sess, t))
             rbytes = res[1] if res else 0
             nm = info["name"]
+            if (nm == "SendMessage" and info.get("wake")) or nm == "ScheduleWakeup":
+                key_ = "wake_calls" if nm == "SendMessage" else "schedule_calls"
+                for s in sc:
+                    RW[s][(wk, key_)] += 1
             if nm == "Bash" and info.get("verb"):
                 vs = info["verbs"]
                 if len(vs) > 1:
@@ -959,8 +1257,8 @@ def aggregate(files, repo_prefix):
                     J[s][(wk, "I")] += rbytes / 4 * later(o)
         # hook text (F)
         ssb = 0
-        inbox_ords, handoff_ords = [], []
-        for (o, ts, key, ev, kind, nb, side, uuid) in R["hooks"]:
+        inbox_ords, handoff_ords, hook_list = [], [], []
+        for (o, ts, key, ev, kind, nb, side, uuid, snd) in R["hooks"]:
             if side or ts is None:
                 continue
             k2 = (sess, key)
@@ -978,12 +1276,81 @@ def aggregate(files, repo_prefix):
                 J[s][(wk, "F")] += nb / 4 * later(o)
             if ev == "SessionStart":
                 ssb += nb
+            hook_list.append((o, kind, snd))
             if kind == "inbox":
                 inbox_ords.append(o)
             elif kind == "handoff-size":
                 handoff_ords.append(o)
         for s in sc:
             SS[s].append(ssb)
+        # #150/#153: each main request's trigger, mail sender and the buddy
+        # hook text since the previous request
+        turns = sorted(R["turns"])
+        t_ords = [x[0] for x in turns]
+        mail = sorted([(h[0], h[2]) for h in hook_list if h[2]] +
+                      [(v[0], v[5]) for v in results.values() if v[5] and not v[4]])
+        m_ords = [x[0] for x in mail]
+        h_ords = [h[0] for h in hook_list]
+        trig, first, mcls, hk, tstart = {}, {}, {}, {}, {}
+        resolved = {}  # a task notification, resolved once (its caveat counts notifications)
+        prev = -1
+        for (o, mid, r, prompt, wk) in mains:
+            i = bisect.bisect_left(t_ords, o) - 1
+            if i < 0:
+                trig[o], ts0 = "(none)", -1
+                cav["main_requests_before_any_turn_start"] += 1
+            else:
+                ts0, tg = turns[i]
+                if isinstance(tg, tuple) and i in resolved:
+                    tg = resolved[i]
+                elif isinstance(tg, tuple):
+                    ji = tools.get(tg[1])
+                    if ji is None:
+                        tg = "task:other"
+                        cav["task_notification_job_call_not_found"] += 1
+                    elif ji["name"] == "Bash" and ("wait" in (ji.get("verbs") or ()) or
+                                                   "wait" in (ji.get("acts") or ())):
+                        tg = "task:wait"  # `buddy fleet wait` too
+                    elif ji["name"] == "Bash" and ji.get("testonly"):
+                        tg = "task:test"
+                    elif ji["name"] in ("Agent", "Task"):
+                        tg = "task:subagent"
+                    else:
+                        tg = "task:other"
+                    resolved[i] = tg
+                trig[o] = tg
+            tstart[o] = ts0
+            first[o] = prev < ts0 or prev < 0
+            cl = set()
+            for j in range(bisect.bisect_right(m_ords, ts0), bisect.bisect_left(m_ords, o)):
+                cl |= mail[j][1]
+            mcls[o] = "none" if not cl else next(iter(cl)) if len(cl) == 1 else "mixed"
+            hk[o] = {hook_list[j][1] for j in range(bisect.bisect_right(h_ords, prev),
+                                                     bisect.bisect_left(h_ords, o))}
+            prev = o
+        # T: every turn by its trigger, keyed by the week of its first request
+        tsize, tprompt = collections.Counter(), collections.Counter()
+        for x in mains:
+            tsize[tstart[x[0]]] += 1
+            tprompt[tstart[x[0]]] += x[3]
+        ptrig, pturn = None, None
+        for (o, mid, r, prompt, wk) in mains:
+            for s in sc:
+                Q3[s][(wk, act[o])][0] += 1
+                Q3[s][(wk, act[o])][1] += prompt
+            if first[o]:
+                for s in sc:
+                    TT[s][(wk, trig[o])].append((prompt, tsize[tstart[o]], tprompt[tstart[o]]))
+                pair = (ptrig, trig[o])
+                if pair in DOUBLE_WAKE:
+                    for s in sc:
+                        t2 = T2[s][(wk, pair[0] + ">" + pair[1])]
+                        t2[0] += 1
+                        t2[1] += tsize[pturn]
+                        t2[2] += tprompt[pturn]
+                        t2[3] += tsize[tstart[o]]
+                        t2[4] += tprompt[tstart[o]]
+                ptrig, pturn = trig[o], tstart[o]
         # tail (K, M), keyed by the week of the last edit/commit
         if last_edit_ord is not None:
             tail = [x for x in mains if x[0] > last_edit_ord]
@@ -995,6 +1362,21 @@ def aggregate(files, repo_prefix):
                     mb = MB[s][(wk, bucket.get(x[0], "5-other"))]
                     mb[0] += 1
                     mb[1] += x[3]
+                    o = x[0]
+                    p_ = P[s][(wk, trig[o])]
+                    p_[0] += 1
+                    p_[1] += 1 if first[o] else 0
+                    p_[2] += x[3]
+                    for key_, tab in (((wk, mcls[o]), P2), ((wk, act[o]), Q)):
+                        tab[s][key_][0] += 1
+                        tab[s][key_][1] += x[3]
+                    for kd in hk[o] or {"none"}:
+                        P3[s][(wk, kd)][0] += 1
+                        P3[s][(wk, kd)][1] += x[3]
+                    Q2[s][(wk, trig[o], act[o])] += 1
+                    RW[s][(wk, "tail_coord_req")] += bucket.get(o) == "1-coord-only"
+                    RW[s][(wk, "tail_coordw_req")] += o in coordw
+                    RW[s][(wk, "tail_coordw_prompt")] += x[3] if o in coordw else 0
             ib = [i for i in inbox_ords if i > last_edit_ord]
             after_inbox = sum(1 for x in tail if x[0] > min(ib)) if ib else 0
             minutes = (mains[-1][2][1] - le[2][1]) / 60.0
@@ -1011,9 +1393,43 @@ def aggregate(files, repo_prefix):
         for s in sc:
             NS[s][mains[-1][4]].append((mx, len(over), sum(x[3] for x in over), aft,
                                         sum(x[3] for x in mains)))
+        # SP: the READY turn (the turn holding the last park) and what follows
+        # it, keyed by the week of that park
+        if parks:
+            pk = max(parks)
+            pwk = [x for x in mains if x[0] == pk][0][4]
+            ready = [x for x in mains if x[0] >= pk and tstart[x[0]] == tstart[pk]]
+            after = [x for x in mains if x[0] > pk and tstart[x[0]] != tstart[pk]]
+            for s in sc:
+                SP[s][pwk].append((len(ready), sum(x[3] for x in ready), len(after),
+                                   sum(x[3] for x in after),
+                                   sum(1 for x in ready if act[x[0]] in READY_ACTS)))
+                for x in after:
+                    sp = SP2[s][(pwk, trig[x[0]], mcls[x[0]])]
+                    sp[0] += 1
+                    sp[1] += x[3]
+        # U: after the first handoff notice (#153), keyed as N
+        if handoff_ords:
+            h0 = min(handoff_ords)
+            a = [x for x in mains if x[0] > h0]
+            nts = [o for o in notes if o > h0]
+            for x in a:
+                o = x[0]
+                ph = ("0-no-note" if not nts else "1-to-note" if o < nts[0] else
+                      "2-note" if o in nts else "3-after-note" if o > nts[-1] else "2-note")
+                for s in sc:
+                    U2[s][(mains[-1][4], ph, act[o])][0] += 1
+                    U2[s][(mains[-1][4], ph, act[o])][1] += x[3]
+                    U3[s][(mains[-1][4], trig[o])][0] += 1
+                    U3[s][(mains[-1][4], trig[o])][1] += x[3]
+            to_note = sum(1 for x in a if nts and x[0] < nts[0])
+            for s in sc:
+                U[s][mains[-1][4]].append((len(a), sum(x[3] for x in a), bool(nts), to_note,
+                                           sum(1 for x in a if nts and x[0] > nts[-1])))
     return dict(scopes=scopes, A=A, PROMPTS=PROMPTS, SESS_WEEK=SESS_WEEK, BIG=BIG, PREFIX=PREFIX,
                 C=C, DV=DV, F=F, SS=SS, G=G, GCLAIM=GCLAIM, H=H, I=I, J=J, K=K, L=L, MB=MB,
-                MW=MW, NS=NS, cav=cav)
+                MW=MW, NS=NS, P=P, P2=P2, P3=P3, Q=Q, Q2=Q2, Q3=Q3, RW=RW, SP=SP, SP2=SP2, TT=TT, T2=T2,
+                U=U, U2=U2, U3=U3, cav=cav)
 
 
 TAIL_BUCKETS = ["1-coord-only", "2-mixed", "3-text-only", "4-test-run", "5-other"]
@@ -1177,9 +1593,121 @@ def render(X, lastn, out):
             rows.append((wk, l[0], l[1], share(W[wk]["prompt"], W[wk]["prompt"] + l[1])))
         table("L subagent requests (not in any table above) scope=%s" % s,
               ["week", "subagent_requests", "subagent_prompt_tok", "main_share_of_prompt_tok"], rows)
+        render_tail_handoff(X, s, weeks, table)
     out.write("\n## CAVEATS (counts; what each means is in overhead-report.sh's header)\n")
     for k in sorted(X["cav"]):
         out.write("%s\t%d\n" % (k, X["cav"][k]))
+
+
+def render_tail_handoff(X, s, weeks, table):
+    """#150 and #153's tables (docs/TAIL-HANDOFF-RESEARCH.md); the
+    definitions are the DEFINITIONS block's turn, trigger, mail sender, act,
+    coordination-only+wake, park and state note."""
+    W = X["A"][s]
+    tailtok = {wk: sum(x[1] for x in X["K"][s][wk]) for wk in weeks}
+
+    def keyed(tab, order=None):
+        rows = []
+        for key, v in sorted(tab.items(), key=lambda kv: (kv[0][0], (order.index(kv[0][1])
+                                                            if order and kv[0][1] in order else 99),
+                                                           kv[0][1:])):
+            if key[0] in weeks:
+                rows.append(key + tuple(v if isinstance(v, list) else [v]))
+        return rows
+
+    rows = [r + (share(r[4], tailtok[r[0]]),) for r in keyed(X["P"][s], TRIGGERS)]
+    table("P tail requests by the trigger of their turn (K's tail; week of the last edit/commit) "
+          "scope=%s" % s, ["week", "trigger", "requests", "turns", "prompt_tok", "share_tail_tok"], rows)
+    rows = [r + (share(r[3], tailtok[r[0]]),) for r in keyed(X["P2"][s], MAIL_CLASSES)]
+    table("P2 tail requests by the mail sender read in their turn before them scope=%s" % s,
+          ["week", "mail_sender", "requests", "prompt_tok", "share_tail_tok"], rows)
+    rows = keyed(X["P3"][s])
+    table("P3 tail requests by the buddy hook text kind since the previous request (a request "
+          "under several kinds counts under each; none: no buddy hook text) scope=%s" % s,
+          ["week", "hook_kind", "requests", "prompt_tok"], rows)
+    rows = [r + (share(r[3], tailtok[r[0]]),) for r in keyed(X["Q"][s], ACT_ORDER)]
+    table("Q tail requests by act (first of ACT_ORDER among the request's calls) scope=%s" % s,
+          ["week", "act", "requests", "prompt_tok", "share_tail_tok"], rows)
+    rows = [(wk, tg, a, n) for (wk, tg, a), n in sorted(X["Q2"][s].items()) if wk in weeks]
+    table("Q2 tail requests by trigger and act scope=%s" % s, ["week", "trigger", "act", "requests"], rows)
+    rows = [r + (share(r[3], W[r[0]]["prompt"]),) for r in keyed(X["Q3"][s], ACT_ORDER)]
+    table("Q3 every main request by act scope=%s" % s,
+          ["week", "act", "requests", "prompt_tok", "share_week_prompt_tok"], rows)
+    rows = []
+    RW = X["RW"][s]
+    for wk in weeks:
+        w = W[wk]
+        cw = RW[(wk, "coordw_prompt")]
+        rows.append((wk, int(w["coord_req"]), share(w["coord_prompt"], w["prompt"]),
+                     int(RW[(wk, "coordw_req")]), share(cw, w["prompt"]),
+                     int(cw - w["coord_prompt"]), int(RW[(wk, "wake_calls")]),
+                     int(RW[(wk, "schedule_calls")]), int(RW[(wk, "tail_coord_req")]),
+                     int(RW[(wk, "tail_coordw_req")]), share(RW[(wk, "tail_coordw_prompt")], tailtok[wk])))
+    table("R coordination-only (#149) against coordination-only+wake (SendMessage of buddy's wake "
+          "line and ScheduleWakeup counted) scope=%s" % s,
+          ["week", "coord_only_req", "coord_only_share_prompt", "coordw_req", "coordw_share_prompt",
+           "coordw_added_prompt_tok", "wake_delivery_calls", "schedule_wakeup_calls",
+           "tail_coord_only_req", "tail_coordw_req", "tail_coordw_share_tail_tok"], rows)
+    rows = []
+    for wk in weeks:
+        v = X["SP"][s][wk]
+        rt = [x[0] for x in v]
+        rows.append((wk, len(v), sum(rt), median(rt), pct(rt, 90), sum(x[1] for x in v),
+                     sum(x[4] for x in v), sum(x[2] for x in v), sum(x[3] for x in v),
+                     sum(1 for x in v if x[2])))
+    table("S parked sessions: the READY turn (from the last `release --in-run` to its turn's end) "
+          "and the requests after it (week of that park) scope=%s" % s,
+          ["week", "sessions_parked", "ready_turn_req", "median_ready_turn_req", "p90_ready_turn_req",
+           "ready_turn_prompt_tok", "ready_turn_req_ready_acts", "after_req", "after_prompt_tok",
+           "sessions_with_after"], rows)
+    rows = [(wk, tg, mc, v[0], v[1]) for (wk, tg, mc), v in sorted(X["SP2"][s].items()) if wk in weeks]
+    table("S2 requests after the READY turn by trigger and mail sender scope=%s" % s,
+          ["week", "trigger", "mail_sender", "requests", "prompt_tok"], rows)
+    rows = []
+    for (wk, tg), v in sorted(X["TT"][s].items(), key=lambda kv: (kv[0][0], TRIGGERS.index(kv[0][1]))):
+        if wk in weeks:
+            fp = [x[0] for x in v]
+            rows.append((wk, tg, len(v), sum(x[1] for x in v), sum(x[2] for x in v), median(fp),
+                         pct(fp, 90), median([x[1] for x in v])))
+    table("T every main turn by trigger (week of its first request): what a wake costs its "
+          "recipient scope=%s" % s,
+          ["week", "trigger", "turns", "requests", "prompt_tok", "median_first_prompt",
+           "p90_first_prompt", "median_requests_per_turn"], rows)
+    utok, uph = collections.Counter(), collections.Counter()
+    for (wk, ph, a), v in X["U2"][s].items():
+        utok[wk] += v[1]
+        uph[(wk, ph)] += v[0]
+    rows = []
+    for (wk, pr), v in sorted(X["T2"][s].items()):
+        if wk in weeks:
+            wake = v[2] if pr.startswith("peer:buddy-wake") else v[4]
+            rows.append((wk, pr, v[0], v[1], v[2], v[3], v[4], wake))
+    table("T2 a buddy wake turn and a wait's landing turn back to back, either order (adjacent, "
+          "not shown to be one message); wake_turn_prompt_tok is the wake turn's scope=%s" % s,
+          ["week", "pair", "pairs", "first_turn_requests", "first_turn_prompt_tok",
+           "second_turn_requests", "second_turn_prompt_tok", "wake_turn_prompt_tok"], rows)
+    rows = []
+    for wk in weeks:
+        v = X["U"][s][wk]
+        wn = [x for x in v if x[2]]
+        rows.append((wk, len(v), sum(x[0] for x in v), median([x[0] for x in v]) if v else "NA",
+                     sum(x[1] for x in v), len(wn), median([x[3] for x in wn]) if wn else "NA",
+                     median([x[4] for x in wn]) if wn else "NA") +
+                    tuple(uph[(wk, ph)] for ph in U_PHASES))
+    table("U after the first handoff notice (#153; N's sessions and anchor; week of the session's "
+          "last request) scope=%s" % s,
+          ["week", "sessions_with_notice", "req_after", "median_req_after", "prompt_tok_after",
+           "sessions_with_state_note", "median_req_notice_to_note", "median_req_after_last_note"] +
+          ["req_" + ph for ph in U_PHASES], rows)
+    rows = [(wk, ph, a, v[0], v[1], share(v[1], utok[wk])) for (wk, ph, a), v in
+            sorted(X["U2"][s].items(), key=lambda kv: (kv[0][0], kv[0][1], ACT_ORDER.index(kv[0][2])))
+            if wk in weeks]
+    table("U2 requests after the first handoff notice by phase (0-no-note, 1-to-note, 2-note, "
+          "3-after-note) and act scope=%s" % s,
+          ["week", "phase", "act", "requests", "prompt_tok", "share_after_tok"], rows)
+    rows = [r + (share(r[3], utok[r[0]]),) for r in keyed(X["U3"][s], TRIGGERS)]
+    table("U3 requests after the first handoff notice by trigger scope=%s" % s,
+          ["week", "trigger", "requests", "prompt_tok", "share_after_tok"], rows)
 
 
 # ---------------------------------------------------------------- main
@@ -1284,7 +1812,7 @@ def _fixture(root):
         lines.append(json.dumps({"type": "user", "timestamp": ts(), "message": {"content": [
             {"type": "tool_result", "tool_use_id": tid, "content": text, "is_error": err}]}}))
 
-    def hook(ev, at, text):
+    def hook(ev, at, text, uid=None):
         a = {"type": at, "hookEvent": ev}
         if at == "hook_additional_context":
             a["content"] = [text]
@@ -1292,7 +1820,7 @@ def _fixture(root):
             a["content"] = text
         else:
             a["blockingError"] = {"blockingError": text}
-        lines.append(json.dumps({"type": "attachment", "timestamp": ts(), "uuid": "h%d" % len(lines),
+        lines.append(json.dumps({"type": "attachment", "timestamp": ts(), "uuid": uid or "h%d" % len(lines),
                                  "attachment": a}))
 
     def bash(mid, tid, cmd, result, usage=(10, 1000, 100, 5), err=False):
@@ -1358,6 +1886,80 @@ def _fixture(root):
     hook("SessionStart", "hook_success", "BUDDY live claims " + S)
     with open(os.path.join(other, "s2.jsonl"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
+    # s3, week of 2025-12-01 (#150/#153): a typed turn holding a handoff
+    # notice, a read and its re-read, a test, the state note, an edit and the
+    # commit, then the READY turn (park, msg, wake delivery, text); a peer
+    # wake turn carrying a coordinator's inbox line (inbox, text, wait); the
+    # wait's task notification turn (ScheduleWakeup).
+    lines[:] = []
+    clock[0] = 14 * 86400
+
+    def turn(kind, content, meta=False, **extra):
+        rec = {"type": "user", "timestamp": ts(), "turnOrigin": kind, "message": {"content": content}}
+        if meta:
+            rec["isMeta"] = True
+        rec.update(extra)
+        lines.append(json.dumps(rec))
+
+    turn("human", "go " + S)
+    hook("UserPromptSubmit", "hook_additional_context", "BUDDY: your prompt was 301k " + S)  # handoff
+    asst("m30", [("t30", "Read", {"file_path": "/fx/a" + S})])
+    lines.append(lines[-1])  # a repeated assistant record: one Read, not a read and a re-read
+    res("t30", "a " + S)
+    asst("m31", [("t31", "Read", {"file_path": "/fx/a" + S, "offset": 5})])
+    res("t31", "a " + S)
+    bash("m32", "t32", "go test ./x/... " + S, "ok " + S)
+    # the note written beside a msg: the request's act is msg, and it still marks U's phase
+    bash("m33", "t33", "cat > /fx/%s-state.md <<'EOF'\n%s\nEOF\nbuddy msg orc-1 'past size %s'" % (S, S, S),
+         "queued " + S)
+    asst("m34", [("t34", "Edit", {"file_path": "/fx/" + S, "old_string": S, "new_string": S})])
+    res("t34", "edited " + S)
+    bash("m35", "t35", "git commit -m '%s'" % S, "[x 1] " + S)
+    bash("m36", "t36", "buddy release item --to orc-1 --in-run r1 " + S, "parked " + S)
+    bash("m37", "t37", "buddy msg orc-1 'READY %s' && git log -1" % S, "queued " + S)
+    asst("m38", [("t38", "SendMessage", {"to": "uds:/" + S,
+                                         "message": "buddy mail #7 is queued for you (10:00:00Z): run buddy inbox"})])
+    res("t38", "sent " + S)
+    asst("m39", [], text="done " + S)
+    turn("peer", "<cross-session-message>" + S, meta=True,
+         origin={"kind": "peer", "from": "uds:/" + S,
+                 "body": "buddy mail #9 is queued for you (10:01:00Z): run buddy inbox"})
+    hook("UserPromptSubmit", "hook_additional_context",
+         "BUDDY MESSAGES (x):\n  #9 [orc-1] " + S + "\n")
+    bash("m40", "t40", "buddy inbox", '  #9 ["operator (%s)"] %s\n' % (S, S))
+    asst("m41", [], text="ack " + S)
+    bash("m42", "t42", "buddy fleet wait --for-mail --block", "started " + S)
+    turn("task_notification", "<task-notification><tool-use-id>t42</tool-use-id><summary>%s</summary>"
+         "</task-notification>" % S)
+    # two calls: the request's act is the earlier in ACT_ORDER (schedule-wakeup)
+    asst("m43", [("t43b", MCP_PREFIX + "chat_read", {"room": S}),
+                 ("t43", "ScheduleWakeup", {"delaySeconds": 1200, "prompt": S})])
+    res("t43b", "chat " + S)
+    res("t43", "scheduled " + S)
+    # a second wake straight after the wait's landing: T2's other order
+    turn("peer", "<cross-session-message>" + S, meta=True,
+         origin={"kind": "peer", "from": "uds:/" + S,
+                 "body": "buddy mail #10 is queued for you (10:02:00Z): run buddy inbox"})
+    # its own prompt size, so T2 can tell each turn's tokens apart (3,330 for m40-m42, 1,110 for m43)
+    asst("m44", [], usage=(10, 7000, 100, 5), text="again " + S)
+    with open(os.path.join(proj, "s3.jsonl"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    # s4, week of 2025-12-08: the state note written by the Write tool (s3's is a Bash note),
+    # after a handoff notice, then one request after it
+    lines[:] = []
+    clock[0] = 21 * 86400
+    turn("human", "go " + S)
+    # its own uuid: a hook record seen twice (by uuid) is a resumed copy, and s3's is h1 too
+    hook("UserPromptSubmit", "hook_additional_context", "BUDDY: your prompt was 301k " + S, uid="h4-1")
+    asst("m50", [("t50", "Write", {"file_path": "/fx/%s-state.md" % S, "content": S})])
+    res("t50", "written " + S)
+    bash("m51", "t51", "cat README.md " + S, "text " + S)
+    # a SendMessage quoting the wake line inside other text is not a wake delivery
+    asst("m52", [("t52", "SendMessage", {"to": "uds:/" + S, "message": "quoting buddy mail #8 is queued for "
+                                         "you (10:00:00Z): run buddy inbox, then " + S})])
+    res("t52", "sent " + S)
+    with open(os.path.join(proj, "s4.jsonl"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
     return repo
 
 
@@ -1414,6 +2016,68 @@ def self_test(out, err):
     c = classify_bash("command -v buddy && buddy inbox")
     want(c["verbs"] == ["inbox"] and not c["coord"], "command -v is a lookup, not a buddy call")
     want(classify_bash("buddy frobnicate")["verbs"] == ["OTHER"], "an unknown verb prints as OTHER")
+    # #150/#153 acts on commands alone, each with its negative control
+    for cmd, act in (("cat > ~/.buddy/briefs/x-state.md <<'EOF'\nn\nEOF", "state-note"),
+                     ("echo n | tee -a docs/HANDOFF-2.md", "state-note"),
+                     ("buddy release a --to b --in-run r", "release-park"),
+                     ("buddy release a", "release"), ("buddy fleet wait --block", "wait"),
+                     ("buddy release a --in-run=r", "release-park"),
+                     ("git log -3 | head", "git-read"), ("git push", "other-bash"),
+                     ("buddy who a", "look"), ("sed -n 1,5p x", "read")):
+        got = classify_bash(cmd)["acts"]
+        want(act in got, "act %s for %r, got %r" % (act, cmd, got))
+    for cmd in ("printf x >| lane-state.md", "printf n > a-state.md; buddy msg orc-1 READY",
+                'echo n >> "/x/handoff 2.md"'):
+        want("state-note" in classify_bash(cmd)["acts"], "a state note: " + cmd)
+    want({"state-note", "msg"} <= classify_bash("printf n > a-state.md; buddy msg orc-1 READY")["acts"],
+         "a note beside a msg keeps both acts")
+    for cmd in ("cat docs/handoff.md", "go test ./... > /tmp/handoff.log", "echo x > notes.md",
+                "echo 'x > lane-state.md'"):
+        want("state-note" not in classify_bash(cmd)["acts"], "not a state note: " + cmd)
+    for cmd, act in (("git worktree add ../lane", "other-bash"), ("git worktree list", "git-read"),
+                     ("git branch -D x", "other-bash"), ("git branch", "git-read"),
+                     ("sed -i '' 's/a/b/' f", "other-bash"), ("find . -name x -delete", "other-bash"),
+                     ("find . -name x", "read")):
+        want(classify_bash(cmd)["acts"] == {act}, "act %s for %r, got %r" % (act, cmd, classify_bash(cmd)["acts"]))
+    want(classify_bash("go test ./... 2>&1 | tail -3")["acts"] == {"test-run"},
+         "a test-only call's acts are test-run alone")
+    # mail-sender classes, never a label
+    for line, cls in (('  #9 ["operator (x)"] hi', {"operator"}), ("  #9 [operator] hi", {"operator"}),
+                      ("  #3 [orc-2] x", {"coordinator"}), ("  #4 CORRECTS #3 (above) — [p1] y", {"peer"}),
+                      ("BUDDY MESSAGES (x):\n  #1 [a] b\n  #2 [orc-1] c\n", {"peer", "coordinator"}),
+                      ("no inbox line [orc-1]", set()), ("  #9 [orc-1] status — [operator] next", {"coordinator"}),
+                      ("  #9 [operator-helper] x", {"peer"}),
+                      ('  #9 declared RELAYED from "a", not re-measured — [orc-3] x', {"coordinator"})):
+        want(senders_of(line) == cls, "senders_of %r: %r" % (line, senders_of(line)))
+    # turn starts, each kind once, and what starts no turn
+    for rec, msg_, kind in (
+            ({"turnOrigin": "human"}, {"content": "x"}, "operator-typed"),
+            ({"turnOrigin": "peer", "origin": {"body": "buddy mail #3 is queued for you (01:02:03Z): run buddy inbox"}},
+             {"content": "x"}, "peer:buddy-wake"),
+            ({"turnOrigin": "peer", "origin": {"body": "buddy mail #3 is queued for you (01:02:03): run buddy inbox"}},
+             {"content": "x"}, "peer:buddy-wake"),
+            ({"turnOrigin": "peer", "origin": {"body": "buddy mail is queued for you: run buddy inbox"}},
+             {"content": "x"}, "peer:buddy-wake"),
+            ({"turnOrigin": "peer", "origin": {"body": "buddy mail #3 is queued for you (01:02): run buddy inbox"}},
+             {"content": "x"}, "peer:session"),
+            ({"turnOrigin": "peer", "origin": {"body": "quoting buddy mail #3 is queued for you (01:02:03Z): "
+                                                      "run buddy inbox, then reply"}},
+             {"content": "x"}, "peer:session"),
+            ({"turnOrigin": "peer", "origin": {"body": "x", "handback": True}}, {"content": "x"},
+             "peer:subagent-handback"),
+            ({"turnOrigin": "peer", "origin": {"body": "x", "from": "uds:/x"}}, {"content": "x"}, "peer:session"),
+            ({"turnOrigin": "peer", "origin": {"body": "Do not send buddy mail #7 is queued for you ("}},
+             {"content": "x"}, "peer:session"),
+            ({"turnOrigin": "task_notification"}, {"content": "<tool-use-id>t9</tool-use-id>"}, ("task", "t9")),
+            ({"turnOrigin": "scheduled"}, {"content": "x"}, "scheduled"),
+            ({"turnOrigin": "sdk"}, {"content": "x"}, "other"),
+            ({}, {"content": "typed"}, "other"),
+            ({"isMeta": True}, {"content": "skill body"}, None),
+            ({"turnOrigin": "human", "turnCompanion": True}, {"content": "x"}, None),
+            ({"turnOrigin": "human", "isSidechain": True}, {"content": "x"}, None),
+            ({}, {"content": [{"type": "tool_result", "tool_use_id": "t"}]}, None)):
+        got = turn_trigger(rec, msg_)
+        want(got == kind, "turn_trigger %r: %r, want %r" % (rec, got, kind))
 
     saved = os.environ.get("TZ")
     os.environ["TZ"] = "UTC"
@@ -1499,6 +2163,68 @@ def self_test(out, err):
     want(cav.get("dup_requests_dropped") == "1", "CAVEATS: the resumed copy is dropped")
     want(cav.get("buddy_segments_inside_command_substitution") == "1", "CAVEATS: one segment inside $( )")
     want(cav.get("calls_with_more_than_one_buddy_segment") == "1", "CAVEATS: m2 has two segments")
+    # #150/#153, over s3 (week of 2025-12-01)
+    W3 = "2025-12-01"
+
+    def col(table, idx, *key):
+        r = row(table, *key)
+        return r[idx] if r is not None and len(r) > idx else None
+
+    for tg, n, turns in (("operator-typed", "4", "0"), ("peer:buddy-wake", "4", "2"), ("task:wait", "1", "1")):
+        want((col("P@machine", 2, W3, tg), col("P@machine", 3, W3, tg)) == (n, turns),
+             "P: %s tail requests %s in %s new turns: %r" % (tg, n, turns, row("P@machine", W3, tg)))
+    want(col("P2@machine", 2, W3, "none") == "6" and col("P2@machine", 2, W3, "mixed") == "2"
+         and col("P2@machine", 2, W3, "coordinator") == "1",
+         "P2: the coordinator's hook line, then a quoted operator slot in `buddy inbox`'s result: %r"
+         % (T.get("P2@machine"),))
+    want(col("P3@machine", 2, W3, "inbox") == "1" and col("P3@machine", 2, W3, "none") == "8",
+         "P3: one tail request after inbox hook text: %r" % (T.get("P3@machine"),))
+    for a, n in (("release-park", "1"), ("msg", "1"), ("wake-delivery", "1"), ("text-only", "3"),
+                 ("inbox", "1"), ("wait", "1"), ("schedule-wakeup", "1")):
+        want(col("Q@machine", 2, W3, a) == n, "Q: %s %s: %r" % (a, n, row("Q@machine", W3, a)))
+    want(col("Q2@machine", 3, W3, "peer:buddy-wake", "inbox") == "1", "Q2: inbox under the peer wake")
+    want(col("Q3@machine", 2, W3, "wake-delivery") == "1" and col("Q3@machine", 2, W3, "read") == "1"
+         and col("Q3@machine", 2, W3, "re-read") == "1" and col("Q3@machine", 2, W3, "msg") == "2",
+         "Q3: every request by act: %r" % (T.get("Q3@machine"),))
+    r3 = row("R@machine", W3)
+    # m37 is a msg beside a git read: neither definition counts it, and its act is msg
+    want(r3 is not None and r3[1] == "3" and r3[3] == "5" and r3[6] == "1" and r3[7] == "1"
+         and r3[8] == "3" and r3[9] == "5", "R: 3 coordination-only, 5 with the wake and the "
+         "ScheduleWakeup: %r" % (r3,))
+    s3 = row("S@machine", W3)
+    want(s3 is not None and s3[1:4] == ["1", "4", "4"] and s3[6] == "4" and s3[7] == "5" and s3[9] == "1",
+         "S: one park, a READY turn of 4 (all READY acts), 5 requests after it: %r" % (s3,))
+    want(col("S2@machine", 3, W3, "peer:buddy-wake", "coordinator") == "1"
+         and col("S2@machine", 3, W3, "peer:buddy-wake", "mixed") == "2"
+         and col("S2@machine", 3, W3, "task:wait", "none") == "1"
+         and col("S2@machine", 3, W3, "peer:buddy-wake", "none") == "1", "S2: %r" % (T.get("S2@machine"),))
+    want(col("T@machine", 2, W3, "operator-typed") == "1" and col("T@machine", 3, W3, "operator-typed") == "10"
+         and col("T@machine", 3, W3, "peer:buddy-wake") == "4" and col("T@machine", 2, W3, "task:wait") == "1",
+         "T: turns %r" % (T.get("T@machine"),))
+    # wake (m40-m42) then the fleet wait's landing (m43), then a wake again (m44)
+    t2a, t2b = row("T2@machine", W3, "peer:buddy-wake>task:wait"), row("T2@machine", W3, "task:wait>peer:buddy-wake")
+    # each turn's prompt by value: m40-m42 3 x 1,110, m43 1,110, m44 7,110; the wake turn's column
+    # names the wake side of the pair, never the other
+    want(t2a is not None and t2a[2:8] == ["1", "3", "3330", "1", "1110", "3330"],
+         "T2: wake then wait, the wake turn first: %r" % (t2a,))
+    want(t2b is not None and t2b[2:8] == ["1", "1", "1110", "1", "7110", "7110"],
+         "T2: wait then wake, the wake turn second: %r" % (t2b,))
+    u3 = row("U@machine", W3)
+    want(u3 is not None and u3[1:3] == ["1", "15"] and u3[5:8] == ["1", "3", "11"]
+         and u3[8:12] == ["0", "3", "1", "11"],
+         "U: 15 after the notice, 3 to the note, 11 after it: %r" % (u3,))
+    for ph, a, n in (("1-to-note", "read", "1"), ("1-to-note", "re-read", "1"), ("1-to-note", "test-run", "1"),
+                     ("2-note", "msg", "1"), ("3-after-note", "edit", "1"), ("3-after-note", "commit", "1")):
+        want(col("U2@machine", 3, W3, ph, a) == n, "U2: %s %s: %r" % (ph, a, row("U2@machine", W3, ph, a)))
+    want(col("U3@machine", 2, W3, "operator-typed") == "10", "U3: by trigger %r" % (T.get("U3@machine"),))
+    # s4: a Write-tool state note marks the note phase too
+    W4 = "2025-12-08"
+    want(col("U@machine", 5, W4) == "1" and col("U2@machine", 3, W4, "2-note", "state-note") == "1"
+         and col("U2@machine", 3, W4, "3-after-note", "read") == "1",
+         "U: a Write-tool state note: %r %r" % (row("U@machine", W4), T.get("U2@machine")))
+    want(col("R@machine", 6, W4) == "0" and col("Q3@machine", 2, W4, "sendmessage-other") == "1",
+         "R/Q3: a quoted wake line is another SendMessage: %r" % (row("R@machine", W4),))
+    want(col("P@machine", 2, WK, "other") == "5", "P: s1's prompt has no turnOrigin: other")
     # The positive control for the privacy check: the fixture holds the sentinel.
     with tempfile.TemporaryDirectory() as d:
         _fixture(d)

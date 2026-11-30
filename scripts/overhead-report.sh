@@ -46,6 +46,19 @@
 #            test run, other; tail requests after inbox text in the tail;
 #            minutes from the last edit to the last request)
 #   N handoff overrun   L subagent requests (in no table above)
+#   #150/#153 (docs/TAIL-HANDOFF-RESEARCH.md; definitions turn, trigger,
+#   mail sender, act, coordination-only+wake, park, state note):
+#   P  tail requests by their turn's trigger, P2 by the mail sender read in
+#      the turn, P3 by the buddy hook text since the previous request
+#   Q  tail requests by act, Q2 by trigger and act, Q3 every main request
+#      by act
+#   R  coordination-only against coordination-only+wake
+#   S  the READY turn of a parked session and the requests after it, S2
+#      those after it by trigger and mail sender
+#   T  every main turn by trigger: what a wake costs its recipient; T2 a
+#      wake turn and a wait's landing turn back to back
+#   U  after the first handoff notice, by phase (to the state note, the
+#      note, after it), U2 by phase and act, U3 by trigger
 #   CAVEATS  counts of what was dropped, skipped or not counted
 #
 # WHAT IT MISSES (the CAVEATS lines count each):
@@ -58,7 +71,10 @@
 #     done-checks, `--self-test`, go test|build|vet|run, gofmt, linters, make,
 #     cargo, pytest, the JS and Swift runners), a lower bound still; a test
 #     behind `buddy mem admit ... && { ...; }` is a test run there;
-#   - "after inbox" does not show the mail caused the request;
+#   - "after inbox" does not show the mail caused the request, nor a
+#     trigger that its turn's requests answer it; a coordinator is a sender
+#     label beginning `orc-`, a convention, not a check;
+#   - a state note written by `cp`, an editor or a script is not seen;
 #   - edge weeks are partial; transcripts older than Claude Code keeps
 #     (about 30 days) are gone.
 #
