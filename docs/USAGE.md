@@ -2681,6 +2681,8 @@ ids; see "Landing through an orchestrator") and `sh scripts/subagent-report.sh
 ran on, subagent transcripts per session, orchestrators' first-launch prompt and
 landing reads, buddy-verb Bash bytes; its header says what each number feeds).
 
+`sh scripts/overhead-report.sh [--weeks N] [--repo] [--jobs N]` is the token-overhead audit's instrument (#149), so a later audit's numbers compare with its: per week, over every project's main-thread transcripts, requests and prompt tokens, coordination-only requests, carried bytes (skills, verb calls, hook text; bytes/4 x the session's later requests, an upper bound), the tail after the last edit or commit and its composition, handoff overrun past 300k, verb calls by verb (by the call's first verb, as #149 counted, and by each buddy segment, `$( )` included), hook text by marker and denials by kind; a SUMMARY table repeats #149's headline columns. Its definitions are one block of `scripts/overhead-report.py`, named as #149 names them, and its header says what each table misses; `--repo` adds the tables for this checkout and its worktrees alone. Counts, byte lengths, week labels and fixed marker names only; `--self-test` runs it over a fixture.
+
 `sh scripts/leftover-report.sh [--all] [<repo> ...]` (darwin) lists this user's processes
 that launchd adopted when their parent died (not those launchd started), each
 tied to a session by the `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID` in its
