@@ -131,6 +131,8 @@ func TestMailWaitRefusals(t *testing.T) {
 	// Controls: the same session, plainly, declares a mail wait; --block
 	// with no --on is accepted for mail and still refused without it.
 	out := b.ok(t, "sess-c", "wait", "--for-mail", "--until", "30m")
+	// sess-c declared before, so its keep-alive line is the short one
+	// (D-244); it still spells the check whole.
 	if !strings.Contains(out, "woken by your mail: clear nothing") || strings.Contains(out, "woken first:") ||
 		!strings.Contains(out, "run `buddy wait check` once") {
 		t.Fatalf("a mail wait's keep-alive line carries the mail stop step, its check spelled whole:\n%s", out)

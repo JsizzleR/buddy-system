@@ -693,8 +693,8 @@ ledger row entered through the CLI (D-006).
 
 76. **Recovery admission is exact-version and terminal-evidence-bound (D-075).** Codex `reconcile` is withdrawn (D-077); D-075 supersedes D-070's "Claude resume is unsupported". Do not propose: reconcile back, SDK history as terminal evidence. (full text: `CODEX_CHARTER=adapter`)
 
-77. **Adapter mail is its own register in the legacy views (D-076).** `who`/`status` print
-    an `ADAPTER` line beside `INBOX`; a send counts adapter mail separately and never claims
+77. **Adapter mail is its own register in the legacy views (D-076).** `who`/`status` report
+    adapter mail apart from `INBOX`; a send counts adapter mail separately and never claims
     a legacy drain for an adapter recipient; no socket wake is offered to one; a legacy
     correction of adapter mail refuses. A lifecycle PostToolUse renews only claims covering
     the paths it names. `hello --session` still refuses non-hook stdin and names `</dev/null`.
@@ -1099,16 +1099,16 @@ ledger row entered through the CLI (D-006).
     operator's, not taken. Do not propose failing it closed, `_FORCE=1`, or a buddy verb for a
     batch.
 
-118. **buddy's views say their facts; the why is in the skill (D-123, D-167).** hello's chat and help
-    lines, an ended roster row (no context note; D-091's 24-hour window unchanged), the
-    `who`/`status` suffixes, the `msg` wake clause and the plain inbox header were cut to words
-    only. Kept: every help-line name (D-046), a slot claim's and one's own description in hello (a
-    hand-off path rides them; D-224), the wake address and "stays queued" (D-041, D-052), "cannot say"
-    apart from "none" (D-065), "untrusted", every fence, verdict and EXIT/JOBS clause. Do not
-    propose restoring an explanation the skill holds, or cutting those.
-    D-167: a wait declaration's keep-alive and timer lines say facts too, and `ids ls` folds blocks
-    taken over 3d ago into a count that `--all` lists; a folded block is still held. D-203 puts its
-    skip and stop back, `/loop` bare.
+118. **buddy's views say their facts; the why is in the skill (D-123, D-167, D-244).** Cut to
+    words only: hello's chat and help lines, an ended roster row (D-091's window kept), the
+    `who`/`status` suffixes, the `msg` wake clause, the plain inbox header. Kept: every help-line
+    name (D-046), a slot claim's and one's own description in hello (D-224), the wake address and
+    "stays queued" (D-041, D-052), "cannot say" apart from "none" (D-065), "untrusted", every
+    fence, verdict and EXIT/JOBS clause. Do not propose restoring an explanation the skill holds,
+    or cutting those. D-167: wait's keep-alive and timer lines too; `ids ls` folds blocks over 3d
+    old (held; `--all` lists). D-203: skip and stop back, `/loop` bare. D-244: one `NONE`
+    row for empty registers; keep-alive in full once per incarnation; a one-line unknown verb;
+    25 closed rows on `ls --all`.
 
 119. **Removal is `scripts/uninstall.sh`, run by `buddy uninstall` (D-124, D-125, D-126, D-173, D-176, D-178, D-179, D-181): chat first, buddy last, one lock with install.** Do not propose: a `--purge`, editing other settings, killing a daemon or a process, or removing buddy before chat. (full text: part `install`)
 

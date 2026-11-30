@@ -791,6 +791,8 @@ the same work.
 buddy claim api-refactor --desc "reworking the handler layer" --scope internal/api
 buddy ls                          # the board: who holds what, STALE where a holder has gone quiet
 buddy ls api-refactor             # those claims' rows alone (exact slugs); exit 1 names each with no row (D-218)
+buddy ls --all                    # open claims and the newest 25 closed; a last line counts the rest (D-244)
+buddy ls --all=every              # every claim ever recorded, uncut
 buddy release api-refactor
 buddy release api-refactor api-refactor-shared   # several: ONE transaction, all or nothing (D-093)
 buddy who api-refactor            # every scope of the claim, one per line, uncut (D-094)
@@ -1186,7 +1188,7 @@ unwoken:
 
 ```sh
 buddy msg bravo "take the router bundle"
-# queued for bravo — bravo last reported idle 10m ago; a session waiting at its prompt runs no tool, so delivery waits for its next tool call; to wake it now: SendMessage to "uds:/tmp/cc-socks/21180.sock" with the text "buddy mail #7 is queued for you (20:28:40Z): run buddy inbox" (D-039; a different permission mode holds it for its user); this copy stays queued either way
+# queued for bravo — bravo last reported idle 10m ago; delivery waits for its next tool call; to wake it now: SendMessage to "uds:/tmp/cc-socks/21180.sock" with the text "buddy mail #7 is queued for you (20:28:40Z): run buddy inbox" (D-039; a different permission mode holds it for its user); this copy stays queued either way
 ```
 
 The same wake also goes to stderr as one line,
@@ -1335,7 +1337,7 @@ buddy who <target> --exit         # its EXIT line alone: a pipe (`| grep EXIT`) 
 # DIRTY PATHS  3 recorded to this session (observations, not locks): internal/api/x.go, …
 # BASE         079dd6a7 (3 behind main, 12m ago), as of its last reported turn
 # INBOX        1 undelivered
-# ADAPTER      (none)
+# NONE         adapter, wait, waiters, authority
 # JOBS         1 shell(s) running directly under its harness process (pid 30479) when sampled: pid 81311 12m — untracked by the ledger; closing its pane may end them
 # EXIT         2 claim(s) held; no wait declared; 1 shell(s) running under it (JOBS above) — ending now would leave the claim(s) held; `buddy release <slug>` first: api-work, docs-pass
 ```
@@ -1380,6 +1382,10 @@ where it is yours, else its owner or the operator; never delete a
 `-wal`). It refuses and repairs nothing and never changes `status`'s exit
 status. A ledger file that itself refuses the write gets no line (the verb's
 text says so), and nor does a fleet beside it (`buddy fleet status` reads it).
+A register that holds nothing prints no row of its own: it is named on ONE
+`NONE` row (D-244), so an absent register still reads as "none", never as left
+out (D-023). `CLAIMS HELD`, `JOBS` and `EXIT` always print; a `WAITED ON` asked
+for by `who <slug>` prints even when no one waits.
 Named by a claim slug, `who <slug>` reports the holder, and its `WAITED ON` line
 lists only the waits on THAT claim and names it (`WAITED ON    on claim "run32" by
 3 session(s), ...`); named any other way, it lists the waits on every claim the
@@ -1649,6 +1655,12 @@ buddy wait --on api-work --until 3h --note "then: rebase, run check.sh"
 # note: then: rebase, run check.sh
 buddy wait ls                        # every open wait, oldest first     buddy wait clear   # withdraw yours
 ```
+
+The keep-alive line above is said in full on a session's first wait of its
+incarnation; every later one in that incarnation is one shorter line with the
+same command, skip and stop step, marked `(in full on this session's first
+wait)` (D-244). A wait declared for another session (`--session`) is always in
+full: its reader is the declarer.
 
 **Ask the holder as you wait (D-130).** A wait is a ledger row; nothing sends
 it to the holder, which sees it only where somebody looks (`status`, `who`,

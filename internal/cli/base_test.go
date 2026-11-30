@@ -89,7 +89,7 @@ func TestTheRosterSaysWhereASessionsBaseStandsAgainstMain(t *testing.T) {
 	if row := rowOf(t, f, "bravo"); strings.Contains(row, "base ") {
 		t.Fatalf("no Stop has run, so no base may print:\n%s", row)
 	}
-	if w := whoOf(t, f, "bravo"); !strings.Contains(w, "BASE         (none recorded") {
+	if w := whoOf(t, f, "bravo"); !noneRowHas(w, "base") {
 		t.Fatalf("who must say the base is unrecorded:\n%s", w)
 	}
 

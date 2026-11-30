@@ -189,6 +189,22 @@ func cmdWaitDeclare(args []string, env Env) error {
 		// waiter's, or to none (verdict panel lens).
 		return usageRefusal("--for-mail is for the harness's own session: a mail wait's wake is its block's completion notice, which reaches only the harness that ran it, and this one is not "+fence.Line(si.Label, 64)+"'s; nothing was recorded", usageWait)
 	}
+	// ONCE PER SESSION (#154, D-244): the keep-alive rule in full on this
+	// incarnation's first declaration, one short line on every later one.
+	// The state is the session_waits row already there, one per session_id
+	// and never deleted, carrying the incarnation it was declared under: a
+	// row of THIS incarnation, open or closed, means this session has
+	// declared before and was handed the rule then. No schema change. Read
+	// before the declaration overwrites it, outside its transaction: a race
+	// with a second declaration costs the full text once more, never less.
+	// Declared for another session (--session from an orchestrator's shell),
+	// the reader is the declarer, who was told nothing: always in full.
+	declaredBefore := false
+	if self {
+		if prev, ok, err := st.WaitOf(si.SessionID); err == nil && ok && prev.Incarnation == si.Incarnation {
+			declaredBefore = true
+		}
+	}
 	var w store.Wait
 	var replaced *store.Wait
 	if *forMail {
@@ -209,7 +225,12 @@ func cmdWaitDeclare(args []string, env Env) error {
 	if codex {
 		fmt.Fprintln(env.Stdout, "Codex: run `"+buddyCmd(env)+" wait check` in "+where+" to read its wait; automatic scheduling is unsupported and cache timing is unknown")
 	} else {
-		fmt.Fprintln(env.Stdout, keepAliveAdvice(now, c, observed, where, buddyCmd(env), wokenStep(w, waitClearCmd(self, si, buddyCmd(env)), buddyCmd(env))))
+		clear := waitClearCmd(self, si, buddyCmd(env))
+		if declaredBefore {
+			fmt.Fprintln(env.Stdout, keepAliveAdviceShort(now, c, observed, buddyCmd(env), wokenStepShort(w, clear, buddyCmd(env))))
+		} else {
+			fmt.Fprintln(env.Stdout, keepAliveAdvice(now, c, observed, where, buddyCmd(env), wokenStep(w, clear, buddyCmd(env))))
+		}
 	}
 	if len(w.Targets) == 0 && !w.IsMail() {
 		// A timer never lands, so no verdict ever ends it early: the park it
@@ -895,6 +916,45 @@ func keepAliveAdvice(now time.Time, c store.ContextSample, observed bool, where,
 	}
 }
 
+// keepAliveAdviceShort is the keep-alive line on a session's later
+// declarations (#154, D-244): the same tier facts, the command, its skip
+// and its stop, without the why the first one gave. 330 of 489 bytes on
+// each of 2,958 `wait --until 2h` calls in four weeks was that paragraph,
+// read again by a session that had read it already. The command keeps its
+// "no interval" (D-203: an interval makes a cron) and the stop step stays,
+// because the lanes D-203 measured were woken and never stopped.
+//
+// Only for the session's own declaration (self), so "THIS session" is always
+// the right session here. RESIDUAL: a wait an orchestrator declared for this
+// session (--session) leaves a row of this incarnation too, so the session's
+// own first declaration after it is short; the short line still names the
+// command, its skip and its stop, and the core skill holds the why.
+func keepAliveAdviceShort(now time.Time, c store.ContextSample, observed bool, bin, woken string) string {
+	label, pays, known := cacheTier(c, observed)
+	arm := "`/loop " + bin + " wait check` in THIS session, no interval, unless a wake is due within " + span(keepAlivePeriod) +
+		" (in full on this session's first wait); " + woken
+	switch {
+	case !pays:
+		return fmt.Sprintf("keep-alive: none: the last observed cache write (%s ago) was on the %s tier", age(now, c.TierAt), label)
+	case !known:
+		return "keep-alive: no cache tier observed yet: " + arm
+	default:
+		return fmt.Sprintf("keep-alive: cache %s tier (last written %s ago): %s", label, age(now, c.TierAt), arm)
+	}
+}
+
+// wokenStepShort is wokenStep's stop step without its why. A mail wait keeps
+// its one check (Codex code pass): with no --block nothing else closes the
+// row once the mail lands, and a session whose first wait was a timer was
+// never told the mail step in full. The check is spelled whole, as
+// wokenStep's is (a bare `wait check` is the shell's builtin).
+func wokenStepShort(w store.Wait, clear, bin string) string {
+	if w.IsMail() {
+		return "woken by your mail: clear nothing (with no block, run `" + bin + " wait check` once); once it lands, stop the loop"
+	}
+	return "woken first: " + clear + ", then stop the loop"
+}
+
 // keepAliveArm is the advice both arming arms share (D-203): skip, arm, stop.
 // woken is wokenStep's: the stop step for the wait declared.
 func keepAliveArm(where, bin, woken string) string {
@@ -1226,7 +1286,16 @@ func waiterNote(st *store.Store, si store.SessionInfo, now time.Time) string {
 	if err != nil || !ok {
 		return "" // a note never costs the send (D-032)
 	}
-	return fmt.Sprintf("; it declared a wait %s ago on %s, %s, %s", span(now.Sub(w.Since)), waitPhrase(now, w),
+	// An unlanded mail wait is "mail" alone here (#154, D-244): waitPhrase's
+	// definition of what lands one (a direct message after #N, never a
+	// broadcast or its own send) is for the waiter, about 95 bytes on every
+	// send to a session parked on mail; the sender of a direct message needs
+	// only that the recipient waits on one.
+	on := waitPhrase(now, w)
+	if w.IsMail() && !w.Mail.Found {
+		on = "mail"
+	}
+	return fmt.Sprintf("; it declared a wait %s ago on %s, %s, %s", span(now.Sub(w.Since)), on,
 		deadlinePhrase(now, w), lastCheckPhrase(now, w))
 }
 

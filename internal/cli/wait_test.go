@@ -559,7 +559,7 @@ func TestViewsIgnoreAnOpenWaitOfAnotherIncarnation(t *testing.T) {
 	if _, err := db.Exec(`UPDATE session_waits SET incarnation='an-earlier-one' WHERE session_id='sess-a'`); err != nil {
 		t.Fatal(err)
 	}
-	if who := w.ok(t, "sess-a", "who", "alpha"); !strings.Contains(who, "WAITING      none declared") {
+	if who := w.ok(t, "sess-a", "who", "alpha"); !noneRowHas(who, "wait") {
 		t.Fatalf("another incarnation's open row shown as this session's:\n%s", who)
 	}
 	if out := w.ok(t, "sess-b", "msg", "alpha", "hi"); strings.Contains(out, "declared a wait") {
@@ -778,7 +778,7 @@ func TestViewsRenderTheOneVerdict(t *testing.T) {
 		t.Fatalf("expired and not yet checked:\n%s", got)
 	}
 	// Control: bravo declared nothing and holds nothing.
-	if got := w.ok(t, "sess-b", "status"); !strings.Contains(got, "WAITING      none declared") || strings.Contains(got, "WAITED ON") {
+	if got := w.ok(t, "sess-b", "status"); !noneRowHas(got, "wait") || strings.Contains(got, "WAITED ON") {
 		t.Fatalf("a session with no wait and no claims:\n%s", got)
 	}
 }
@@ -830,7 +830,7 @@ func TestHelloRestatesAWaitAndNamesAPredecessors(t *testing.T) {
 	if !strings.Contains(out, `BUDDY: an earlier run of this session id was WAITING on claim "api-work" (held by bravo, seen 6m ago) (declared 6m ago, deadline in 2h54m); that wait ended with it. To wait again: buddy wait --on api-work --until 2h54m, then /loop buddy wait check`) {
 		t.Fatalf("a revival names the predecessor's wait:\n%s", out)
 	}
-	if who := w.ok(t, "sess-a", "status"); !strings.Contains(who, "WAITING      none declared") {
+	if who := w.ok(t, "sess-a", "status"); !noneRowHas(who, "wait") {
 		t.Fatalf("the predecessor's wait is not this incarnation's:\n%s", who)
 	}
 	// Past its deadline, a predecessor's wait is not mentioned.

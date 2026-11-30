@@ -28,7 +28,7 @@ func TestLegacyViewsReportAdapterMail(t *testing.T) {
 	f, sender, recipient := adapterFixture(t)
 	// Control first: before any adapter mail, the session reads like any other.
 	out, _, _ := f.run(t, f.repo, "", "who", recipient.SessionID)
-	if !strings.Contains(out, "ADAPTER      (none)") {
+	if !noneRowHas(out, "adapter") || strings.Contains(out, "ADAPTER ") {
 		t.Fatalf("an empty adapter register must say so: %s", out)
 	}
 	if out, errw, code := f.run(t, f.repo, "", "msg", recipient.SessionID, "--from", "op", "first"); code != 0 ||

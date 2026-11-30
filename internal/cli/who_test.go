@@ -191,7 +191,7 @@ func TestMsgSaysWhenTheRecipientHasReportedIdle(t *testing.T) {
 	f.clock = f.clock.Add(2 * 60 * 60 * 1e9)
 	out, _, code = f.run(t, f.repo, "", "msg", "bravo", "go")
 	if code != 0 || !strings.Contains(out, "queued for bravo") ||
-		!strings.Contains(out, "bravo last reported idle 2h ago; a session waiting at its prompt runs no tool, so delivery waits for its next tool call") {
+		!strings.Contains(out, "bravo last reported idle 2h ago; delivery waits for its next tool call") {
 		t.Fatalf("want the idle note on a direct message:\n%s", out)
 	}
 	out, _, code = f.run(t, f.repo, "", "msg", "all", "go everyone")

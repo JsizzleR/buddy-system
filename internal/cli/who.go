@@ -259,6 +259,8 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 		}
 	}
 	hs := readHolders(env, st)
+	// none collects the registers that hold nothing, for the NONE row below.
+	var none []string
 	fmt.Fprintf(out, "CLAIMS HELD  %d\n", len(held))
 	for i, c := range held {
 		if i == maxRows {
@@ -305,12 +307,12 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 	case hidden > 0:
 		fmt.Fprintf(out, "DIRTY PATHS  (none in a worktree that exists; %d recorded in a worktree that no longer exists, not shown)\n", hidden)
 	default:
-		fmt.Fprintln(out, "DIRTY PATHS  (none recorded)")
+		none = append(none, "dirty paths")
 	}
 
 	// BASE (D-038) — the commit this session's tree was on when its last
-	// reported turn ended, and where that stands against main NOW. Printed
-	// as "(none recorded)" rather than omitted (D-023): absent means the Stop
+	// reported turn ended, and where that stands against main NOW. Named on
+	// the NONE row rather than left out (D-023, D-244): absent means the Stop
 	// hook has not reported, not that the tree is current.
 	var bases map[string]store.Base
 	if !exitOnly {
@@ -327,7 +329,7 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 		fmt.Fprintf(out, "BASE         %s, as of its last reported turn\n",
 			strings.TrimPrefix(newBaseReader(env.Cwd).note(now, b), "base "))
 	} else {
-		fmt.Fprintln(out, "BASE         (none recorded; the Stop hook records it)")
+		none = append(none, "base")
 	}
 
 	// INBOX — messages queued and not yet drained. For a live session that is
@@ -340,7 +342,7 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 	// 2 s ago is a queue draining, and the same count with an oldest of 2 h is
 	// a channel nobody is reading. The count alone cannot tell them apart.
 	if len(msgs) == 0 {
-		fmt.Fprintln(out, "INBOX        0 undelivered")
+		none = append(none, "inbox")
 	} else {
 		fmt.Fprintf(out, "INBOX        %d undelivered, the oldest %s old\n", len(msgs), age(now, oldestOf(msgs)))
 	}
@@ -351,7 +353,11 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "ADAPTER      "+adapterRegister(ab, now))
+	if reg := adapterRegister(ab, now); reg != "" {
+		fmt.Fprintln(out, "ADAPTER      "+reg)
+	} else {
+		none = append(none, "adapter")
+	}
 
 	// WAITING — what this session has declared it is waiting on (D-033), with
 	// the one Verdict every view renders, when its keep-alive last checked in,
@@ -370,7 +376,7 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 			waitPhrase(now, w), span(now.Sub(w.Since)), deadlinePhrase(now, w), lastCheckPhrase(now, w),
 			observedRequest(now, c, observed), readyPhrase(w), notePhrase(w))
 	} else {
-		fmt.Fprintln(out, "WAITING      none declared")
+		none = append(none, "wait")
 	}
 	// WAITED ON — the other end (field notes §9's `blocked-on`): the sessions
 	// that declared a wait on a claim this one holds. Information; nothing
@@ -414,7 +420,10 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 			on = "on claim " + strconv.Quote(fence.Line(onSlug, 128)) + " "
 		}
 		switch {
+		case len(waiting) == 0 && onSlug == "":
+			none = append(none, "waiters")
 		case len(waiting) == 0:
+			// Named by a slug, the row is the answer asked for (D-092): kept.
 			fmt.Fprintf(out, "WAITED ON    %sby no declared wait\n", on)
 		case riders:
 			// A batched run forming (D-049): the holder reads who is in.
@@ -440,13 +449,28 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 		if len(changed) == 0 {
 			// Worded as the measurement: no watched file carries a later
 			// mtime, and how many could not be read at all — not "nothing
-			// changed", which a missing file would make untrue.
-			fmt.Fprintf(out, "AUTHORITY    no watched file's mtime is later than this session's start (%s)\n", unreadNote(unread))
+			// changed", which a missing file would make untrue. On the NONE
+			// row as "authority", the unread count beside it.
+			item := "authority"
+			if unread > 0 {
+				item += fmt.Sprintf(" (%d watched path(s) unchecked: not readable as a file)", unread)
+			}
+			none = append(none, item)
 		}
 		for _, a := range changed {
 			fmt.Fprintf(out, "AUTHORITY    %s changed on disk %s ago, AFTER this session started (%s ago) — its copy may be stale\n",
 				fence.Line(a.Path, 512), age(now, a.ModTime), age(now, si.Started))
 		}
+	}
+
+	// NONE — every register above that holds nothing for this session, on
+	// ONE row (#154, D-244). Each was its own row saying so: 7 of 11 rows of
+	// a one-claim session's report, read on 2,242 status/who calls in four
+	// weeks. D-023's rule stands: an absent row and a "none" row are the two
+	// things a reader confuses, so the register is NAMED here, never silently
+	// dropped. Fixed words only; nothing here is peer text.
+	if len(none) > 0 {
+		fmt.Fprintln(out, "NONE         "+strings.Join(none, ", "))
 	}
 
 	// JOBS — the shells still running under its harness process (jobs.go,
@@ -553,16 +577,8 @@ func joinWhole(items []string, max int, render func(string) string) string {
 	return b.String()
 }
 
-// unreadNote says how many watched paths were not files that could be read.
-func unreadNote(unread int) string {
-	if unread == 0 {
-		return "every watched file was read"
-	}
-	return fmt.Sprintf("%d watched path(s) could not be read as a file and were not checked", unread)
-}
-
 // adapterRegister is the ADAPTER line's text: what the ledger records about
-// the session's adapter channel, "(none)" when it records nothing.
+// the session's adapter channel, "" when it records nothing (the NONE row).
 func adapterRegister(a store.AdapterBacklog, now time.Time) string {
 	var parts []string
 	if a.Current > 0 {
@@ -573,9 +589,6 @@ func adapterRegister(a store.AdapterBacklog, now time.Time) string {
 	}
 	if a.Endpoint {
 		parts = append(parts, "a receiving endpoint is registered; it is woken through its adapter, never a legacy socket wake")
-	}
-	if len(parts) == 0 {
-		return "(none)"
 	}
 	return strings.Join(parts, "; ")
 }

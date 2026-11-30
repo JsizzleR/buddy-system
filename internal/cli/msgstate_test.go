@@ -78,7 +78,7 @@ func TestMsgReportsTheTargetsObservedState(t *testing.T) {
 				f.clock = f.clock.Add(2 * time.Hour)
 			},
 			// The D-027 wording, kept: it is the observation and not a prediction.
-			want: "queued for bravo — bravo last reported idle 2h ago; a session waiting at its prompt runs no tool, so delivery waits for its next tool call",
+			want: "queued for bravo — bravo last reported idle 2h ago; delivery waits for its next tool call",
 			// Idle outranks stale: the idle row says WHY the session is quiet.
 			not: []string{"STALE", "GONE", "ENDED"},
 		},
@@ -351,7 +351,7 @@ func TestWhoDatesTheOldestUndeliveredMessage(t *testing.T) {
 	if _, errw, code := f.run(t, f.wtB, "", "inbox", "--session", "sess-b"); code != 0 {
 		t.Fatal(errw)
 	}
-	if out, _, _ = f.run(t, f.repo, "", "who", "bravo"); !strings.Contains(out, "INBOX        0 undelivered\n") {
+	if out, _, _ = f.run(t, f.repo, "", "who", "bravo"); !noneRowHas(out, "inbox") {
 		t.Fatalf("a drained inbox carries no age:\n%s", out)
 	}
 }

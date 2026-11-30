@@ -59,7 +59,7 @@ func TestMsgResultLineNamesCodexInbox(t *testing.T) {
 				}
 				f.clock = f.clock.Add(2 * time.Hour)
 			},
-			want: "queued for bravo — bravo last reported idle 2h ago; a session waiting at its prompt runs no tool, so delivery waits for its next tool call",
+			want: "queued for bravo — bravo last reported idle 2h ago; delivery waits for its next tool call",
 		},
 		{
 			// A native Codex session registers by a hand-run hello under its
@@ -123,7 +123,7 @@ func TestMsgResultLineNamesCodexInbox(t *testing.T) {
 				f.clock = f.clock.Add(2 * time.Hour)
 			},
 			inbox: []string{"inbox", "--session", "sess-b"},
-			want:  "queued for bravo — bravo last reported idle 2h ago; a session waiting at its prompt runs no tool, so delivery waits for its next tool call",
+			want:  "queued for bravo — bravo last reported idle 2h ago; delivery waits for its next tool call",
 			codex: true,
 		},
 	} {

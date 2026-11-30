@@ -14,7 +14,7 @@ buddy skill's):
   no inbox and no brake. For a notes directory, run `git init` and then
   `buddy init` there, once (the operator's call for a directory they keep:
   it puts a `.git` in it). With no commit everything works except what needs
-  one: `BASE` reads `(none recorded)`, and `buddy wait --ready HEAD` is
+  one: `status` names `base` on its `NONE` row, and `buddy wait --ready HEAD` is
   refused.
 - **Commit becomes a path and a version word.** The deliverable is its paths;
   the version is the lane's own word for which state of them to read ("draft

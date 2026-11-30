@@ -228,8 +228,12 @@ func Run(args []string, env Env) int {
 	}
 	v, ok := verbs[cmd]
 	if !ok {
-		fmt.Fprintf(env.Stderr, "buddy: unknown command %q\n", cmd)
-		usage(env.Stderr)
+		// ONE LINE (#154, D-244): it printed the whole usage under the name,
+		// 9,524 bytes to stderr for a typo, which a tool result carries in
+		// full. The nearest verbs and the command that lists them all are what
+		// the caller acts on; the exit stays 2 (setup-clone reads an old
+		// binary's `unknown command` by it).
+		fmt.Fprintln(env.Stderr, unknownVerbLine(cmd, verbs))
 		return 2
 	}
 	if len(rest) > 0 && isHelp(rest[0]) {
@@ -253,6 +257,77 @@ func Run(args []string, env Env) int {
 		return cmdFleetVerb(rest, env, verbs)
 	}
 	return v.run(rest, env)
+}
+
+// unknownVerbLine is the one-line refusal for a verb not in the table: the
+// name as typed (fenced: argv may carry a line break, invariant 9), up to
+// three nearest verbs, and `buddy --help`. "Nearest" is a prefix either way
+// or an edit distance of at most a third of the longer name (one edit at
+// least), closest first, then by name, so the list is stable. The table is
+// handed in by Run, never named here: a reference to `verbs` from a function
+// is an edge to every verb, and TestGateNeverReachesTheFleetLedger walks it.
+func unknownVerbLine(cmd string, table map[string]verb) string {
+	type near struct {
+		name string
+		d    int
+	}
+	var ns []near
+	for name := range table {
+		d := editDistance(cmd, name)
+		limit := max(1, max(len(cmd), len(name))/3)
+		if cmd != "" && (strings.HasPrefix(name, cmd) || strings.HasPrefix(cmd, name)) {
+			d = min(d, 1)
+		} else if d > limit {
+			continue
+		}
+		ns = append(ns, near{name, d})
+	}
+	slices.SortFunc(ns, func(a, b near) int {
+		if a.d != b.d {
+			return a.d - b.d
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	hint := "no verb is near it"
+	if len(ns) > 0 {
+		names := make([]string, 0, 3)
+		for i, n := range ns {
+			if i == 3 {
+				break
+			}
+			names = append(names, n.name)
+		}
+		hint = "nearest: " + strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("buddy: refused: unknown command %s (%s); `buddy --help` lists every verb", strconv.Quote(fence.Line(cmd, 64)), hint)
+}
+
+// editDistance is the optimal-string-alignment distance over bytes: the
+// Levenshtein edits plus a swap of two neighbours as ONE, since `wiat` and
+// `stauts` are the typos a hand makes. Verb names are ASCII, and a non-ASCII
+// typo is simply far from all of them.
+func editDistance(a, b string) int {
+	d := make([][]int, len(a)+1)
+	for i := range d {
+		d[i] = make([]int, len(b)+1)
+		d[i][0] = i
+	}
+	for j := range d[0] {
+		d[0][j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			d[i][j] = min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+cost)
+			if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] {
+				d[i][j] = min(d[i][j], d[i-2][j-2]+1)
+			}
+		}
+	}
+	return d[len(a)][len(b)]
 }
 
 // isHelp reports whether an argument asks for the verb's usage instead of its
@@ -541,7 +616,7 @@ const (
 	usageCommitGate = "usage: buddy commit-gate [--session <id>] [--deny]"
 	usageClaim      = "usage: buddy claim <slug> --desc <text> --scope <path> [--scope ...] [--shared] [--based-on <run>] [--job <pid>] [--dry-run] [--session <id>]\n       (the slug comes first; --job declares the claim's job, read by who; exit 4: refused by a holder, nothing taken, and a dry run that forecasts it; 1: any other error)"
 	usageRelease    = "usage: buddy release <slug>... [--scope <path> ...] [--outcome pass|fail|aborted [--note <text>]] [--to <target>] [--in-run <run>] [--unpark] [--session <id>]\n       (several slugs release, hand on or park as ONE transaction: all or nothing; --scope, --outcome and --unpark take one slug)"
-	usageLs         = "usage: buddy ls [--all] [<slug>...]   (slugs: those claims alone, exactly as spelled; exit 1 naming each with no row)"
+	usageLs         = "usage: buddy ls [--all[=every]] [<slug>...]   (--all adds the newest 25 released and orphaned claims, --all=every all of them;\n       slugs: those claims alone, exactly as spelled; exit 1 naming each with no row)"
 	usageSweep      = "usage: buddy sweep [--force] [--dry-run]   (tidy closed claims; --force also orphans open claims of\n" +
 		"       sessions silent >24h; --dry-run reports what a real run would orphan and delete, and writes nothing)"
 	usagePause     = "usage: buddy pause <session|label|slug|all> [--note <text>]"
@@ -6571,9 +6646,47 @@ func releasedWaitersNote(st *store.Store, claimID string, env Env) string {
 		len(waiters), waitersPhrase(st, waiters, nowOf(env)))
 }
 
+// lsAll is ls's --all: a bool flag (bare `--all`) that also takes the one
+// value `every` (#154, D-244). Bare, it adds the newest lsClosedCap closed
+// claims and counts the rest; `--all=every` adds them all. A value, not a
+// new flag: the brief's rule is an existing flag where one serves, and
+// `--all` already means "closed claims too".
+type lsAll struct{ on, every bool }
+
+func (a *lsAll) IsBoolFlag() bool { return true }
+func (a *lsAll) String() string {
+	switch {
+	case a == nil || !a.on:
+		return "false"
+	case a.every:
+		return "every"
+	}
+	return "true"
+}
+func (a *lsAll) Set(v string) error {
+	switch v {
+	case "true":
+		a.on, a.every = true, false
+	case "every":
+		a.on, a.every = true, true
+	case "false":
+		a.on, a.every = false, false
+	default:
+		return fmt.Errorf("--all takes no value or =every, got %s", strconv.Quote(fence.Line(v, 64)))
+	}
+	return nil
+}
+
+// lsClosedCap is how many released and orphaned claims a bare `ls --all`
+// prints, the newest. Measured on one ledger: 427 rows, 122,995 bytes, nearly
+// all of them closed history nobody asked for by name (#154).
+const lsClosedCap = 25
+
 func cmdLs(args []string, env Env) (err error) {
 	fs := flag.NewFlagSet("ls", flag.ContinueOnError)
-	all := fs.Bool("all", false, "include released and orphaned claims")
+	var allFlag lsAll
+	fs.Var(&allFlag, "all", "include released and orphaned claims (=every: all of them, not only the newest)")
+	all := &allFlag.on
 	if help, err := parseFlags(fs, args, usageLs, env); help || err != nil {
 		return err
 	}
@@ -6642,6 +6755,32 @@ func cmdLs(args []string, env Env) (err error) {
 		fmt.Fprintln(env.Stdout, "no claims")
 		return nil
 	}
+	// THE CAP (#154, D-244): a bare --all with no slug keeps every open
+	// claim and the newest lsClosedCap closed ones, in the listing's order,
+	// and says how many it left out and how to see them. Claims come oldest
+	// first, so the ones dropped are the oldest closed rows. A narrowed list
+	// is never cut: it prints exactly the rows asked for.
+	cut := 0
+	if *all && !allFlag.every && len(slugs) == 0 {
+		closed := 0
+		for _, c := range claims {
+			if c.State != "open" {
+				closed++
+			}
+		}
+		if cut = max(0, closed-lsClosedCap); cut > 0 {
+			kept := claims[:0:0]
+			skip := cut
+			for _, c := range claims {
+				if c.State != "open" && skip > 0 {
+					skip--
+					continue
+				}
+				kept = append(kept, c)
+			}
+			claims = kept
+		}
+	}
 	now := nowOf(env)
 	h := readHolders(env, st)
 	for _, c := range claims {
@@ -6665,6 +6804,11 @@ func cmdLs(args []string, env Env) (err error) {
 		fmt.Fprintf(env.Stdout, "%-24s %-24s %-14s %6s  %s%s%s — %s\n",
 			fence.Field(c.Slug, 128), owner, state, age(now, c.Renewed),
 			sharedWord(c.Shared), parkWords(c), scopeList(c.Scopes), fence.Line(c.Desc, 512))
+	}
+	if cut > 0 {
+		// Last, where `| tail -1` keeps it.
+		fmt.Fprintf(env.Stdout, "(+ %d older released or orphaned claim(s) not shown: `%s ls --all=every` lists them, `%s ls --all <slug>` one)\n",
+			cut, buddyCmd(env), buddyCmd(env))
 	}
 	return nil
 }
@@ -7070,7 +7214,11 @@ func sendNote(st *store.Store, r recipient, t store.Target, now time.Time) strin
 	// is false: its adapter fetches only adapter messages and runs no legacy
 	// drain, so "its next tool call" delivers nothing (review F-24). Said as
 	// what the ledger records about how it reads mail, not as a forecast.
-	idleWhy := "a session waiting at its prompt runs no tool, so delivery waits for its next tool call"
+	// The idle arm said WHY an idle session drains nothing ("a session
+	// waiting at its prompt runs no tool, so ..."), 50 bytes on every send to
+	// a resting session; "last reported idle" before it already says it rests,
+	// and the mechanism is the other arms' words (#154, D-244).
+	idleWhy := "delivery waits for its next tool call"
 	staleWhy := "delivery waits for its next tool call and nothing in the ledger says one is coming"
 	why := "delivery waits for its next tool call"
 	if r.adapterRecipient() {
