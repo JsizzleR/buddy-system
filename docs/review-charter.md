@@ -1245,22 +1245,23 @@ ledger row entered through the CLI (D-006).
   found`). Anything keyed by session id (inbox, wait) does not cross a `/clear` (D-034,
   measured 2026-09-23).
 
-## Git facts relevant to hooks (measured on git 2.50.1)
+## Git facts relevant to hooks (measured on git 2.54.0)
 
 - `git diff --cached --name-only` **quotes** non-ASCII paths by default
-  (`"b/caf\303\251.txt"`). `-z` emits raw bytes with NUL separators and no quoting.
-- Default rename detection reports **only the destination** of a rename. `--no-renames`
-  reports the source as `D` and the destination as `A`. A rename is a write to both paths.
-- `diff.relative=true` in a user's config makes `--name-only` output **cwd-relative**,
-  silently. Pin `-c diff.relative=false` when repo-relative paths are required.
-- `git diff --cached` works with no `HEAD` (first commit); it diffs against the empty tree.
-- A `pre-commit` hook runs with cwd at the worktree toplevel. `GIT_DIR` is NOT exported;
-  `GIT_INDEX_FILE` and `GIT_PREFIX` are.
-- **A partial commit (`git commit -- <path>`) builds a TEMPORARY index and points
-  `GIT_INDEX_FILE` at it** (e.g. `.git/next-index-28362.lock`). Stripping `GIT_*` from a
-  child git's environment therefore makes it read the real index and report files that are
-  NOT being committed. Environment sanitizing is correct for a background scan and WRONG
-  for a commit-time gate.
+  (`"caf\303\251.txt"`); `-z` emits them raw, NUL-separated.
+- Default rename detection reports **only the destination**; `--no-renames` gives the
+  source as `D`, the destination as `A`. A rename writes both.
+- A user's `diff.relative=true` makes `--name-only` **cwd-relative**, silently: pin
+  `-c diff.relative=false`.
+- `git diff --cached` with no `HEAD` diffs against the empty tree.
+- A `pre-commit` hook runs at the worktree toplevel. `GIT_PREFIX` is exported,
+  `GIT_WORK_TREE` not, `GIT_DIR` only in a linked worktree (absolute
+  `<common>/worktrees/<id>`; `git -C <subdir>` there reads the subdir as toplevel).
+- **`GIT_INDEX_FILE` names the index being committed**: the worktree's (relative
+  `.git/index` in a main one), a partial commit's (`git commit -- <path>`) TEMPORARY
+  `next-index-<pid>.lock`, `-a`'s `index.lock`. A child git with `GIT_*` stripped reads
+  the real index, so reports paths a partial commit leaves out and MISSES what `-a`
+  stages: right for a background scan, WRONG at commit time.
 
 ## Review conventions
 
