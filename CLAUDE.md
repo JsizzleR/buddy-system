@@ -112,7 +112,7 @@ sh scripts/codex-review.sh <prompt-file> <out-file>
 sh scripts/receipt-check.sh [<range>]     # receipts missing a layer or count their tier owes (D-143); a report, never a gate
 ```
 
-Reports (`scripts/{cost,startup,wake,fleet,model,subagent}-report.sh`) print
+Reports (`scripts/{cost,startup,wake,fleet,model,subagent,overhead}-report.sh`) print
 counts, ids and byte lengths only (`leftover-report.sh`: pids, ages, RSS);
 `docs/USAGE.md` § Measuring context cost says what each reads and its knobs. Python:
 `python3 -I scripts/check-<name>.py <receipt> --self-test` is an evidence

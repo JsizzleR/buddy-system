@@ -36,6 +36,9 @@ the skills in step with them.
 | [NON-GIT-PLAN.md](NON-GIT-PLAN.md) | Plan: sessions outside git on one fleet ledger; stages 1b and 2 built (D-191, D-193) |
 | [ROUTING-PLAN.md](ROUTING-PLAN.md) | Plan: a model pick per lane printed inside the operator's cap, never a launcher; step 2 built (D-175) |
 | [ROUTER-SKILL-PLAN.md](ROUTER-SKILL-PLAN.md) | Phase 2 built (D-177): a drop-in skill routing models from a user's own past sessions, counts only |
+| [TAIL-HANDOFF-RESEARCH.md](TAIL-HANDOFF-RESEARCH.md) | Research (#150, #153): what the end-of-session tail and the handoff wrap-up requests cost; section 5 open for the operator |
+| [NATIVE-WAKE-NOTE.md](NATIVE-WAKE-NOTE.md) | Design note (#166): what the harness's own session messaging would retire, and what it would not; nothing built |
+| [MERGE-TIME-NOTE.md](MERGE-TIME-NOTE.md) | Design note (#167): what a claim is for once every lane has its own worktree; nothing built |
 
 ## Working notes, kept as history
 
