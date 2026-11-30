@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -324,14 +325,106 @@ func owedOf(id string, now time.Time, st, fleet *store.Store) owedState {
 // Stop: owed if either admitted ledger owes; `buddy fleet wait` when only the
 // fleet does, since a home mail wait does not wake on fleet mail.
 func (o owedState) line(homeAdmitted, fleetAdmitted bool) string {
+	if v := o.verb(homeAdmitted, fleetAdmitted); v != "" {
+		return fmt.Sprintf(owedHint, v)
+	}
+	return ""
+}
+
+// verb is the wait verb the line names, or "" when no line prints: the one
+// judgement both the Stop's line and msg's clause (owedAtSend) print from.
+func (o owedState) verb(homeAdmitted, fleetAdmitted bool) string {
 	h, f := o.home && homeAdmitted, o.fleet && fleetAdmitted
 	if o.quiet || (!h && !f) {
 		return ""
 	}
 	if !h {
-		return fmt.Sprintf(owedHint, "buddy fleet wait")
+		return "buddy fleet wait"
 	}
-	return fmt.Sprintf(owedHint, "buddy wait")
+	return "buddy wait"
+}
+
+// owedSendNote is msg's clause when the Stop would hold for owedHint (D-247).
+// %s is owedState.verb's. Short on purpose: D-244 had just cut this line's
+// bytes, and the Stop's full line stays the backstop with its alternatives.
+const owedSendNote = "no wait declared: in this same response run `%s --for-mail --block` under run_in_background (D-247)"
+
+// owedAtSend is the owed-mail line's condition judged as a send returns
+// (D-247, amending D-242): the verb the Stop would name if the session ended
+// its turn now, or "". The session declares the wait in the response it is
+// already writing, so the Stop finds nothing to hold.
+//
+// WHY. #149/#152: wait-only requests per 1,000 rose from 2.8 to 26.0 in four
+// weeks of November, and D-242's hold fired 197 times in nine days, each a
+// held turn followed by a request that only declared the wait. msg is where
+// clause 2 usually comes true, so its result line is read in the same turn.
+//
+// THE SAME PREDICATE, OVER THE SAME LEDGERS. owedOf, never a second copy: the
+// Stop opens openSessionLedger(cwd) and the fleet beside it (cmdIdle,
+// besideOf), judges the session on both, and on a fleet that did not open
+// judges the home alone (idleBoth). So does this. A plain msg sent on that
+// home already (st, rc); `buddy fleet msg` (env.fleetOnly) sent on the fleet,
+// so the home is opened here as the Stop would, and so it is when git's local
+// environment is still set (below). Fences are the Stop's alone
+// (a late predecessor's turn): a send is the live incarnation's own act, so
+// both ledgers count as admitted; stop_hook_active is the hold's loop guard,
+// not owing, so a turn a Stop already continued is still told (its Stop is
+// silent: D-242's Recorded open (1)). Judged AFTER the insert: the send is
+// usually what makes clause 2 true. Every read or open error prints nothing,
+// as at the Stop.
+//
+// NEVER UNDER CODEX: its `idle` is unsupported, so no Stop holds and a line
+// promising one would be false. A subagent's msg cannot be told from its
+// parent's here (the environment is the parent's); a subagent is not a lane
+// and sends no mail (D-103).
+//
+// CUT. A copy on stderr beside the wake's (D-097): a sender that drops stdout
+// is the one the Stop still catches. Replacing the Stop's hold: D-242's cut
+// stands (a coordinator that reads a READY and sends nothing never sees this).
+func owedAtSend(st *store.Store, rc repoContext, env Env) string {
+	if env.getenv(EnvCodexThread) != "" || env.getenv(EnvHarness) == "codex" {
+		return ""
+	}
+	id, _, err := environmentSession(env)
+	if err != nil || id == "" {
+		return ""
+	}
+	home, hrc := st, rc
+	if env.fleetOnly || gitEnvLeft() {
+		// The Stop discovers its home from the filesystem with git's local
+		// environment unset (Run scrubs every hook verb, D-137). A plain msg
+		// was scrubbed only under BUDDY_FLEET, and `buddy fleet` never is, so
+		// a GIT_DIR still set here could name another repository's ledger
+		// (Codex code pass: a timer there silenced the clause, and the Stop
+		// in the working directory's repository held). Reopened as the Stop
+		// opens it.
+		defer scrubHookGitEnv()()
+		e := env
+		e.fleetOnly = false
+		h, r, err := openSessionLedger(env.Cwd, e)
+		if err != nil {
+			return ""
+		}
+		defer h.Close()
+		home, hrc = h, r
+	}
+	var fleet *store.Store
+	if fb := besideOf(home, hrc, env); fb.ok() {
+		defer fb.close()
+		fleet = fb.st
+	}
+	return owedOf(id, nowOf(env), home, fleet).verb(true, true)
+}
+
+// gitEnvLeft reports a variable scrubHookGitEnv unsets still set in this
+// process: the verb's ledger was found through it, and may not be the Stop's.
+func gitEnvLeft() bool {
+	for _, k := range hookGitEnv {
+		if _, ok := os.LookupEnv(k); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // reserve is the bytes a Stop's drain leaves for the line before the fences

@@ -17915,6 +17915,8 @@ A lane that parked its item at READY holds nothing (D-133) and is never told; a 
 - charter: GIVEN 100 names D-242
 - amends: D-099 (a Stop also holds for the owed-mail line), D-208 (a landed mail wait is named at the Stop that follows)
 
+*Amended by D-247:* `msg` names the owed wait first, on its result line, when this Stop would hold for it; the hold stays as the backstop.
+
 ## D-243 — A verb whose ledger write failed names each `-wal`/`-shm` beside a writable ledger that refuses this process an `O_RDWR` open, seen after the failure, with what restores it; `buddy status` prints one `SIDECAR` line for the same; both views, the gate untouched (amends D-084, D-240)
 
 2026-11-23 (UTC) · lane issue148 (Opus 5.5 at high, run r1120d, class code, tier lite) under orc-13 and then orc-14, on the operator's words in orc-13's pane at about 23:00Z, answering "1. Open the lane for option 2 as refined? 2. Add the buddy status warning line too?": "1. yes 2. yes". The design is issue #148's option 2 as a Codex@xhigh design pass and a Fable 5.2 one both recommended it, with orc-13's four rulings between them. Fixes #148. No verdict changes.
@@ -17974,3 +17976,32 @@ A lane that parked its item at READY holds nothing (D-133) and is never told; a 
 - index: CLAUDE.md § Decisions, the "Views" line
 - charter: GIVEN 118 names D-244
 - amends: D-023 (empty registers are named on one row, not one row each), D-203 and D-208 (the full keep-alive line once per incarnation), D-123 (the idle arm's explanation goes)
+
+## D-247 — `msg`'s result line names the wait D-242's Stop would hold the turn to ask for, exactly when it would: judged after the insert by the Stop's own predicate (`owedOf`) over the Stop's own ledgers, so the session declares the wait in the response it is already writing; the Stop's hold stays as the backstop, its verdicts unchanged (amends D-242)
+
+2026-11-30 (UTC) · lane issue152 (Opus 5.5 at high, run r1130a, class code, tier lite) under orc-15, on the operator's words in orc-14's pane at about 18:25Z after reading the token-overhead audit (#149): "do it all, file issues and then open lanes to work it alaong with an orch to manage". Fixes #152.
+
+**Why.** #149: coordination-only requests went from 0.8% to 4.9% of the machine's prompt tokens over four November weeks, wait-only requests per 1,000 from 2.8 to 26.0, `wait` and `msg` two thirds of the coordination-only ones. D-242's hold fired 197 times in nine days (since 11-21), each a held turn followed by a request that only declared the wait. The send is usually what makes D-242's clause 2 true, and its result line is read in the same turn, while the session is still writing the response that could carry the wait.
+
+**What.**
+- After a successful send (direct or broadcast; a dry run or a refused send prints nothing new), `msg` ends its result line with `; no wait declared: in this same response run `buddy wait --for-mail --block` under run_in_background (D-247)`, `buddy fleet wait` when only the fleet owes, exactly when `owedOf(...).verb` names a verb: the predicate D-242's Stop prints from, never a second copy. `owedState.line` now formats `verb`'s answer.
+- Over the Stop's ledgers (`owedAtSend`): the ledger `openSessionLedger` finds from the working directory and the fleet `besideOf` opens beside it, the home alone when that fleet does not open (idleBoth's rule). A plain send already holds that home; `buddy fleet msg` sent on the fleet, and a verb Run did not scrub may have found its ledger through `GIT_DIR` (D-137's recorded open), so in either case the home is reopened with git's local environment unset (`scrubHookGitEnv`), as the Stop finds it. Both ledgers count as admitted: the Stop's fences refuse a late predecessor's turn, and a send is the live incarnation's own act.
+- "Exactly when" is D-242's three clauses at send time, which is when the Stop ending this turn holds for the line, with one exception kept on purpose: in a turn a Stop already continued, its next Stop is silent by the loop guard (`stop_hook_active`), and the clause still names the owed wait, the gap D-242's Recorded open (1) leaves.
+- Judged AFTER the insert. Never under Codex (`CODEX_THREAD_ID` or `BUDDY_HARNESS=codex`): its `idle` is unsupported, so no Stop holds and the clause would promise one. Any open or read error prints nothing.
+- After the wake clause, which is byte-identical (D-244, D-123): `grep -o 'SendMessage to "[^"]*" with the text "[^"]*"'` still finds it. The result stays ONE line (D-041). Not copied to stderr.
+- The core skill's "Before you park": the parked-for-a-message bullet and the Stop bullet are one, teaching the `msg` and the backgrounded `buddy wait --for-mail --until <when> --block` as two tool calls in ONE response.
+
+**Measured.** The clause is 109 bytes on the line (115 in the fleet form) and only on a send the Stop would have held after; every other send's line is byte-identical to D-244's. Not measured: the wait-only rate after landing. **The re-measure two weeks after landing (#152's done-when) is the operator's**, by #149's definitions (`scripts/overhead-report.sh`, #165).
+
+**Cut.** Replacing the Stop's hold with this line: D-242's cut stands (a coordinator that reads a READY and sends nothing never runs `msg`). A copy on stderr beside the wake's (D-097): a sender that drops stdout is the one the Stop still catches. The full D-242 line with its `--until 2h` and background-job alternatives: 300-odd bytes on every owed send; the Stop says them when it holds. Judging only the ledger the send went to: on two ledgers a home send beside a pending fleet mail wait would name a wait the Stop would not ask for.
+
+**Recorded open.** A subagent's `msg` cannot be told from its parent's (the environment is the parent's), so it is judged as the parent; a subagent sends no mail (D-103). The session judged is the environment's id, the Stop's the payload's: one id under Claude Code, and `BUDDY_SESSION` set to another session's id judges that one. A turn that declares the wait and then is held anyway (mail queued at the Stop) is D-099's, unchanged.
+
+**Review.** Lite, one Codex fold. Self-review: 3 raised, 0 fixed, 3 answered: the session judged is the environment's id, the Stop's the payload's (Recorded open); a subagent's send is judged as its parent's (Recorded open); a broadcast prints the clause when an earlier direct exchange owes (D-242's predicate, which never reads the send in hand; tested both ways). Codex@xhigh code pass (`CODEX_DIFF=9c66ff2..3fd8414`): 2 raised, 1 fixed, 1 answered. Fixed: `buddy fleet msg` (never scrubbed by Run) and a plain msg with `BUDDY_FLEET` unset found the home through an inherited `GIT_DIR`, so a timer in that other repository silenced the clause while the Stop in the working directory's repository held (`TestMsgOwedWaitJudgesTheStopsRepositoryNotGitDir`, both sends). Answered: the clause prints in a turn a Stop already continued, and against a Stop whose fence refuses a stale turn, where no line prints: the loop guard and the fences belong to the hold, not to owing, and a send is the live incarnation's own act (the "exactly when" bullet above); the tables pass `stop_hook_active` false because that is the only Stop that holds. Mutation check in a private copy: 9 mutants (no clause; judged before the insert; no Codex guard; no fleet beside a home send; a fleet send that never opens the home; the fleet not admitted; `quiet` ignored; always `buddy wait`; no scrub-and-reopen), all 9 killed by a test.
+
+### Where it lives
+- Code: `internal/cli/idlewait.go` (`owedState.verb`, `owedSendNote`, `owedAtSend`), `internal/cli/cli.go` (`cmdMsg`). Tests: `internal/cli/owedmsg_test.go` (`TestMsgNamesTheOwedWaitExactlyWhenTheStopWouldHold`, `TestMsgOwedWaitOnBothLedgers`: each send's line paired with the Stop that follows it, the claim-and-READY case the positive control).
+- Wording: USAGE "Owed mail at the end of a turn"; the core skill's "Before you park".
+- index: CLAUDE.md § Decisions, the "Parking" line
+- charter: GIVEN 100 names D-247
+- amends: D-242 (the owed wait is named on `msg` first; the Stop's hold is the backstop)

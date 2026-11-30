@@ -1,0 +1,236 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// D-247: msg's result line names the wait the Stop would hold the turn to ask
+// for (D-242), exactly when it would. Each case sends ONE judged message as
+// bravo, then runs bravo's Stop with nothing declared in between: the clause
+// is on the send's line if and only if the Stop holds for owedHint. The first
+// case is the positive control for every silence after it.
+
+func TestMsgNamesTheOwedWaitExactlyWhenTheStopWouldHold(t *testing.T) {
+	note := "; " + fmt.Sprintf(owedSendNote, "buddy wait")
+	hint := fmt.Sprintf(owedHint, "buddy wait")
+	as := func(t *testing.T, f *fixture, id, cwd string, args ...string) string {
+		t.Helper()
+		var out, errw string
+		var code int
+		f.asSession(id, func() { out, errw, code = f.run(t, cwd, "", args...) })
+		if code != 0 {
+			t.Fatalf("%v: exit %d: %s", args, code, errw)
+		}
+		return out
+	}
+	claimB := func(t *testing.T, f *fixture) {
+		t.Helper()
+		as(t, f, "sess-b", f.wtB, "claim", "item", "--desc", "d", "--scope", "pkg")
+	}
+	ruling := func(t *testing.T, f *fixture) {
+		t.Helper()
+		as(t, f, "sess-a", f.repo, "msg", "bravo", "GO")
+		f.run(t, f.wtB, hookJSON("sess-b", f.wtB, "Bash", ""), "beat")
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, f *fixture)
+		to    string // the judged send's target
+		codex bool   // the sender runs under Codex (no Stop holds there)
+		owed  bool
+	}{
+		{"a claim, a READY to a live peer, no wait", claimB, "alpha", false, true},
+		{"a ruling received earlier, a reply sent", func(t *testing.T, f *fixture) { claimB(t, f); ruling(t, f) }, "alpha", false, true},
+		{"no claim held", func(*testing.T, *fixture) {}, "alpha", false, false},
+		{"a timer declared first", func(t *testing.T, f *fixture) {
+			claimB(t, f)
+			as(t, f, "sess-b", f.wtB, "wait", "--until", "2h")
+		}, "alpha", false, false},
+		{"a mail wait declared first", func(t *testing.T, f *fixture) {
+			claimB(t, f)
+			as(t, f, "sess-b", f.wtB, "wait", "--for-mail", "--until", "2h")
+		}, "alpha", false, false},
+		// A landed mail wait is spent (D-208): owed again.
+		{"a mail wait that landed", func(t *testing.T, f *fixture) {
+			claimB(t, f)
+			as(t, f, "sess-b", f.wtB, "msg", "alpha", "READY")
+			as(t, f, "sess-b", f.wtB, "wait", "--for-mail", "--until", "2h")
+			ruling(t, f)
+		}, "alpha", false, true},
+		{"a send to itself", claimB, "bravo", false, false},
+		{"a broadcast, no direct exchange", claimB, "all", false, false},
+		{"a broadcast after a direct exchange", func(t *testing.T, f *fixture) { claimB(t, f); ruling(t, f) }, "all", false, true},
+		{"a send to an ended peer", func(t *testing.T, f *fixture) {
+			claimB(t, f)
+			if _, errw, code := f.run(t, f.repo, hookJSON("sess-a", f.repo, "", ""), "bye"); code != 0 {
+				t.Fatal(errw)
+			}
+		}, "sess-a", false, false},
+		// Owed by every clause, but Codex's idle is unsupported: no Stop
+		// would hold, so the clause would promise what nothing does.
+		{"under Codex", claimB, "alpha", true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			boundedParallel(t)
+			f := newFixture(t)
+			f.initAndHello(t)
+			tc.setup(t, f)
+			if tc.codex {
+				f.env[EnvCodexThread] = "sess-b"
+			}
+			out := as(t, f, "sess-b", f.wtB, "msg", tc.to, "READY: the item")
+			delete(f.env, EnvCodexThread)
+			if got := strings.Contains(out, note); got != tc.owed {
+				t.Fatalf("clause on msg=%v, want %v:\n%s", got, tc.owed, out)
+			}
+			if tc.owed && !strings.HasSuffix(out, note+"\n") {
+				t.Fatalf("the clause ends the result line, after any wake:\n%s", out)
+			}
+			if strings.Count(out, "\n") != 1 {
+				t.Fatalf("the result is ONE line (D-041):\n%s", out)
+			}
+			if tc.codex {
+				return // a Codex Stop is refused before it judges anything
+			}
+			sout, errw, code := f.run(t, f.wtB, stopPayload("sess-b", f.wtB, false, ""), "idle")
+			if code != 0 {
+				t.Fatalf("idle: exit %d: %s", code, errw)
+			}
+			reason, _ := stopBlock(t, sout)
+			if held := strings.Contains(reason, hint); held != tc.owed {
+				t.Fatalf("Stop held for the line=%v, the send said %v:\n%s", held, tc.owed, reason)
+			}
+		})
+	}
+}
+
+// On two ledgers (D-193) the send judges what the Stop judges: owed if either
+// owes, silenced by a live wait in either, naming `buddy fleet wait` when only
+// the fleet owes, whichever ledger the send itself went to.
+func TestMsgOwedWaitOnBothLedgers(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, fe *fleetEnv)
+		send  []string
+		want  string // "" no clause, else the verb it names
+	}{
+		{"only the fleet owes, a fleet send", func(t *testing.T, fe *fleetEnv) {
+			fe.as(t, "sess-x", fe.repo, "fleet", "claim", "item", "--desc", "d", "--scope", ".buddy/slot/item")
+		}, []string{"fleet", "msg", "orc-1", "READY"}, "buddy fleet wait"},
+		{"the home owes, a home send", func(t *testing.T, fe *fleetEnv) {
+			fe.as(t, "sess-x", fe.repo, "claim", "item", "--desc", "d", "--scope", "pkg")
+		}, []string{"msg", "alpha", "READY"}, "buddy wait"},
+		// The fleet send must open the home the Stop opens to see its timer.
+		{"the fleet owes, a home timer silences a fleet send", func(t *testing.T, fe *fleetEnv) {
+			fe.as(t, "sess-x", fe.repo, "fleet", "claim", "item", "--desc", "d", "--scope", ".buddy/slot/item")
+			fe.as(t, "sess-x", fe.repo, "wait", "--until", "2h")
+		}, []string{"fleet", "msg", "orc-1", "READY"}, ""},
+		// The home send must open the fleet beside it to see its mail wait.
+		{"the home owes, a fleet mail wait silences a home send", func(t *testing.T, fe *fleetEnv) {
+			fe.as(t, "sess-x", fe.repo, "claim", "item", "--desc", "d", "--scope", "pkg")
+			fe.as(t, "sess-x", fe.repo, "fleet", "wait", "--for-mail", "--until", "2h")
+		}, []string{"msg", "alpha", "READY"}, ""},
+		// A home send that leaves only the fleet owing names the fleet's verb.
+		{"the fleet owes, a home send", func(t *testing.T, fe *fleetEnv) {
+			fe.as(t, "sess-x", fe.repo, "fleet", "claim", "item", "--desc", "d", "--scope", ".buddy/slot/item")
+			fe.as(t, "sess-x", fe.repo, "fleet", "msg", "orc-1", "READY")
+		}, []string{"msg", "alpha", "hello"}, "buddy fleet wait"},
+		{"neither owes", func(*testing.T, *fleetEnv) {}, []string{"fleet", "msg", "orc-1", "READY"}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			boundedParallel(t)
+			fe, _ := bothEnv(t)
+			if _, errw, code := fe.hook(t, "hello", "sess-x", fe.repo); code != 0 {
+				t.Fatal(errw)
+			}
+			tc.setup(t, fe)
+			out, errw, code := fe.as(t, "sess-x", fe.repo, tc.send...)
+			if code != 0 {
+				t.Fatalf("%v: %d %s", tc.send, code, errw)
+			}
+			gotNote := strings.Contains(out, "no wait declared")
+			if (tc.want != "") != gotNote || (tc.want != "" && !strings.Contains(out, "; "+fmt.Sprintf(owedSendNote, tc.want))) {
+				t.Fatalf("want the clause naming %q:\n%s", tc.want, out)
+			}
+			sout, errw, code := fe.run(t, fe.repo, stopPayload("sess-x", fe.repo, false, ""), "idle")
+			if code != 0 {
+				t.Fatalf("idle: %d %s", code, errw)
+			}
+			reason, _ := stopBlock(t, sout)
+			if tc.want == "" {
+				if strings.Contains(reason, "no wait is declared") {
+					t.Fatalf("the send was silent and the Stop held for the line:\n%s", reason)
+				}
+				return
+			}
+			if !strings.Contains(reason, fmt.Sprintf(owedHint, tc.want)) {
+				t.Fatalf("the send named %q and the Stop did not hold naming it:\n%s", tc.want, reason)
+			}
+		})
+	}
+}
+
+// Git's local environment names another repository (Codex code pass). The
+// Stop discovers from the filesystem with it unset (D-137); a `buddy fleet
+// msg`, which Run never scrubs, and a plain msg with BUDDY_FLEET unset found
+// their ledger through it, and judged that one: a timer in repository B
+// silenced the clause while the Stop in A held. Not parallel: t.Setenv.
+func TestMsgOwedWaitJudgesTheStopsRepositoryNotGitDir(t *testing.T) {
+	for _, fleetSend := range []bool{true, false} {
+		name := map[bool]string{true: "buddy fleet msg", false: "plain msg"}[fleetSend]
+		t.Run(name, func(t *testing.T) {
+			fe, _ := bothEnv(t)
+			b := newFixture(t).repo // repository B, its own ledger
+			if _, errw, code := fe.run(t, b, "", "init"); code != 0 {
+				t.Fatal(errw)
+			}
+			if _, errw, code := fe.hook(t, "hello", "sess-x", fe.repo); code != 0 {
+				t.Fatal(errw)
+			}
+			if _, errw, code := fe.hook(t, "hello", "sess-x", b); code != 0 {
+				t.Fatal(errw)
+			}
+			// B holds a timer for sess-x; A holds none.
+			if _, errw, code := fe.as(t, "sess-x", b, "wait", "--until", "2h"); code != 0 {
+				t.Fatal(errw)
+			}
+			want := "buddy wait"
+			send := []string{"msg", "sess-x", "note to self"}
+			if fleetSend {
+				// Only the fleet owes: a fleet claim; the send makes clause 2.
+				fe.as(t, "sess-x", fe.repo, "fleet", "claim", "item", "--desc", "d", "--scope", ".buddy/slot/item")
+				want, send = "buddy fleet wait", []string{"fleet", "msg", "orc-1", "READY"}
+			} else {
+				// A owes already: a claim and a READY to alpha. The judged
+				// send goes, through GIT_DIR, to B's ledger.
+				delete(fe.env, EnvFleet)
+				fe.as(t, "sess-x", fe.repo, "claim", "item", "--desc", "d", "--scope", "pkg")
+				fe.as(t, "sess-x", fe.repo, "msg", "alpha", "READY")
+			}
+			t.Setenv("GIT_DIR", filepath.Join(b, ".git"))
+			t.Setenv("GIT_WORK_TREE", b)
+			out, errw, code := fe.as(t, "sess-x", fe.repo, send...)
+			if code != 0 {
+				t.Fatalf("%v: %d %s", send, code, errw)
+			}
+			os.Unsetenv("GIT_DIR")
+			os.Unsetenv("GIT_WORK_TREE")
+			if !strings.Contains(out, "; "+fmt.Sprintf(owedSendNote, want)) {
+				t.Fatalf("want the clause naming %q, judged over A as the Stop judges:\n%s", want, out)
+			}
+			sout, errw, code := fe.run(t, fe.repo, stopPayload("sess-x", fe.repo, false, ""), "idle")
+			if code != 0 {
+				t.Fatalf("idle: %d %s", code, errw)
+			}
+			if reason, _ := stopBlock(t, sout); !strings.Contains(reason, fmt.Sprintf(owedHint, want)) {
+				t.Fatalf("the Stop in A did not hold naming %q:\n%s", want, reason)
+			}
+		})
+	}
+}

@@ -220,15 +220,14 @@ by itself, so decide BEFORE you end a turn that something else will end:
   EXPIRES at its deadline. Whatever the tier, schedule a check of the run
   itself: is its pid still that job? Gone with no final status line is a failed run, not a
   slow one; output growing or flat says neither.
-- **Parked for your orchestrator's message:** `buddy wait --for-mail --until
-  <when> --block` under run_in_background (a broadcast or your own send never
-  lands it). For the operator, the same timer. On a run (`--on <run>
-  --ready`)? KEEP it, with its loop past the hour: a new declaration drops
-  your READY.
+- **Parked for your orchestrator's message,** or a `msg` or Stop says no
+  wait is declared: send `msg` and `buddy wait --for-mail --until <when>
+  --block` under run_in_background as two tool calls in ONE response (a
+  broadcast or your own send never lands it). Idle on purpose or for the
+  operator: the timer. On a run (`--on <run> --ready`)? KEEP it, with its
+  loop past the hour: a new declaration drops your READY.
 - **Arm nothing** if your wake is due within about 50 minutes (a job's
   exit, promised mail).
-- **A Stop says no wait is declared:** arm the mail wait it names, or a
-  timer if idle on purpose.
 - **Woken first by something else** (a completion notice, the operator):
   `buddy wait clear`, then stop the loop (ScheduleWakeup `stop: true`); a
   mail wait only if you no longer want the message.

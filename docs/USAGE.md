@@ -1246,7 +1246,11 @@ step for the line alone. Never when `stop_hook_active` is true, so never twice
 in a row; any pending wait silences it. Broadcasts, operator mail, adapter
 mail and a peer that said bye do not count. On a home and a fleet ledger it
 counts either, and names `buddy fleet wait` when only the fleet owes. A read
-error prints nothing.
+error prints nothing. `msg` says it first (D-247): a send after which this
+Stop would hold for the line, judged over the same ledgers, ends its result
+line with "no wait declared: in this same response run `buddy wait
+--for-mail --block` under run_in_background (D-247)" (`buddy fleet wait`
+when only the fleet owes; never under Codex, whose Stop holds nothing).
 
 **Mail under Code Mode (D-195).** Claude Code's experimental Code Mode runs
 hooks on background code's output, and when that output lands after the

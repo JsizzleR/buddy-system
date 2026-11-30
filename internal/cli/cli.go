@@ -7028,7 +7028,7 @@ func cmdMsg(args []string, env Env) error {
 	if _, _, err := environmentSession(env); err != nil {
 		return err // an ambiguous native sender must not queue an operator message
 	}
-	st, _, err := mustFleetLedger(env.Cwd, env)
+	st, rc, err := mustFleetLedger(env.Cwd, env)
 	if err != nil {
 		return err
 	}
@@ -7125,6 +7125,12 @@ func cmdMsg(args []string, env Env) error {
 	wake := wakeClause(env, rcpt, nowOf(env), id)
 	if wake != "" {
 		line += "; " + wake
+	}
+	// A wait the Stop would hold the turn to ask for (D-242), named now, so
+	// it is declared in the response being written (D-247). After the wake,
+	// which stays byte-identical and is still found by its own grep.
+	if v := owedAtSend(st, rc, env); v != "" {
+		line += "; " + fmt.Sprintf(owedSendNote, v)
 	}
 	fmt.Fprintln(env.Stdout, line)
 	// AND on stderr (issue #42): a sender that treats the result line as a
