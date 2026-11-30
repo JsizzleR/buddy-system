@@ -1121,18 +1121,18 @@ ledger row entered through the CLI (D-006).
     GIVEN 53's `--wire-hooks`, which adds hook lines only).
 
 121. **The GIVENs only adapter code rests on ride every pass as one-line stubs; their full
-    text is appended on `CODEX_CHARTER=adapter` (D-128).** Moved: 72, 76, 78, 80, 81, 82;
-    every GIVEN the store, the gate, `lifecycle` or a buddy verb rests on stays in full. A
+    text is appended on `CODEX_CHARTER=adapter` (D-128).** Moved: 72, 76, 78, 80, 81, 82. A
     stub keeps its number, rule, every D-number and its fences (`check-charter.sh` pairs
     them); the header prints `charter=<bytes>B(core)` or `(core+adapter)`; an unknown or empty
     value, or any but `core` beside `CODEX_NO_CHARTER=1`, refuses. D-147 adds `process` (104,
-    110, 112, 116: process text only; no code change can violate them) and `all`; every GIVEN
-    a script, hook or verb reads stays in full, and each GIVEN is in exactly one part. D-158
+    110, 112, 116: no code can violate them) and `all`; each GIVEN is in one part. D-158
     adds the code-area parts `install` (53, 111, 119) and `testinfra` (55, 63), sent unless
-    `CODEX_DIFF=<rev>|<a>..<b>` names a diff with no path in the area; unnamed, they ride
-    (fail safe), and a diff git cannot read or that names no path refuses; 59 and 64 stay in
-    core. Do not propose choosing the parts from the prompt text, guessing the diff (a base, a
-    merge-base), a separate file with no stubs, or moving a GIVEN by number range.
+    `CODEX_DIFF=<rev>|<a>..<b>` names a diff with no path there; unnamed, they ride,
+    and a diff git cannot read or that names no path refuses. D-250: under a named diff a core
+    GIVEN is sent whole only if the diff is in an area of its `scripts/charter-areas.tsv` row,
+    else as a `(stub)` line of its words; an unknown path, GIVEN or area, or a fault,
+    sends it whole. Do not propose choosing parts from the prompt text, guessing the diff (a
+    base, a merge-base), a separate file with no stubs, or moving a GIVEN by number range.
 
 122. **`wait --on` prints whom to ask, never sends it (D-130, amends D-033).** Its second line
     names one `buddy msg <target> "<ask>"` per claim, pasted only when the target resolves now

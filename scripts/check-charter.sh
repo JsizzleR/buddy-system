@@ -400,6 +400,28 @@ if [ -n "$bad" ]; then
 	exit 1
 fi
 
+# THE AREA TABLE (D-250, #171). With CODEX_DIFF named, codex-review.sh sends each core
+# GIVEN in full only when the diff is in one of its areas (scripts/charter-areas.tsv),
+# the rest as stubs. A GIVEN with no row rides in full (allowed, and counted below), so
+# what can go wrong is a row the charter no longer backs: a GIVEN number that is gone
+# (renumbered: its row now says nothing, or the wrong thing) or an area no row defines
+# (a typo, sent in full but read as a rule). `charter-select.py check` names each; its
+# planted pair arms it (a row for a GIVEN the charter lacks and an undefined area must
+# fail, the same table without them must pass), so a check that parsed nothing is red.
+SELECT=scripts/charter-select.py
+AREAS=scripts/charter-areas.tsv
+[ -f "$SELECT" ] && [ -f "$AREAS" ] || fail "no $SELECT or $AREAS (codex-review.sh selects the core GIVENs with them)"
+printf '## Settled decisions (GIVENs)\n\n1. **One.** Detail.\n\n2. **Two.** Detail.\n' > "$tmpd/sel-charter"
+printf 'area\ta\tx/*\ngiven\t1\ta\n' > "$tmpd/sel-good"
+printf 'area\ta\tx/*\ngiven\t1\ta\ngiven\t9\ta\ngiven\t2\tb\n' > "$tmpd/sel-bad"
+python3 -I -B "$SELECT" check "$tmpd/sel-charter" "$tmpd/sel-good" > "$tmpd/sel-out" 2>&1 || fail "the area-table check refused a correct planted table: $(head -2 "$tmpd/sel-out" | tr '\n' ' ')"
+grep -q '2 GIVENs, 1 tabled, 1 with no row (in full): 2$' "$tmpd/sel-out" || fail "the area-table check did not count the planted untabled GIVEN"
+if python3 -I -B "$SELECT" check "$tmpd/sel-charter" "$tmpd/sel-bad" > "$tmpd/sel-out" 2>&1; then fail "a planted row for a missing GIVEN and an undefined area passed: the area-table check is broken"; fi
+[ "$(grep -c -e 'GIVEN 9, which the charter does not have' -e "area 'b', which no row defines" "$tmpd/sel-out")" = 2 ] || fail "the area-table check did not name both planted faults"
+python3 -I -B "$SELECT" check "$CHARTER" "$AREAS" > "$tmpd/sel-out" 2>&1 || { sed 's/^/  /' "$tmpd/sel-out" >&2; fail "$AREAS names a GIVEN or an area $CHARTER does not back"; }
+tabled=$(sed -n 's/^charter-select: \([0-9]*\) GIVENs, \([0-9]*\) tabled.*/\2 of \1/p' "$tmpd/sel-out")
+[ -n "$tabled" ] || fail "the area-table check printed no count"
+
 missing=$(uncovered "$DECISIONS" "$CHARTER")
 if [ -n "$missing" ]; then
 	echo "check-charter: decisions with no GIVEN in $CHARTER:" >&2
@@ -408,4 +430,4 @@ if [ -n "$missing" ]; then
 	echo "  in the voice of the ones already there, or the ruling gets re-proposed." >&2
 	exit 1
 fi
-echo "check-charter: GREEN (planted decision flagged, planted pair's 13 failures found under each part's mark, cross-part pair found, empty charter caught, fold control flagged and charter folds clean; $(sed -n 's/^## \(D-[0-9][0-9]*\).*$/\1/p' "$DECISIONS" | wc -l | tr -d ' ') decisions all charted; GIVENs stubbed: $moved)"
+echo "check-charter: GREEN (planted decision flagged, planted pair's 13 failures found under each part's mark, cross-part pair found, empty charter caught, fold control flagged and charter folds clean; $(sed -n 's/^## \(D-[0-9][0-9]*\).*$/\1/p' "$DECISIONS" | wc -l | tr -d ' ') decisions all charted; GIVENs stubbed: $moved; area table: $tabled GIVENs tabled, planted pair armed)"

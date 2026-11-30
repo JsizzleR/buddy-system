@@ -1,0 +1,181 @@
+# charter-areas.tsv: which core GIVENs of docs/review-charter.md a named CODEX_DIFF
+# brings in FULL; every other one rides as a one-line stub (D-250, scripts/charter-select.py).
+# Fields are TAB-separated; a line starting with `#` is a comment. Four row kinds:
+#   area<TAB><name><TAB><pattern>...      a changed path matching a pattern is in <name>
+#   also<TAB><name><TAB><pattern>...      the same, but a path in no `area` is still unmapped
+#   fallback<TAB><pattern><TAB><area>...  an unmapped path matching <pattern> is in each <area>
+#   given<TAB><N><TAB><area>...<TAB># why  GIVEN N rides in full when the diff is in any <area>
+# Patterns are fnmatch's (`*` crosses `/`), matched against the path from the top.
+# FAILS OPEN, to more context and never less: a path in no area and under no fallback
+# sends EVERY GIVEN in full; a GIVEN with no `given` row rides in full; the area `all`
+# rides on every pass; a given row naming an area no row defines rides in full.
+
+area	ledger	internal/store/store.go	internal/store/store_test.go	internal/store/fold_test.go	internal/store/migrate*	internal/store/version*	internal/cli/migrate*	internal/cli/version*	internal/cli/ledgeraccess*	internal/cli/sidecar*
+area	fence	internal/fence/*	scripts/check-fence.sh
+area	chat	internal/buddylist/*	internal/ircwire/*	internal/tocwire/*	cmd/buddylist/*	scripts/get-ergo.sh	scripts/get-oscar.sh	scripts/run-local.sh	scripts/check-get-ergo.sh	internal/cli/chat_room*	internal/cli/roomhints*
+area	adapter	internal/harness/*	cmd/buddy-adapter/*	scripts/qualify-*	scripts/check-*.py	scripts/admission_lib.py	scripts/mixed_fleet_provider.py	scripts/test_native_proxy.py	scripts/claude-history.mjs	docs/admissions/*	internal/cli/adapter*	internal/cli/diagnostic*	internal/cli/lifecycle*	internal/cli/codemode*	internal/store/adapter*	internal/store/logical*	internal/store/diagnostic*
+area	gate	cmd/buddy/*	internal/cli/patch*	internal/cli/misc_patch*	internal/cli/gate*	internal/cli/nestedgate*	internal/cli/shellroute*	internal/cli/shellliteral*	internal/cli/monitor_gate*	internal/cli/deadcwd*	internal/cli/verification_gatetargets*	internal/cli/hookgitenv*	internal/cli/ghstack*	internal/cli/ledgeraccess*	internal/cli/sidecar*	internal/cli/discovery*	internal/cli/pausereach*	internal/cli/gitspawn*	internal/cli/codemode*	internal/cli/ownclaim*	internal/cli/fleetboth*	scripts/gate-hook.py	scripts/check-own-claim.sh	scripts/codex-gate-row.sh	scripts/check-gate-line.sh
+area	mem	internal/cli/mem*
+area	commitgate	internal/cli/commitgate*	.githooks/pre-commit	scripts/check-commit-gate.sh	scripts/global-commit-gate.sh	scripts/check-local-hooks.sh
+area	claims	internal/store/store.go	internal/cli/claim*	internal/cli/release*	internal/cli/conflicts*	internal/cli/scope*	internal/cli/comma_scope*	internal/cli/shared*	internal/cli/rider*	internal/cli/batch*	internal/cli/ended_owner*	internal/cli/stuck*	internal/cli/browser*	internal/cli/whose*	internal/store/conflicts*	internal/store/transfer*	internal/store/release_set*	internal/store/parked*	internal/store/browser*	internal/store/pathclaims*	internal/store/shared*	internal/store/scope*	internal/store/stale_claim*	internal/store/ended_owner*	internal/store/claimsnapshot*	internal/store/batch*
+area	msg	internal/cli/msg*	internal/cli/inbox*	internal/cli/maildrain*	internal/cli/hello_drain*	internal/cli/stopdrain*	internal/cli/supersede*	internal/cli/sent*	internal/cli/wake*	internal/cli/codex_mail*	internal/cli/codex_msg*	internal/cli/adaptermail*	internal/cli/unregistered_sender*	internal/cli/target*	internal/cli/heard*	internal/cli/authority*	internal/cli/owedm*	internal/store/inbox*	internal/store/drain*	internal/store/target*	internal/store/authority*	internal/store/owedmail*
+area	wait	internal/cli/wait*	internal/cli/idlewait*	internal/cli/busy*	internal/cli/cache*	internal/cli/owedm*	internal/cli/stopdrain*	internal/store/wait*	internal/store/owedmail*
+area	views	internal/cli/who*	internal/cli/roster*	internal/cli/stale*	internal/cli/dirty*	internal/cli/transcript*	internal/cli/narrowview*	internal/cli/digestrows*	internal/cli/base*	internal/cli/codemap*	internal/cli/verbout*	internal/cli/taillast*	internal/cli/claimsnapshot*	internal/cli/gone_remedy*	internal/store/dirty*	internal/store/base*
+area	lifecycle	internal/cli/lifecycle*	internal/cli/sessionid*	internal/cli/label*	internal/cli/misc_label*	internal/cli/proc*	internal/cli/harness_identity*	internal/cli/codex_identity*	internal/cli/identity*	internal/cli/resume*	internal/cli/bye*	internal/cli/foldalias*	internal/cli/provenance*	internal/store/sessionid*	internal/store/label*	internal/store/logical*	internal/store/procs*	internal/store/resume_target*	internal/store/target_live*
+area	jobs	internal/cli/job*	internal/cli/deadjob*	internal/store/job*
+area	fleet	internal/cli/fleet*
+area	ids	internal/cli/ids*	internal/store/ids*
+area	handoff	internal/cli/handoff*	internal/cli/claimhandoff*	internal/store/handoff*
+area	verbs	internal/cli/args*	internal/cli/flagvalue*	internal/cli/misc_usage*	internal/cli/discover_help*	internal/cli/errverb*	internal/cli/usage_*	internal/cli/doclinks*	internal/cli/misc_errors*	internal/cli/misc_synthetic*	internal/cli/msgbody*
+area	install	scripts/install.sh	scripts/uninstall.sh	scripts/install-lock.sh	scripts/wire-hooks.py	scripts/gate-hook.py	scripts/install-skill.sh	scripts/skill-dest.sh	scripts/setup-clone.sh	scripts/codex-gate-row.sh	scripts/check-install.sh	scripts/check-uninstall.sh	scripts/check-gate-line.sh	scripts/check-setup-clone.sh	scripts/hooks/*	internal/cli/update*	internal/cli/uninstall*	docs/review-charter-install.md
+area	testinfra	internal/testguard/*	scripts/check.sh	scripts/lib.sh	scripts/check-testguard.sh	scripts/check-check.sh	.githooks/pre-push	scripts/check-pre-push.sh	.github/*	go.mod	go.sum	docs/review-charter-testinfra.md
+area	reports	scripts/*-report.sh	scripts/*-report.py	scripts/receipt-check.sh	scripts/receipts.awk	scripts/check-receipt-check.sh
+area	review	scripts/codex-review.sh	scripts/check-codex-review.sh	scripts/ascii-fold.py	scripts/check-charter.sh	scripts/charter-select.py	scripts/charter-areas.tsv	docs/review-charter*	AGENTS.md	scripts/check-prose-budget.sh	docs/prose-budget.tsv	scripts/check-index.sh
+area	skills	skills/*	scripts/check-skill.sh	scripts/install-skill.sh	scripts/skill-dest.sh
+area	envcheck	scripts/env-check.sh	scripts/check-env-check.sh	scripts/measured-versions.tsv
+area	issues	scripts/issue-read.py	scripts/hooks/issue-author-gate.py
+area	prose	README.md	CLAUDE.md	SECURITY.md	AGENTS.md	LICENSE	.gitignore	docs/*
+also	tests	*_test.go	scripts/check-*
+fallback	internal/cli/*	ledger	gate	mem	commitgate	claims	msg	wait	views	lifecycle	jobs	fleet	ids	handoff	verbs	install	adapter	chat
+fallback	internal/store/*	ledger	claims	msg	wait	views	lifecycle	jobs	ids	handoff	adapter
+
+# One row per GIVEN, in charter order (drafted GIVEN by GIVEN from the files each names; wide where unsure).
+given	1	all	# cooperative enforcement scope; any change could propose containment
+given	2	all	# invariant 3: no-ledger vs unreadable, every hook and verb
+given	3	ledger	claims	chat	adapter	testinfra	# store.Open _txlock/WAL, go.mod no-cgo, journal sqlite
+given	4	ledger	claims	gate	fleet	install	reports	adapter	# git-common-dir ledger path: discovery, setup-clone, BUDDY_LEDGER, diagnose
+given	5	all	# invariant 14 containment, used by gate, claims, views, renew, slots
+given	6	all	# invariant 13 store.Fold, used at every comparison site
+given	7	all	# invariant 9 fence.Line on every rendered peer value
+given	8	chat	msg	lifecycle	views	# alert hook and hello digest inject only operator inbox
+given	9	chat	adapter	install	# chat servers, qualification provider, daemon config bind loopback
+given	10	all	# invariant 12 (session_id, incarnation) keys nearly every register
+given	11	views	claims	gate	commitgate	msg	lifecycle	mem	# dirty_paths record/retract in beat, store dirty.go, whose
+given	12	claims	views	lifecycle	wait	jobs	adapter	fleet	mem	# sweep/orphaning in store.go, stale.go, wait check, bye
+given	13	chat	# buddylist journal, presence connections never journal
+given	14	chat	# presence.go, alert hook identity, concierge sends
+given	15	commitgate	gate	claims	# commitgate.go collisions only; ownclaim warning; dirty cut
+given	16	msg	lifecycle	views	claims	gate	fleet	# ResolveTarget store/target.go, pause/resume, who
+given	17	chat	# ircwire ISON serialization, DM refusal in buddylist
+given	18	views	handoff	# roster.go columns, --by keys, trailing words
+given	19	views	handoff	wait	lifecycle	claims	ledger	# transcript.go read, RecordContext in store.go, declared window
+given	20	wait	msg	views	lifecycle	claims	ledger	adapter	# idle/busy verbs, Beat deletes idle, StopTurn drain.go
+given	21	ledger	gate	mem	commitgate	claims	msg	wait	views	lifecycle	jobs	fleet	ids	handoff	verbs	install	adapter	chat	fence	tests	# fence.Field in every fixed-width listing
+given	22	views	handoff	lifecycle	claims	ledger	# transcript.go escalation, turn_ms, session_context drop migration
+given	23	claims	msg	lifecycle	views	# allConflicts conflicts.go, dry run, release --scope, msg label signature
+given	24	views	wait	claims	ledger	handoff	# cache tier from session_context; cache* in wait area
+given	25	msg	verbs	fence	# msg body stdin, stdinIsTTY, renderedLen cap in cli.go
+given	26	claims	gate	commitgate	wait	lifecycle	views	# scopeConflicts state/ended, orphan in hello/sweep/claim/wait check
+given	27	claims	views	# cmdWhose in dirty.go, one snapshot, no filesystem
+given	27a	fence	views	claims	tests	# fence.Field empty result, FuzzFieldIsOneToken
+given	28	chat	lifecycle	views	# mcp.go chat_read refusal; room derived from common dir
+given	29	lifecycle	claims	ledger	jobs	views	# session_procs anchor walk proc*.go, bye fencing in store.go
+given	30	views	lifecycle	msg	verbs	jobs	# status/who renderer, no exit verb, label warn, msg idle
+given	31	msg	views	lifecycle	claims	ledger	gate	# authority.go notice on beat, authority_warned key, status line
+given	32	ids	# ids seed/take/status in ids.go and store/ids.go
+given	33	claims	msg	fleet	skills	ledger	verbs	# coordination via claim desc; no kv store, verb or table
+given	34	ledger	gate	mem	commitgate	claims	msg	wait	views	lifecycle	jobs	fleet	ids	handoff	verbs	install	adapter	# every verb's --help and arg refusal; sweep --dry-run rollback
+given	35	msg	views	wait	lifecycle	jobs	# msg result observation arms, sent.go, who INBOX
+given	36	wait	views	claims	msg	lifecycle	skills	# wait.go verdicts, wait check orphaning, beat told, skill
+given	37	msg	lifecycle	views	wait	gate	# hello drain, helloBudget in cli/wait/fleetboth.go
+given	38	claims	gate	mem	wait	views	fleet	skills	# .buddy/slot claims, SLOT: line, no gate prefix read
+given	39	views	lifecycle	claims	msg	gate	# hello claims list budget, digestrows, fleetboth merge
+given	40	ledger	gate	fleet	install	adapter	# ErrLedgerNewer in migrate.go/store.go, gate denies
+given	41	views	wait	lifecycle	claims	ledger	# idle stores session_base, base.go lag at read time
+given	42	msg	adapter	lifecycle	jobs	# wake.go cc-socks address from registered pid
+given	43	wait	msg	handoff	lifecycle	# busy drains inbox as one UserPromptSubmit doc
+given	44	msg	skills	# wake address on result line and stderr, wakecopy.go
+given	45	claims	gate	commitgate	fleet	views	# shared mode term in conflict scan; gate claim-first
+given	46	msg	views	adapter	# --supersedes in supersede/sent, sender_session
+given	47	gate	ledger	fleet	lifecycle	commitgate	mem	# discovery without git, gateancestors, deadcwd, ledgeraccess
+given	48	msg	fence	verbs	# --lead/--measured/--relay rendering and caps
+given	49	lifecycle	skills	verbs	chat	views	msg	# hello help line, skill names checked against usage table
+given	50	wait	views	lifecycle	msg	# targetsWithin bound in wait.go for hello/beat notices
+given	51	views	wait	# base.go reflog dropped-commit check, read side only
+given	52	claims	wait	views	fleet	skills	handoff	msg	# run slots, --ready, release --outcome, skill teaches flags
+given	53	all	# stub
+given	54	views	reports	ledger	# codemap.go init LSP advisory, startup-report.sh
+given	55	all	# stub
+given	56	wait	skills	lifecycle	reports	prose	# timer wait lines, hello help line, wake-report, USAGE costs
+given	57	handoff	wait	install	skills	lifecycle	views	# BUDDY_HANDOFF_AT busy line, install.sh reports it
+given	58	skills	verbs	fleet	msg	adapter	# no spawn/exit verb; premature msg refused; fleet skill
+given	59	testinfra	tests	gate	# ScrubGitEnv TestMains, check.sh/lib.sh/pre-push, hookgitenv
+given	60	lifecycle	jobs	views	# proc*.go claude ancestor walk, bg-spare retitle
+given	61	msg	chat	# wake text with id and time in wake.go, chat rows
+given	62	wait	views	handoff	lifecycle	claims	ledger	# idle reads once, busy re-reads, transcript.go
+given	63	all	# stub
+given	64	testinfra	# go.mod toolchain pin
+given	65	skills	fleet	claims	wait	msg	ledger	verbs	# landing recipe over existing verbs; no task table
+given	66	claims	wait	handoff	msg	fleet	# release --to transfer.go keeps id; refusals
+given	67	jobs	views	claims	ledger	lifecycle	# jobs.go shell scan, claim --job schema 17
+given	68	claims	views	fence	lifecycle	msg	# comma refusal in cmdClaim, scopeList in every listing
+given	69	gate	lifecycle	adapter	wait	msg	review	# patch gate, CODEX_THREAD_ID identity, AGENTS.md
+given	70	adapter	lifecycle	msg	ledger	claims	# lifecycle begin/hook incarnation fencing, logical.go
+given	71	adapter	msg	ledger	lifecycle	gate	# adapter.v1 projections, adapter mail, schema 15, hook cwd
+given	72	all	# stub
+given	73	adapter	ledger	# buddy diagnose reads private immutable copy
+given	74	gate	lifecycle	fleet	# gate spellings, jurisdiction, nested repo, pause reach
+given	75	adapter	verbs	msg	skills	# adapter the one launch exception; no buddy launch verb
+given	76	all	# stub
+given	77	views	msg	adapter	lifecycle	claims	# who/status adapter mail register, renewal covering paths
+given	78	all	# stub
+given	79	adapter	lifecycle	claims	# lifecycle renew via controller, covering claims only
+given	80	all	# stub
+given	81	all	# stub
+given	82	all	# stub
+given	83	skills	jobs	adapter	testinfra	# fleet recipe, Codex JOBS cannot say, sandbox escalation
+given	84	skills	msg	verbs	# relay bound in brief; --relay declaration; no authority flag
+given	85	ledger	gate	views	fleet	# ledgeraccess.go/sidecar.go cause and fix; gate denies
+given	86	lifecycle	gate	adapter	msg	# harness_identity.go disagreeing ids refuse with env -u
+given	87	lifecycle	claims	ledger	adapter	verbs	# non-hook verb last_seen touch in cli.go/store.go
+given	88	gate	lifecycle	# patch.go cannot-rule-out arm, classifyHook Codex-only
+given	89	claims	gate	verbs	testinfra	# exit 4 holder refusal, gate exit 0, testguard 3
+given	90	lifecycle	fence	adapter	# BUDDY_LABEL in hello, label.go
+given	91	views	claims	commitgate	wait	gate	lifecycle	msg	# holders.judge in stale.go rendered in every claim view
+given	92	views	lifecycle	jobs	# roster fold of dead/GONE rows, sessions --all
+given	93	views	claims	jobs	wait	# who EXIT line, whose slot, browser clause, release --to browser
+given	94	claims	wait	handoff	msg	# release_set.go multi-slug transaction, recipient wait over
+given	95	views	fence	claims	# whoscopes.go every scope uncut
+given	96	wait	claims	skills	# waitblock.go exit codes, cleanupEnded
+given	97	handoff	ledger	claims	wait	views	lifecycle	# handoff_step schema 16, RecordContext ordered upsert
+given	98	msg	wait	lifecycle	views	# short inbox header, wakecopy fstat check
+given	99	ledger	gate	mem	commitgate	claims	msg	wait	views	lifecycle	jobs	fleet	ids	handoff	verbs	install	adapter	# usageRefusal refused: reason in every verb
+given	100	msg	wait	lifecycle	adapter	gate	ledger	claims	# store.Drain/StopTurn, subagent agent_id, owed mail
+given	101	claims	msg	ledger	# NormalizeScope backslash fold; NormalizeHeldScope for release/authority rm
+given	102	skills	chat	fleet	# orc-<project> convention; alert mentions
+given	103	gate	lifecycle	adapter	fleet	# deadcwd ancestor discovery, shellPatchDirs, beat/renew ignore
+given	104	all	# stub
+given	105	review	skills	reports	prose	# review tiers and receipts, receipt-check, fleet skill
+given	106	msg	claims	lifecycle	# unregistered s-<8hex> signature in msg and release --to
+given	107	gate	# patch.go shell recognizer forms
+given	108	install	gate	envcheck	prose	adapter	# gate-hook.py entry, install.sh wiring, README, diagnose --codex-hooks
+given	109	gate	claims	views	# ghstack.go route and slot admission, D-090 deny words
+given	110	all	# stub
+given	111	all	# stub
+given	112	all	# stub
+given	113	prose	review	skills	# CLAUDE.md shape, prose-budget.tsv, check-prose-budget.sh
+given	114	views	handoff	reports	claims	# roster OVER handoff, fleet-report.sh, claim past size
+given	115	skills	install	envcheck	prose	# skill split, install-skill.sh, env-check.sh, examples
+given	116	all	# stub
+given	117	install	skills	# scripts/hooks/agent-model-gate.py, skills name model
+given	118	views	msg	wait	lifecycle	ids	claims	verbs	skills	# view wording cuts and keeps across verbs
+given	119	all	# stub
+given	120	lifecycle	install	chat	# BUDDY_CHAT vs installed stamp in hello
+given	121	review	# codex-review.sh charter parts, check-charter.sh
+given	122	wait	views	msg	skills	claims	# wait --on ask line, msgTargetFor in stale.go
+given	123	claims	gate	commitgate	fleet	wait	views	skills	# parkedYields, claimMarks, --based-on, --in-run
+given	124	reports	review	skills	# receipt counts, model-report.sh, receipt-check.sh
+given	125	ledger	install	gate	fleet	# migrate.go ErrMigrationRefused, backup, SameFile check
+given	126	reports	testinfra	# receipt-check.sh never a gate, pre-push
+given	127	review	reports	# codex-review.sh codex-passes.tsv, cost-report.sh
+given	128	msg	lifecycle	ledger	# send result line for no registered process
+given	129	reports	views	# subagent-report, transcript reads
+given	130	gate	adapter	msg	wait	lifecycle	# codemode gate, poll_event/repl_ drain skip
+given	131	fleet	gate	commitgate	lifecycle	claims	msg	wait	ledger	testinfra	# BUDDY_FLEET ledger, gate never reads it
+given	132	skills	fleet	msg	handoff	# coordinator handoff recipe in fleet skill
+given	133	fleet	gate	lifecycle	msg	wait	ledger	# fleetboth.go dual ledgers, StopHold order, besideOf
+given	134	ledger	gate	fleet	# fleetalias.go repoLedgerFleetAlias, store.Open escaping
+given	135	all	# stub
+given	136	all	# stub
+given	137	all	# stub
+given	138	fence	lifecycle	adapter	ledger	claims	gate	# ValidSessionID at hello/lifecycle begin new-row arms

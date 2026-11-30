@@ -18102,3 +18102,105 @@ A lane that parked its item at READY holds nothing (D-133) and is never told; a 
 - charter: GIVEN 115 names D-248 (env-check reports the gate's onFailure and matcher; a newer harness WARNs)
 - USAGE: none (it does not list env-check's rows); skill: none (the lead skill names the script, not its rows)
 - amends: D-121 (the gate entry's onFailure and matcher are now env-check rows; its command and timeout stay install.sh's alone)
+
+## D-250 — Under a named `CODEX_DIFF`, a core GIVEN rides in full only when the diff is in one of its areas; the rest ride as one-line stubs cut from their own words (#171; amends D-158)
+
+2026-11-30. The operator, in orc-16's pane at about 22:33Z, on the overhead audit's follow-ups:
+"6 yes open issues and lanes"; this item is #171, lite (relayed in this lane's brief). #155's
+token split found the charter about 32-42% of a pass's uncached input, never cached on a pass's
+first request; D-158 already drops the install and testinfra parts when `CODEX_DIFF` misses
+them, but the core's 139 GIVENs (110,419 bytes) rode whole on every pass.
+
+**The rule**
+1. **A table, not a rewrite.** `scripts/charter-areas.tsv` names areas by path pattern
+   (fnmatch, `*` crossing `/`): `area` rows, `also` rows (an area that adds but leaves a path
+   unmapped: `tests` is every `*_test.go`), `fallback` rows (an unmapped `internal/cli/*` or
+   `internal/store/*` path is in every area of that package), and one `given` row per GIVEN
+   naming its areas, `all` for the cross-cutting ones (1, 2, 5, 6, 7, 10) and for the 18
+   GIVENs that are already one-line part stubs. The charter's text is unchanged: a GIVEN is
+   either sent byte for byte or cut to a stub.
+2. **The stub** (`scripts/charter-select.py`) is one line from the GIVEN's own words: its
+   number, its lead bold rule, its other bold spans, every sentence starting `Do not`,
+   `Never`, `No`, `There is no`, `Nothing` or `None` (a fence whose object is a pronoun,
+   "Do not propose them", keeps the sentence before it), the D-numbers the full text names
+   that those words do not, and `(stub)`. A stub not shorter than its GIVEN is not used. One
+   note line after the section heading says how many are stubs, that their rules and fences
+   bind as written, and that a finding needing one's detail says so rather than re-deriving.
+3. **What brings a GIVEN whole**: the diff has a path in one of its areas; or a changed line
+   of `docs/review-charter.md` falls inside it (read from the full-context diff, so an edited
+   GIVEN is judged against its own text); or a changed line anywhere, removed or added (a
+   file's header skipped by state, so an added `++ D-090` counts), or the text of an
+   untracked file in the paths, names one of its D-numbers (a decision being amended brings
+   the GIVENs that cite it, which is how prose such as CLAUDE.md and decisions.md selects,
+   D-158 rule 4's reason for not making them paths).
+4. **Fails open, to more context.** A path in no area and under no fallback sends EVERY GIVEN
+   in full; a GIVEN with no row, or whose row names an area no row defines, rides in full;
+   unset `CODEX_DIFF` selects nothing; any fault in the selection (a missing script or
+   table, a table line that parses as nothing, a fallback into an area no row defines, a
+   charter with no GIVEN section, git failing on the content read, an unreadable untracked
+   file) exits 2 and `codex-review.sh` sends the whole core with one stderr line; the
+   selection is written to its own file and moved into place only on success. An unreadable `CODEX_DIFF` keeps D-158's refusal (orc-16's ruling on this lane's
+   plan: refusing never sends less): the selection runs only after D-158's path read
+   succeeded.
+5. **Visible**: a stderr line `N of M core GIVENs in full, K stubbed; areas: ...` (or the
+   unmapped path that sent everything); the header's `charter=<bytes>B(...)` carries the
+   bytes. The parts word and the pass record's charter column are unchanged.
+6. **The checks.** `check-codex-review.sh` runs a copy of the script over a planted charter
+   and table, each expectation written by hand: a diff that selects (alpha) beside its
+   control (beta), a fallback path, a diff that selects nothing, a GIVEN missing from the
+   table (rides whole while its neighbour is stubbed), an unmapped path and no `CODEX_DIFF`
+   (both the charter byte for byte), an unreadable `CODEX_DIFF` (refused, nothing launched),
+   a charter edit on a GIVEN's numbered line and on a continuation line, a D-number added,
+   removed, in a header-like line and in an untracked file (beside the same diff without
+   it), a selector fault and a fallback into an undefined area (whole core, stderr line);
+   the planted stubs pin a pronoun fence's antecedent, a second bold rule and a D-number
+   kept from the text; D-158's part cases now compare against the selector's own output for
+   their diff. `check-charter.sh` runs `charter-select.py check` on the real table (a row for
+   a GIVEN the charter lacks, or an area no row defines, is red; the count of GIVENs with no
+   row is printed), armed by a planted pair.
+
+**Rejected**
+- *Moving the GIVENs into per-area part files* (D-128's shape): about 140 hand-kept stubs,
+  and an area is a property of a diff, not of a file.
+- *A hand-written stub column in the table*: a second copy of every rule, to drift.
+- *Areas by GIVEN-number range* (D-128 rule 1's reason), and *README, USAGE and CLAUDE.md as
+  paths that bring GIVENs* (D-158 rule 4): their changed lines' D-numbers do it instead.
+- *An unreadable `CODEX_DIFF` sending everything instead of refusing* (the brief's first
+  wording): it would hide a mistyped range behind a pass that looks normal.
+
+**Bytes** (`charter-select.py measure`, which reads only `git log`, the diffs and the
+charter, and launches nothing), over the last 20 receipts' diffs at 28bc2b0, against this
+tree's charter (110,416 bytes whole): a pass naming its diff saves 36,084 bytes of core on average (about 9k tokens, 33%), median 44,894, from 0 to 60,054 (total 721,695 over the 20). Four of the 20 save under 100 bytes, all four touching `internal/cli/cli.go` (the dispatcher, under the fallback, so every cli area), one of them with 24 paths in every area; the twelve of eight paths or fewer save 45,096 on average, the eight larger ones 22,568. The parts D-158 selects are on top of this, unchanged.
+
+**Review** — lite (D-104, D-115). A scoped self-review, six raised and fixed: a `Do not
+propose them` fence lost its referent (GIVEN 5; the sentence before it now rides), a `There is
+NO` fence was dropped (GIVEN 30; the fence starts widened), the stub note sat flush against
+GIVEN 1, the `all` rule was equivalent to the undefined-area one (a mutant survived; `all` is
+now a defined name), a test helper ending in `&& fail` ended the check under `set -e`, and
+`measure` read this worktree's untracked files into past commits. Eleven mutants in a private
+copy, all killed after that fix. One Codex code pass (xhigh, `CODEX_DIFF=28bc2b0..fc2f5e4`,
+itself selected: `43 of 139 core GIVENs in full`, `charter=67846B(core+install+testinfra)`),
+nine findings, folded once: GIVEN 21's row lacked `fence` (and `tests`); a changed line
+reading `++ D-090` was skipped as a header (now by state); a fallback into an undefined area
+stubbed what it should bring (now a fault); untracked files' text was not read; and four
+unpinned branches (a continuation-line charter edit, a removed D-number, the stub's bold,
+D-number and pronoun branches, a partial write before a fault, now impossible: the selection
+is moved into place only on success), each now a case. Seven mutants over the folds, all
+killed. Answered, not folded: GIVEN 107's stub keeps its rule and D-numbers but not the open
+forms it records; that is the stub rule (fences and rules, not every clause), and a diff in
+the gate area sends it whole.
+
+**Recorded open.** A stub keeps rules and fences, not every clause (GIVEN 107's recorded open
+forms, above). The table's rows are judgement no mutant can hold: dropping `fence` from GIVEN
+21's row stays green, as Codex found by reading. A changed line that restates a GIVEN in other words, in a file outside
+its areas and naming none of its D-numbers, leaves it stubbed (D-158's residual, now for the
+core). The table's rows were drafted GIVEN by GIVEN from the files each names and kept wide
+where unsure; a GIVEN whose mechanism moves to a file outside its areas is stubbed for that
+diff until its row is widened, and nothing but review sees that.
+
+### Where it lives
+- code: scripts/charter-select.py (new), scripts/charter-areas.tsv (new), scripts/codex-review.sh (the selection at the charter's assembly, header item 7), scripts/check-codex-review.sh (17 selection cases, the real table), scripts/check-charter.sh (the table's account)
+- index: CLAUDE.md § Commands (`CODEX_DIFF` unnamed: everything whole) and the "Review, models" line
+- charter: GIVEN 121 names D-250
+- USAGE: none (it does not document `CODEX_*`); skill: none (no verb or flag)
+- amends: D-158 (a named diff now also selects the core's GIVENs; its refusals stand)

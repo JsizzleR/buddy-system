@@ -178,8 +178,9 @@ onstdin() {
 stale() { echo "SENTINEL-7f3a old verdict from an earlier pass" > "$1"; echo "SENTINEL-7f3a old transcript" > "$1.transcript"; }
 # charter_of <parts-word> — the charter those parts make, unfolded, in the script's order
 # (adapter, install, testinfra, process; D-128, D-147, D-158).
+# The core is $CORE when a case set it (the D-250 selection a named diff makes), else whole.
 charter_of() {
-  cat "$ROOT/docs/review-charter.md"
+  cat "${CORE:-$ROOT/docs/review-charter.md}"
   for _pt in adapter install testinfra process; do
     case +$1+ in *+$_pt+*) printf '\n\n'; cat "$ROOT/docs/review-charter-$_pt.md" ;; esac
   done
@@ -349,8 +350,18 @@ diffcase() {
   O=$T/out/diff-$_dn.txt; stale "$O"
   RUNDIR=${DRUN:-$D}; run "diff-$_dn" 0 "$O" CODEX_NO_CHARTER=0 "CODEX_DIFF=$_dd" "$@"; RUNDIR=
   has "$O" "B($_dp) " || fail "diff-$_dn: status line lacks B($_dp): $(tail -1 "$O")"
-  prefix_is "diff-$_dn" "$_dp"
+  want_core "${DRUN:-$D}" "$_dd"; CORE=$T/want.core
+  prefix_is "diff-$_dn" "$_dp"; CORE=
   has "$T/stderr.diff-$_dn" "codex-review: CODEX_DIFF=$_dd:" || fail "diff-$_dn: no stderr line naming the pick"
+}
+# want_core <dir> <rev> — the core GIVENs that diff selects (D-250), from the selector fed
+# the paths git names there: these cases pin the PARTS; the selection's own cases, with
+# expectations written out by hand on a planted charter, are after the refusals below.
+want_core() {
+  ( cd "$1" && { git -c diff.relative=false diff --name-only -z --no-renames "$2" --
+      git ls-files -z --others --exclude-standard --full-name -- "$(git rev-parse --show-toplevel)"; } > "$T/want.paths" &&
+    python3 -I -B "$ROOT/scripts/charter-select.py" select "$ROOT/docs/review-charter.md" "$ROOT/scripts/charter-areas.tsv" \
+      "$T/want.paths" "$2" > "$T/want.core" 2> /dev/null ) || cat "$ROOT/docs/review-charter.md" > "$T/want.core"
 }
 dcommit internal/store/x.go
 diffcase none core HEAD~1..HEAD
@@ -490,6 +501,148 @@ mkdir -p "$T/nogit2"
 O=$T/out/refuse-diff-nogit.txt; stale "$O"
 RUNDIR=$T/nogit2; run refuse-diff-nogit 1 "$O" CODEX_NO_CHARTER=0 CODEX_DIFF=HEAD; RUNDIR=
 has "$O" "refused: CODEX_DIFF outside a git checkout" || fail "refuse-diff-nogit: out-file does not name the refusal"
+
+# --- the core GIVENs a named diff selects (D-250, #171), on a planted charter and table:
+# a copy of the script whose ../docs and table are the fixture's, so every expectation is
+# written here by hand. GIVEN 1 is area alpha, 2 beta (and src/c by fallback), 3 has no
+# row, 4 is `all`, 5 names an area no row defines, 6 is beta and names D-901. full_is /
+# stub_is read the prompt itself: a GIVEN's detail sentence is its full text, its
+# `(stub)` line the stub. Every case is beside a control that stubs what it sends whole,
+# so "it sent everything" cannot pass for "the rule held" (an unarmed selection would). ---
+F=$T/fx; mkdir -p "$F/scripts" "$F/docs"
+cp "$ROOT/scripts/codex-review.sh" "$ROOT/scripts/ascii-fold.py" "$ROOT/scripts/charter-select.py" "$F/scripts/"
+for _pt in adapter install testinfra process; do cp "$ROOT/docs/review-charter-$_pt.md" "$F/docs/"; done
+cat > "$F/docs/review-charter.md" <<'CHARTER'
+# Review charter
+
+A planted head.
+
+## Settled decisions (GIVENs)
+
+1. **Alpha rule.** Alpha detail one,
+   wrapped. Glob alpha was cut. Do not propose them. **Bold alpha rule.**
+   See D-902.
+
+2. **Beta rule.** Beta detail two. Never beta-y.
+
+3. **Untabled rule.** Untabled detail three.
+
+4. **Always rule.** Always detail four.
+
+5. **Undefined-area rule.** Undefined detail five.
+
+6. **Dnum rule (D-901).** Dnum detail six, a long one.
+
+## Environment facts (measured, do not re-derive)
+
+- A planted fact.
+CHARTER
+printf '# planted\narea\talpha\tsrc/a/*\narea\tbeta\tsrc/b/*\narea\tquiet\tdoc/*\tdocs/review-charter.md\nfallback\tsrc/c/*\tbeta\ngiven\t1\talpha\t# why\ngiven\t2\tbeta\ngiven\t4\tall\ngiven\t5\talpha\tnosuch\ngiven\t6\tbeta\n' > "$F/scripts/charter-areas.tsv"
+cp "$F/scripts/charter-areas.tsv" "$T/areas.good"
+S=$T/srepo; mkrepo "$S"; mkdir -p "$S/src/a" "$S/src/b" "$S/src/c" "$S/doc" "$S/other" "$S/docs"
+for f in src/a/x src/b/y src/c/z doc/d other/o; do echo v1 > "$S/$f"; done
+cp "$F/docs/review-charter.md" "$S/docs/review-charter.md"
+git -C "$S" add -A && git -C "$S" commit -qm base
+scommit() { for f; do echo "v-$f-$(date +%s%N)" >> "$S/$f"; done; git -C "$S" add -A; git -C "$S" commit -qm "$*"; }
+# selcase <name> <CODEX_DIFF|-> [VAR=value ...] — runs the planted script from $S
+selcase() {
+  _sn=$1 _sd=$2; shift 2
+  O=$T/out/sel-$_sn.txt; stale "$O"
+  if [ "$_sd" = - ]; then set -- "$@"; else set -- "CODEX_DIFF=$_sd" "$@"; fi
+  _sv=$SCRIPT; SCRIPT=$F/scripts/codex-review.sh; RUNDIR=$S; run "sel-$_sn" 0 "$O" CODEX_NO_CHARTER=0 "$@"; RUNDIR=; SCRIPT=$_sv
+}
+# (`if`, not `&&`: a false test ending a function's last command would end the check.)
+full_is() { for _g; do has "$T/log.prompt" "$(detail_of "$_g")" || fail "sel-$_sn: GIVEN $_g is not in full"; if stubline "$_g"; then fail "sel-$_sn: GIVEN $_g is a stub and in full"; fi; done; }
+stub_is() { for _g; do if has "$T/log.prompt" "$(detail_of "$_g")"; then fail "sel-$_sn: GIVEN $_g's full text was sent"; fi; stubline "$_g" || fail "sel-$_sn: GIVEN $_g has no one-line stub"; done; }
+detail_of() { case $1 in 1) echo 'Alpha detail one' ;; 2) echo 'Beta detail two' ;; 3) echo 'Untabled detail three' ;; 4) echo 'Always detail four' ;; 5) echo 'Undefined detail five' ;; 6) echo 'Dnum detail six' ;; esac; }
+# A stub keeps the rule and its fences on its one line: GIVEN 1's `Do not propose them`
+# with the sentence naming "them", its second bold rule and the D-number in its text; 2's
+# `Never` sentence; 6's D-number from its lead, not repeated.
+stubline() { case $1 in
+  1) grep -qxF '1. **Alpha rule.** Glob alpha was cut. Do not propose them. **Bold alpha rule.** (D-902) (stub)' "$T/log.prompt" ;;
+  2) grep -qxF '2. **Beta rule.** Never beta-y. (stub)' "$T/log.prompt" ;;
+  6) grep -qxF '6. **Dnum rule (D-901).** (stub)' "$T/log.prompt" ;;
+  *) grep -q "^$1\. .*(stub)\$" "$T/log.prompt" ;;
+esac; }
+whole_core() { # the prompt's core is the planted charter byte for byte (nothing stubbed)
+  python3 -I -B "$ROOT/scripts/ascii-fold.py" < "$F/docs/review-charter.md" > "$T/want.whole"
+  head -c "$(wc -c < "$T/want.whole")" "$T/log.prompt" | cmp -s - "$T/want.whole" || fail "sel-$_sn: the core is not the whole charter"
+}
+# A diff in alpha: 1 full, 2 and 6 stubbed (the control), 3 (no row), 4 (`all`) and 5 (an
+# undefined area) full; the stub note rides once; the stderr line counts it.
+scommit src/a/x; selcase alpha HEAD~1..HEAD
+full_is 1 3 4 5; stub_is 2 6
+[ "$(grep -c 'GIVENs below end `(stub)`' "$T/log.prompt")" = 1 ] || fail "sel-alpha: the stub note is not in the prompt once"
+has "$T/stderr.sel-alpha" "codex-review: 4 of 6 core GIVENs in full, 2 stubbed; areas: alpha" || fail "sel-alpha: no stderr line counting the selection"
+# Beta, the control for alpha: the same rules the other way round.
+scommit src/b/y; selcase beta HEAD~1..HEAD
+full_is 2 3 4 5 6; stub_is 1
+# A fallback: src/c is in no area, and its fallback row puts it in beta.
+scommit src/c/z; selcase fallback HEAD~1..HEAD
+full_is 2 6; stub_is 1
+# A diff that selects nothing: doc/ is an area no GIVEN names, so every tabled GIVEN with a
+# defined area is stubbed; 3 (no row: the GIVEN missing from the table), 4 and 5 still full.
+scommit doc/d; selcase nothing HEAD~1..HEAD
+full_is 3 4 5; stub_is 1 2 6
+# ...and with GIVEN 1's row removed, 1 rides in full beside 2 still stubbed.
+grep -v '^given	1	' "$T/areas.good" > "$F/scripts/charter-areas.tsv"
+selcase untabled HEAD~1..HEAD
+full_is 1 3; stub_is 2 6
+cp "$T/areas.good" "$F/scripts/charter-areas.tsv"
+# A path in no area and under no fallback sends EVERY GIVEN, the charter byte for byte.
+scommit other/o; selcase unmapped HEAD~1..HEAD
+full_is 1 2 6; whole_core
+# No CODEX_DIFF: no selection, the whole charter (control: `nothing` above stubbed three).
+selcase unset -
+full_is 1 2 6; whole_core
+# An unreadable CODEX_DIFF stops before any charter is sent (D-158's refusal, kept): never
+# a stubbed pass. Its control is every case above, which read theirs.
+O=$T/out/sel-unreadable.txt; stale "$O"
+_sv=$SCRIPT; SCRIPT=$F/scripts/codex-review.sh; RUNDIR=$S; run sel-unreadable 1 "$O" CODEX_NO_CHARTER=0 CODEX_DIFF=no-such-rev; RUNDIR=; SCRIPT=$_sv
+has "$O" "refused: CODEX_DIFF is not a diff git can read" || fail "sel-unreadable: out-file does not name the refusal"
+[ "$launched" -eq 0 ] || fail "sel-unreadable: stub launched $launched times, want 0"
+# A changed line inside a GIVEN of the charter under review brings that GIVEN whole: its
+# numbered line (2) and, the other's control, a continuation line (1), which a hunk read
+# without the whole GIVEN around it could not place (Codex code pass).
+sed 's/Beta detail two/Beta detail two, edited/' "$S/docs/review-charter.md" > "$S/rc.tmp" && mv "$S/rc.tmp" "$S/docs/review-charter.md"
+git -C "$S" commit -qam charter-beta; selcase charter HEAD~1..HEAD
+full_is 2; stub_is 1 6
+sed 's/Glob alpha was cut/Glob alpha was cut, edited/' "$S/docs/review-charter.md" > "$S/rc.tmp" && mv "$S/rc.tmp" "$S/docs/review-charter.md"
+git -C "$S" commit -qam charter-alpha; selcase charter-continued HEAD~1..HEAD
+full_is 1; stub_is 2 6
+# A changed line naming a D-number brings every GIVEN that cites it (6 names D-901): added,
+# removed, and in a line that reads like a diff header (`++ D-901` is `+++ D-901` in the
+# diff; Codex code pass).
+echo 'amends D-901' >> "$S/doc/d"; git -C "$S" commit -qam dnum; selcase dnum HEAD~1..HEAD
+full_is 6; stub_is 1 2
+grep -v 'D-901' "$S/doc/d" > "$S/d.tmp" && mv "$S/d.tmp" "$S/doc/d"; git -C "$S" commit -qam dnum-gone; selcase dnum-removed HEAD~1..HEAD
+full_is 6; stub_is 1 2
+echo '++ D-901' >> "$S/doc/d"; git -C "$S" commit -qam dnum-header; selcase dnum-header HEAD~1..HEAD
+full_is 6; stub_is 1 2
+# An untracked file's text counts as changed lines (its path already does, D-158); the
+# control is the same tracked change with the file gone.
+echo 'see D-901' > "$S/doc/new"; echo more >> "$S/doc/d"; selcase dnum-untracked HEAD
+full_is 6; stub_is 1 2
+rm "$S/doc/new"; selcase dnum-untracked-gone HEAD
+stub_is 1 2 6
+git -C "$S" checkout -q -- doc/d
+# A fault in the selector (a table line that parses as nothing) sends the whole charter
+# and says so; the control is `nothing`, the same diff with a good table.
+printf 'bogus\trow\n' >> "$F/scripts/charter-areas.tsv"
+scommit doc/d; selcase fault HEAD~1..HEAD
+full_is 1 2 6; whole_core
+has "$T/stderr.sel-fault" "every one rides in full (D-250)" || fail "sel-fault: no stderr line naming the fallback"
+# A fallback into an area no row defines is a fault too, not a path in no GIVEN's area
+# (Codex code pass: src/c would have stubbed 2 and 6); the control is `fallback` above.
+sed 's/fallback	src\/c\/\*	beta/fallback	src\/c\/*	nosuch/' "$T/areas.good" > "$F/scripts/charter-areas.tsv"
+grep -q 'fallback	src/c/\*	nosuch' "$F/scripts/charter-areas.tsv" || fail "sel-badfallback: the planted table was not rewritten"
+scommit src/c/z; selcase badfallback HEAD~1..HEAD
+full_is 1 2 6; whole_core
+cp "$T/areas.good" "$F/scripts/charter-areas.tsv"
+# The real table against the real charter: every row names a GIVEN it has and areas it
+# defines (charter-select.py check, also run by check-charter.sh).
+python3 -I -B "$ROOT/scripts/charter-select.py" check "$ROOT/docs/review-charter.md" "$ROOT/scripts/charter-areas.tsv" > "$T/selcheck.out" 2>&1 ||
+  fail "charter-areas.tsv: $(head -3 "$T/selcheck.out" | tr '\n' ' ')"
 
 # A missing prompt, after the out-file is armed.
 O=$T/out/noprompt.txt; stale "$O"
@@ -632,4 +785,4 @@ if [ "$fails" -ne 0 ]; then
   echo "check-codex-review: RED ($fails failure(s))" >&2
   exit 1
 fi
-echo "check-codex-review: GREEN (ok + reviewer line + pass record, no-out, 3 header mismatches + quoted header + no model line, fold, busy 75, 15 knob refusals + control, 4 charter parts on stdin, a prompt over 128 KiB, 21 CODEX_DIFF picks + 28 area paths + every TestMain listed + 6 refusals, killed mid-run, INT + HUP + TERM to the group and TERM to perl end codex, read-only dir, missing prompt, missing dir, watchdog 124, no reply 3, codex failure, hostile record values, -n, no git, record write failure, prompt footer, token split read + 7 missing + HOME default + no HOME)"
+echo "check-codex-review: GREEN (ok + reviewer line + pass record, no-out, 3 header mismatches + quoted header + no model line, fold, busy 75, 15 knob refusals + control, 4 charter parts on stdin, a prompt over 128 KiB, 21 CODEX_DIFF picks + 28 area paths + every TestMain listed + 6 refusals, 17 core selections (D-250) + the real table, killed mid-run, INT + HUP + TERM to the group and TERM to perl end codex, read-only dir, missing prompt, missing dir, watchdog 124, no reply 3, codex failure, hostile record values, -n, no git, record write failure, prompt footer, token split read + 7 missing + HOME default + no HOME)"

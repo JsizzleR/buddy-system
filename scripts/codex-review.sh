@@ -101,6 +101,15 @@
 #     says which parts went in (`charter=<bytes>B(core+install+testinfra)` for a pass
 #     with no knobs, down to `(core)` when the named diff misses both areas, up to
 #     `(core+adapter+install+testinfra+process)`), so a receipt can prove it.
+#     A named CODEX_DIFF also SELECTS the core's own GIVENs (D-250, #171): each rides in
+#     full only when the diff is in one of its areas (scripts/charter-areas.tsv, read by
+#     scripts/charter-select.py), every other one as a one-line `(stub)` cut from its own
+#     words (number, lead rule, bold rules, `Do not`/`Never` fences, D-numbers), with one
+#     note line saying so; a changed charter line inside a GIVEN, or a changed line naming
+#     one of its D-numbers, brings it whole. It fails open: a path, GIVEN or area the
+#     table does not know, or any fault in the selection, sends that GIVEN or the whole
+#     core in full; unnamed, nothing is selected. A stderr line counts what went whole;
+#     the charter bytes in the header say how much rode.
 #     Rejected: guessing the parts from the prompt text (the script sees a prompt file,
 #     not the diff), and a separate file with no stubs (a reviewer not handed it would not
 #     know the fences exist).
@@ -289,6 +298,9 @@ if [ -n "${CODEX_DIFF+set}" ]; then
   git rev-parse --git-dir > /dev/null 2>&1 || die "CODEX_DIFF names a diff and this is not a git checkout
   refused: CODEX_DIFF outside a git checkout"
   DIFF_PATHS=$(mktemp "${TMPDIR:-/tmp}/codex-review-paths.XXXXXX")
+  # Kept to the charter's assembly, where the core GIVENs are selected from it (D-250);
+  # moved into $TMP once that exists, whose trap then replaces this one.
+  trap 'rm -f "$DIFF_PATHS"' EXIT
   # --no-renames: a rename's old end is a path too; diff.relative off: paths from the top.
   if ! git -c diff.relative=false -c core.fsmonitor=false diff --name-only -z --no-renames "$CODEX_DIFF" -- > "$DIFF_PATHS" 2> /dev/null; then
     rm -f "$DIFF_PATHS"; die "git cannot read the diff CODEX_DIFF='$CODEX_DIFF' names
@@ -309,7 +321,6 @@ if [ -n "${CODEX_DIFF+set}" ]; then
   done <<EOF
 $(tr '\000' '\n' < "$DIFF_PATHS")
 EOF
-  rm -f "$DIFF_PATHS"
   # By content, for the charter and the prose that restates these GIVENs (README, USAGE,
   # CLAUDE.md): a changed line (either side) carrying a part's stub mark is that stub
   # edited, and one naming the part's subject is a restatement a stub-only reviewer could
@@ -423,6 +434,7 @@ fi
 [ "$n" -eq 0 ] || echo "codex-review: $n of $SLOTS slots in use; starting in the free one." >&2
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/codex-review.XXXXXX")
+if [ -n "${DIFF_PATHS:-}" ]; then mv "$DIFF_PATHS" "$TMP/paths"; DIFF_PATHS=$TMP/paths; fi
 # The signal traps EXIT, and the EXIT trap cleans up once (#128, #120's shape): a trap
 # on INT or TERM with no `exit` removed $TMP and sh resumed the script, reading and
 # publishing from a directory already gone. sh holds a trap until its foreground perl
@@ -444,10 +456,29 @@ CHARTER_ADAPTER="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)/docs/review-cha
 CHARTER_PROCESS="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)/docs/review-charter-process.md"
 CHARTER_INSTALL="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)/docs/review-charter-install.md"
 CHARTER_TESTINFRA="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)/docs/review-charter-testinfra.md"
+CHARTER_SELECT="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/charter-select.py"
+CHARTER_AREAS="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/charter-areas.tsv"
 REVIEWER_LINE='You are a constrained review pass, and the charter above is already in this prompt: do not open CLAUDE.md, docs/DESIGN.md or docs/review-charter.md unless the review below asks for one of them (AGENTS.md says to read them before CHANGING the repository; a review changes nothing). Read only what the review below asks for.'
 if [ "${CODEX_NO_CHARTER:-0}" != "1" ]; then
   [ -f "$CHARTER" ] || die "docs/review-charter.md is missing (CODEX_NO_CHARTER=1 to skip)"
-  cat "$CHARTER" > "$TMP/charter"
+  # The core GIVENs a named diff touches ride in full, the rest as one-line stubs cut from
+  # their own words (D-250, #171: the charter was 32-42% of a pass's uncached input).
+  # charter-select.py says which, by CHARTER_AREAS, and fails OPEN: a path, a GIVEN or an
+  # area the table does not know sends that GIVEN (or all of them) in full, and any fault
+  # in it (a missing script or table, a table that does not parse, git failing on the
+  # content read) sends the whole core with one stderr line, since D-158 already proved
+  # the diff readable and only the selection is lost. No CODEX_DIFF, no selection.
+  if [ -n "${DIFF_PATHS:-}" ]; then
+    # Into its own file, moved only on success: a selector dying mid-write leaves no
+    # partial core for the fallback to append to (Codex code pass).
+    { python3 -I -B "$CHARTER_SELECT" select "$CHARTER" "$CHARTER_AREAS" "$DIFF_PATHS" "$CODEX_DIFF" > "$TMP/charter.sel" &&
+      mv "$TMP/charter.sel" "$TMP/charter"; } || {
+      echo "codex-review: the core GIVENs could not be selected (above); every one rides in full (D-250)" >&2
+      cat "$CHARTER" > "$TMP/charter"
+    }
+  else
+    cat "$CHARTER" > "$TMP/charter"
+  fi
   if [ $P_ADAPTER = 1 ]; then
     [ -f "$CHARTER_ADAPTER" ] || die "docs/review-charter-adapter.md is missing; CODEX_CHARTER=${CODEX_CHARTER} asked for it"
     { printf '\n\n'; cat "$CHARTER_ADAPTER"; } >> "$TMP/charter"
