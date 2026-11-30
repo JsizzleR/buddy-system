@@ -7,6 +7,7 @@ and the install report's reading of a settings file against it (D-107).
     python3 -I scripts/gate-hook.py legacy                # the old fail-open command, one line
     python3 -I scripts/gate-hook.py check-readme <README.md> [<USAGE.md>]
     python3 -I scripts/gate-hook.py report <settings.json>
+    python3 -I scripts/gate-hook.py action <settings.json>   # install's ACTION NEEDED text, or nothing (#158)
     python3 -I scripts/gate-hook.py browser-report <settings.json>   # also the failure beat (D-238)
     python3 -I scripts/gate-hook.py tokens                # install.sh's `wanted`, one line
 
@@ -405,6 +406,34 @@ def _judged(path, settings):
     return "gate: README's fail-closed gate entry in %s (onFailure block, timeout set); %s" % (path, LOADS)
 
 
+# #158: README's command without `"onFailure": "block"` is the state of a
+# machine wired before the key existed (D-107 added it), and nothing moves it:
+# wire-hooks.py counts the key cosmetic when it compares an entry and appends
+# missing lines only (D-135), and the report's custom clause sat mid-output,
+# where 2026-11-18's DIFFERS line was missed (D-232). So install.sh records
+# this as an ACTION NEEDED line, last. Narrow on purpose: README's command
+# exactly, so the remedy is the one key and nothing else (a custom command's
+# fix is not ours to word). The fix is the operator's hand: a flag that edits
+# an existing entry is full tier and not built. Nothing printed when the file
+# cannot be read; the report line already says not checked.
+def action(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            settings = decode(f.read())
+        n = sum(1 for _, h in gate_hooks(settings) if h["command"] == COMMAND and h.get("onFailure") != "block")
+    except (OSError,) + UNREADABLE:
+        return None
+    if not n:
+        return None
+    return (
+        '%s in %s run%s README\'s command without "onFailure": "block", so a gate that times out or cannot start '
+        'lets the tool call through (D-107): add "onFailure": "block" to %s by hand (--wire-hooks adds missing '
+        "lines, never a key to one)"
+        % ("the PreToolUse gate hook" if n == 1 else "%d PreToolUse gate hooks" % n, path, "s" if n == 1 else "",
+           "that hook object" if n == 1 else "each such hook object")
+    )
+
+
 # What `who`'s browser clause needs (D-134): beat on a matcher that selects a
 # browser tool. Moved here from install.sh's 6a' heredoc (D-135) so the report
 # and `--wire-hooks` read one function. An exact name counts by its prefix; a
@@ -545,6 +574,10 @@ def main(argv):
         print(LEGACY)
     elif len(argv) == 2 and argv[0] == "report":
         print(report(argv[1]))
+    elif len(argv) == 2 and argv[0] == "action":
+        a = action(argv[1])
+        if a:
+            print(a)
     elif len(argv) == 2 and argv[0] == "browser-report":
         # Advisory, as the heredoc was: a file it cannot read prints nothing,
         # and one nested past the cap or holding NaN is a file it cannot read

@@ -598,6 +598,10 @@ else
 	else
 		say "gate: not checked ($py could not run scripts/gate-hook.py); README \"Hook wiring\" has the fail-closed entry (D-107)"
 	fi
+	# README's command without "onFailure": "block" (#158): the key's fix,
+	# recorded below as an ACTION NEEDED line (act is defined with the
+	# closing lines' records), since nothing here adds a key to an entry.
+	command -v "$py" >/dev/null 2>&1 && gate_act=$("$py" -I "$ROOT/scripts/gate-hook.py" action "$SETTINGS" 2>/dev/null) || gate_act=""
 	# 6a'. What `who`'s browser clause needs (D-134): beat on a matcher that
 	# selects a browser tool. The grep above reads `buddy beat` as wired on any
 	# matcher, and one that excludes them records nothing and says nothing, so
@@ -1004,7 +1008,7 @@ fdone() {
 	esac
 	[ -z "$fd_a" ] || act "$fd_label $fd_a"
 }
-# act <text>: one ACTION NEEDED record, counted as a record (never by
+# act <text> [<fallback>]: one ACTION NEEDED record, counted as a record (never by
 # newlines). A path holding a control character would print a second line, a
 # forged row and a wrong count (Codex code pass), so such a record names no
 # pasteable remedy, only that it must be done by hand.
@@ -1013,12 +1017,15 @@ act() {
 	ac_t=$1
 	ac_c=$(printf '%sx' "$ac_t" | LC_ALL=C tr -d '\000-\037\177')
 	if [ "$ac_c" != "${ac_t}x" ]; then
-		ac_t="${fd_label:-a hook} copy or reader differs from this checkout's, and its path holds a control character, so no command is printed to paste: copy it by hand"
+		ac_t=${2:-"${fd_label:-a hook} copy or reader differs from this checkout's, and its path holds a control character, so no command is printed to paste: copy it by hand"}
 	fi
 	actions="$actions${actions:+
 }ACTION NEEDED: $ac_t"
 	an=$((an + 1))
 }
+# 6a's gate record (#158), its own fallback: a settings path holding a
+# control character is no hook copy.
+[ -z "${gate_act:-}" ] || act "gate: $gate_act" "gate: README's gate command runs without \"onFailure\": \"block\" in a settings file whose path holds a control character: add the key to that hook object by hand"
 # hook_report <label> <script name> <tools,...> <why> [<more to copy>
 # [<reader>]]: the two lines above for one hand-installed hook, and under
 # --refresh-hooks a `refresh:` line; <more to copy> is appended to the
@@ -1141,12 +1148,14 @@ fi
 # the one 2026-11-18's DIFFERS line missed, sees each, and a check for the
 # bare `install: done` sees that it is not one. A failed run says FAILED
 # first, then the same block (Codex code pass: printed before the FAILED
-# line, the records were not last). Drift alone exits 0 (D-120).
+# line, the records were not last). Drift alone exits 0 (D-120). Each record
+# goes out by printf, never say's echo: macOS sh and dash expand a literal
+# `\n` in a settings path into a second, forged record (#158's Codex pass).
 if [ -n "$deferred" ]; then
 	echo "install: FAILED — $deferred" >&2
 	if [ "$an" != 0 ]; then
 		say "FAILED (above), and ACTION NEEDED ($an below)"
-		printf '%s\n' "$actions" | while IFS= read -r l; do say "$l"; done
+		printf '%s\n' "$actions" | while IFS= read -r l; do printf 'install: %s\n' "$l"; done
 	fi
 	exit 1
 fi
@@ -1154,5 +1163,5 @@ if [ "$an" = 0 ]; then
 	say "done"
 else
 	say "done, but ACTION NEEDED ($an below)"
-	printf '%s\n' "$actions" | while IFS= read -r l; do say "$l"; done
+	printf '%s\n' "$actions" | while IFS= read -r l; do printf 'install: %s\n' "$l"; done
 fi

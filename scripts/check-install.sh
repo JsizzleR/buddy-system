@@ -800,6 +800,70 @@ $out"
 echo "$out" | grep -qF "install: gate: custom PreToolUse gate in $WORK/s9nofail.json (onFailure is not \"block\"); crash and timeout blocking NOT VERIFIED" ||
 	fail "QA-9: README's command without onFailure is custom, named:
 $out"
+# #158: that state is also an ACTION NEEDED line, last, naming the key and the
+# hand fix (a machine wired before the key existed; nothing adds it). Controls:
+# README's entry whole (the key present) and the bare gate above (another
+# command, the key present) draw none; a custom command without the key draws
+# none (the remedy is worded for README's command only); two such hooks are
+# one record counting both; a path holding a line break prints the fallback,
+# one line, no path.
+n9a="the PreToolUse gate hook in $WORK/s9nofail.json runs README's command without \"onFailure\": \"block\", so a gate that times out or cannot start lets the tool call through (D-107): add \"onFailure\": \"block\" to that hook object by hand (--wire-hooks adds missing lines, never a key to one)"
+[ "$(printf '%s\n' "$out" | tail -n 2)" = "install: done, but ACTION NEEDED (1 below)
+install: ACTION NEEDED: gate: $n9a" ] || fail "QA-9 (#158): README's command without onFailure is not named last, with the key and the fix:
+$out"
+closing "$out" "QA-9 (#158) no onFailure"
+python3 -I scripts/gate-hook.py entry | python3 -I -c 'import json, sys; print(json.dumps({"hooks": {"PreToolUse": [json.load(sys.stdin)]}}))' > "$WORK/s9readme.json"
+out=$(inst9 "$WORK/s9readme.json" 2>&1) || fail "QA-9 (#158): install over README's entry failed:
+$out"
+echo "$out" | grep -qxF "install: gate: README's fail-closed gate entry in $WORK/s9readme.json (onFailure block, timeout set); $LOADS" ||
+	fail "QA-9 (#158) control: README's entry is not read as README's, so its no-record proves nothing:
+$out"
+printf '%s\n' "$out" | grep -q '^install: ACTION NEEDED: gate: ' && fail "QA-9 (#158) control: README's entry WITH the key drew a gate record:
+$out"
+closing "$out" "QA-9 (#158) README's entry"
+out=$(inst9 "$WORK/s9bare.json" 2>&1) || fail "QA-9 (#158): install over a bare gate failed:
+$out"
+printf '%s\n' "$out" | grep -q '^install: ACTION NEEDED: gate: ' && fail "QA-9 (#158): a custom command with the key drew a gate record:
+$out"
+python3 -I -c 'import json; print(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Edit|Write|NotebookEdit|Bash", "hooks": [{"type": "command", "command": "/abs/bin/buddy gate", "timeout": 10}]}]}}))' > "$WORK/s9barenofail.json"
+out=$(inst9 "$WORK/s9barenofail.json" 2>&1) || fail "QA-9 (#158): install over a bare gate without the key failed:
+$out"
+echo "$out" | grep -qF "install: gate: custom PreToolUse gate in $WORK/s9barenofail.json (command differs from README's; onFailure is not \"block\")" ||
+	fail "QA-9 (#158): a bare gate without the key is not named custom for both:
+$out"
+printf '%s\n' "$out" | grep -q '^install: ACTION NEEDED: gate: ' && fail "QA-9 (#158): a custom command without the key drew README's remedy:
+$out"
+python3 -I -c 'import json, sys
+e = json.loads(sys.argv[1]); h = e["hooks"][0]; del h["onFailure"]
+print(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Edit|Write", "hooks": [h]}, {"matcher": "NotebookEdit|Bash", "hooks": [dict(h, onFailure="continue")]}]}}))' "$(python3 -I scripts/gate-hook.py entry)" > "$WORK/s9two.json"
+out=$(inst9 "$WORK/s9two.json" 2>&1) || fail "QA-9 (#158): install over two gate hooks without the key failed:
+$out"
+[ "$(printf '%s\n' "$out" | tail -n 2)" = "install: done, but ACTION NEEDED (1 below)
+install: ACTION NEEDED: gate: 2 PreToolUse gate hooks in $WORK/s9two.json run README's command without \"onFailure\": \"block\", so a gate that times out or cannot start lets the tool call through (D-107): add \"onFailure\": \"block\" to each such hook object by hand (--wire-hooks adds missing lines, never a key to one)" ] ||
+	fail "QA-9 (#158): two hooks without the key (one absent, one another value) are not one record counting both:
+$out"
+mkdir -p "$WORK/s9
+nl"
+cp "$WORK/s9nofail.json" "$WORK/s9
+nl/settings.json"
+out=$(inst9 "$WORK/s9
+nl/settings.json" 2>&1) || fail "QA-9 (#158): install over a settings path with a line break failed:
+$out"
+[ "$(printf '%s\n' "$out" | tail -n 2)" = "install: done, but ACTION NEEDED (1 below)
+install: ACTION NEEDED: gate: README's gate command runs without \"onFailure\": \"block\" in a settings file whose path holds a control character: add the key to that hook object by hand" ] ||
+	fail "QA-9 (#158): a line break in the settings path forged a row or lost the record:
+$out"
+# ...and a literal backslash-n, no control character, which an `echo` that
+# expands escapes (macOS sh, dash) printed as a second record (Codex code pass).
+bs9="$WORK/s9"'\n'"install: ACTION NEEDED: forged"
+mkdir -p "$bs9"
+cp "$WORK/s9nofail.json" "$bs9/settings.json"
+out=$(inst9 "$bs9/settings.json" 2>&1) || fail "QA-9 (#158): install over a settings path with a backslash-n failed:
+$out"
+[ "$(printf '%s\n' "$out" | tail -n 2)" = "install: done, but ACTION NEEDED (1 below)
+install: ACTION NEEDED: gate: the PreToolUse gate hook in $bs9/settings.json runs README's command without \"onFailure\": \"block\", so a gate that times out or cannot start lets the tool call through (D-107): add \"onFailure\": \"block\" to that hook object by hand (--wire-hooks adds missing lines, never a key to one)" ] ||
+	fail "QA-9 (#158): a backslash-n in the settings path was expanded into a forged record:
+$out"
 printf '{"hooks": {"Stop": [{"hooks": [{"command": %s}]}]}}\n' "$legacy" > "$WORK/s9stop.json"
 out=$(inst9 "$WORK/s9stop.json" 2>&1) || fail "QA-9: install over a Stop-only gate failed:
 $out"
@@ -1825,7 +1889,7 @@ echo "  QA-8 remnants named on one line and left byte-identical; QA-15 the postu
 echo "  (no buddylist build recorded, GOPROXY=off, under GOFLAGS=-trimpath), the dry run names it, BUDDY_CHAT=on switches back,"
 echo "  an unstamped buddy without buddylist noted (and not with one);"
 echo "  QA-9 the gate line judged from decoded JSON: legacy named with"
-echo "  README's entry and the file untouched, custom and no-onFailure not verified, another event's line no gate, no python said;"
+echo "  README's entry and the file untouched, custom and no-onFailure not verified, README's command without the key an ACTION NEEDED line last (#158; the key's and others' controls none, two counted, a line-break path's fallback, a backslash-n path one record), another event's line no gate, no python said;"
 echo "  QA-10 a new buddy whose gate dies fails the install, naming the probe, and the old one stays; QA-11 the probe passes"
 echo "  from a relative BUDDY_BIN_DIR and with a \" in TMPDIR, new builds renamed in; QA-12 a killed buddylist names itself,"
 echo "  not the gate, and the old one stays; QA-14 the Agent-model hook's copy current/DIFFERS/missing/symlinked and its"

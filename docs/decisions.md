@@ -17394,6 +17394,16 @@ guard (MG), the one guard dead after EvalSymlinks, answered above.
 - skill: core, "Upgrading buddy"; fleet, "Upgrading buddy itself"; USAGE "buddy update"
 - amends: D-120 ("fails nothing", "installs nothing": in place), D-135 (a second opt-in flag, its own marker), D-110 (update forwards it)
 
+### 2026-11-30 continuation: README's gate command without `onFailure` is an ACTION NEEDED line (#158)
+
+`gate-hook.py report` on the developing machine read its gate `custom ... (onFailure is not "block"); crash and timeout blocking NOT VERIFIED`, a clause mid-report, where the DIFFERS line above was missed. README's entry carries the key since D-107; `wire-hooks.py` counts it cosmetic and `--wire-hooks` appends missing lines only (D-135), so a machine wired before the key existed keeps an entry without it and nothing said so at the end. Ruled by orc-15 for the item: the report only, lite.
+
+`gate-hook.py action <settings>` prints one line when some PreToolUse gate hook runs README's command EXACTLY and its `onFailure` is not `"block"` (absent or another value), counting them, else nothing; install.sh records it through `act`, so it is `install: ACTION NEEDED: gate: ... add "onFailure": "block" to that hook object by hand (--wire-hooks adds missing lines, never a key to one)`, after the done line. A path holding a control character prints a fallback naming no path (`act`'s optional second argument). Every closing record now goes out by `printf`, never `say`'s `echo`: macOS sh and dash expand a literal `\n` in a path into a second record, the count still 1 (Codex code pass, reproduced; the hook copies' records shared it). The report line, the exit and the file are unchanged.
+
+**Considered and cut** — a custom command without the key: its fix is not one key, so no remedy is worded for it (the report's clause stays). A flag that adds the key to an existing entry: it edits a settings entry, full tier and the operator's, not built; proposed in the READY. The timed-out gate's measurement, with and without the key: it launches Claude Code, not authorized; D-107's "documented, not measured" stands, and the changelog's 2.1.329 line the issue cites is not relied on.
+
+**Test shape** — `check-install.sh` QA-9: README's command without the key named last with the closing count; controls with no record: README's entry whole, the bare gate with the key, a bare gate without it; two hooks (one absent, one `"continue"`) one record counting both; a settings path with a line break prints the fallback on one line, one with a literal backslash-n the record whole. Mutants in a private copy: see the commit.
+
 ## D-233 — The xcrun shim measured: a git child via `/usr/bin/git` costs 3.4 to 4.6 ms more than the real git it runs (median 6.7 to 8.6 ms against 3.3 to 4.1, about twice), and `xcrun --find git` costs 4.0 to 5.0 ms, in every pass more than it would save on a hook's one child; no code change at these figures (amends D-230)
 
 2026-11-18 · lane xcrun-cost (Opus 5.5 at high, run r1118g, class research, tier lite), on D-230's "Also open": "the xcrun shim's cost per child (resolving the real git once is a trust choice)". No code or test changed.
