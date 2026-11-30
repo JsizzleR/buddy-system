@@ -202,20 +202,25 @@ a m11 200 0 2 "$S4" "$REPO/.claude/worktrees/gone" "$NOW" false "$M" '[]' > "$P/
 grep -rqF "$CANARY" "$P" || fail "the canary is not in the planted transcripts — the audit below would pass vacuously"
 
 # --- codex-review.sh's pass record (Codex report A3, D-146) ------------------------
-# Rows as that script writes them (14 tab-separated fields), in the planted
-# checkout's common dir: two verdicts, a header mismatch, a watchdog kill, a busy
-# NOT RUN, a row older than the window, two malformed rows (13 fields; a canary as
-# the time), and a well-formed verdict whose model and session fields are the canary:
-# counted, never printed.
+# Rows as that script writes them (14 tab-separated fields, or 18 with the token
+# split, #155), in the planted checkout's common dir: two verdicts, a header mismatch,
+# a watchdog kill, a busy NOT RUN, a row older than the window, two malformed rows (13
+# fields; a canary as the time), and a well-formed verdict whose model and session
+# fields are the canary: counted, never printed. The two verdicts carry the split, the
+# mismatch carries a `-` split and the rest are older rows (missing, never zero); the
+# busy and the old rows are 18-field too, and a 17-field row and one with the canary as
+# a split field are malformed.
 NOWZ=$(jq -rn 'now - 3600 | strftime("%Y-%m-%dT%H:%M:%SZ")')
 OLDZ=$(jq -rn 'now - 30 * 86400 | strftime("%Y-%m-%dT%H:%M:%SZ")')
 {
-	printf '%s\t0\t0\t200\tgpt-6-astra\txhigh\tok\tcore\t100\t200\t1000\t10\t2\tsid1\n' "$NOWZ"
-	printf '%s\t0\t0\t400\tgpt-6-astra\txhigh\tok\tcore\t100\t200\t3000\t20\t0\tsid2\n' "$NOWZ"
-	printf '%s\t0\t3\t100\tgpt-6-astra\txhigh\tMISMATCH\tcore\t100\t200\t500\t5\t1\tsid3\n' "$NOWZ"
+	printf '%s\t0\t0\t200\tgpt-6-astra\txhigh\tok\tcore\t100\t200\t1000\t10\t2\tsid1\t5000\t4100\t100\t60\n' "$NOWZ"
+	printf '%s\t0\t0\t400\tgpt-6-astra\txhigh\tok\tcore\t100\t200\t3000\t20\t0\tsid2\t9000\t6200\t200\t150\n' "$NOWZ"
+	printf '%s\t0\t3\t100\tgpt-6-astra\txhigh\tMISMATCH\tcore\t100\t200\t500\t5\t1\tsid3\t-\t-\t-\t-\n' "$NOWZ"
 	printf '%s\t124\t124\t540\tgpt-6-astra\txhigh\tok\tcore\t100\t200\t-\t30\t3\tsid4\n' "$NOWZ"
-	printf '%s\t-\t75\t-\tgpt-6-astra\txhigh\t-\t-\t-\t-\t-\t-\t-\t-\n' "$NOWZ"
-	printf '%s\t0\t0\t999\tgpt-6-astra\txhigh\tok\tcore\t100\t200\t99999\t99\t9\told\n' "$OLDZ"
+	printf '%s\t-\t75\t-\tgpt-6-astra\txhigh\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\n' "$NOWZ"
+	printf '%s\t0\t0\t999\tgpt-6-astra\txhigh\tok\tcore\t100\t200\t99999\t99\t9\told\t900000\t1\t900000\t9\n' "$OLDZ"
+	printf '%s\t0\t0\t1\tgpt-6-astra\txhigh\tok\tcore\t1\t1\t1\t1\t1\tx\t1\t1\t1\n' "$NOWZ"
+	printf '%s\t0\t0\t1\tgpt-6-astra\txhigh\tok\tcore\t1\t1\t1\t1\t1\tx\t%s\t1\t1\t1\n' "$NOWZ" "$CANARY"
 	printf '%s\t0\t0\t1\tgpt-6-astra\txhigh\tok\tcore\t1\t1\t1\t1\t1\n' "$NOWZ"
 	printf '%s\t0\t0\t1\tgpt-6-astra\txhigh\tok\tcore\t1\t1\t1\t1\t1\tx\n' "$CANARY"
 	printf '%s\t0\t0\t300\t%s\txhigh\tok\tcore\t1\t1\t2000\t0\t0\t%s\n' "$NOWZ" "$CANARY" "$CANARY"
@@ -248,10 +253,16 @@ case $leak in *"$CANARY"*) ;; *) fail "a copy of the report that prints skill na
 # output), and a copy whose section prints a row's model field must print it.
 printf '%s\n' "$out" | grep -qxF "Codex passes recorded (codex-review.sh's pass record in the git common dir, last 7 day(s))" ||
 	fail "no 'Codex passes recorded' heading"
-printf '%s\n' "$out" | grep -qxF "passes=7 verdict=3 header_mismatch=1 no_verdict=2 not_run=1 malformed_rows=4" ||
+printf '%s\n' "$out" | grep -qxF "passes=7 verdict=3 header_mismatch=1 no_verdict=2 not_run=1 malformed_rows=6" ||
 	fail "the pass-record counts are wrong: $(printf '%s\n' "$out" | grep '^passes=')"
 printf '%s\n' "$out" | grep -qxF "elapsed_s p50=200 p90=540  tokens sum=6500 p50=1000  commands p50=5 p90=30  charter_rereads passes=3 of 6 total=6" ||
 	fail "the pass-record aggregates are wrong: $(printf '%s\n' "$out" | grep '^elapsed_s')"
+# The split (#155): the two verdicts' four numbers summed (input 5000+9000, cached
+# 4100+6200, fresh 900 and 2800, output 100+200, reasoning 60+150), over 2 of the 6 ran
+# passes: the `-` split and the 14-field rows are missing, not zeros, and the old row's
+# 900000s are outside the window.
+printf '%s\n' "$out" | grep -qxF "token_split passes=2 of 6  input sum=14000  cached sum=10300 (73.6% of input)  fresh_input sum=3700 p50=900  output sum=300  reasoning sum=210" ||
+	fail "the token split is wrong: $(printf '%s\n' "$out" | grep '^token_split')"
 awk '{ sub(/if \(\$2 == "-"\) \{ notrun\+\+; next \}/, "print $5; &"); print }' "$REPO/scripts/cost-report.sh" > "$REPO/scripts/leaky-passes.sh"
 grep -q 'print \$5; if (\$2 == "-")' "$REPO/scripts/leaky-passes.sh" || fail "the leaky pass-record copy was not made — its control tests nothing"
 leak=$(report scripts/leaky-passes.sh 2>&1) || true
@@ -510,4 +521,4 @@ mv "$REPO/.git/codex-passes.tsv" "$WORK/passes.saved"
 out=$(report scripts/cost-report.sh 2>&1) || fail "the report exited non-zero with no pass record"
 printf '%s\n' "$out" | grep -qxF "Codex passes recorded: none (no codex-passes.tsv in the git common dir yet)" || fail "no pass record did not say none"
 
-echo "check-cost-report: GREEN (codex pass record aggregated exactly, malformed rows counted and skipped, its canary never printed and a leaky copy caught; prose classes summed from the check's enumeration, a section and an entry key labelled not added, a report-only ceiling printed as one, OVER only over; lines that are not JSON skipped and counted, never costing the files after them; 13 requests deduplicated across messages, a resume and files; removed siblings counted in both spellings, existing foreign ones not; a transcript older than the window not read; skill exposure, obedience and decisions reads on the planted counts; a planted canary never printed and a leaky copy caught)"
+echo "check-cost-report: GREEN (codex pass record aggregated exactly, its token split summed over the rows that carry it, malformed rows counted and skipped, its canary never printed and a leaky copy caught; prose classes summed from the check's enumeration, a section and an entry key labelled not added, a report-only ceiling printed as one, OVER only over; lines that are not JSON skipped and counted, never costing the files after them; 13 requests deduplicated across messages, a resume and files; removed siblings counted in both spellings, existing foreign ones not; a transcript older than the window not read; skill exposure, obedience and decisions reads on the planted counts; a planted canary never printed and a leaky copy caught)"

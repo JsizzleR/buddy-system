@@ -106,6 +106,28 @@ echo "tokens used"
 echo "12,345"
 [ "$write" -eq 0 ] || printf 'REPLY: one finding. model: gpt-6-astra\n' > "$reply"
 echo "REPLY: one finding. model: gpt-6-astra"
+# Like real codex, a rollout under $CODEX_HOME (else ~/.codex) whose name ends in the
+# session id, its token usage in `token_count` events (#155): a line that is not JSON,
+# one whose info is null (codex's first), a smaller running total, review text, then the
+# final total, which agrees with the footer (40000 - 30000 + 2345 = 12345). Written
+# ONLY under the check's own temp dir ($STUB_ROOT), never a real ~/.codex.
+ch=${CODEX_HOME:-$HOME/.codex}
+case $ch in "${STUB_ROOT:-/nonexistent}"/*) ;; *) exit $rc ;; esac
+sid=${STUB_SESSION:-00000000-0000-0000-0000-000000000001} inp=40000 ext=jsonl
+case ${STUB_ROLLOUT:-ok} in none) exit $rc ;; disagree) inp=40001 ;; compressed) ext=jsonl.zst ;; other) sid=other ;; esac
+mkdir -p "$ch/sessions/2026/11/30"
+f="$ch/sessions/2026/11/30/rollout-2026-11-30T00-00-00-$sid.$ext"
+{
+  echo 'not json'
+  echo '{"type":"event_msg","payload":{"type":"token_count","info":null}}'
+  echo '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":20000,"cached_input_tokens":1000,"output_tokens":5,"reasoning_output_tokens":1}}}}'
+  echo '{"type":"response_item","payload":{"type":"message","content":"REVIEW-TEXT-q81 one finding"}}'
+  [ "${STUB_ROLLOUT:-ok}" = nousage ] ||
+    echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":$inp,\"cached_input_tokens\":30000,\"cache_write_input_tokens\":0,\"output_tokens\":2345,\"reasoning_output_tokens\":1000,\"total_tokens\":42345}}}}"
+  # A final token_count with no total: the earlier one must not stand in for it.
+  [ "${STUB_ROLLOUT:-ok}" != nulllast ] || echo '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":null}}}'
+} > "$f"
+if [ "${STUB_ROLLOUT:-ok}" = two ]; then mkdir -p "$ch/sessions/2026/12/01"; cp "$f" "$ch/sessions/2026/12/01/"; fi
 exit $rc
 STUB
 chmod +x "$T/bin/codex"
@@ -117,7 +139,7 @@ printf 'Quoted header:\nmodel: gpt-6-astra\nreasoning effort: xhigh\n' > "$T/quo
 
 # The caller's own CODEX_* knobs must not reach the cases: CODEX_EFFORT=high would make
 # the positive control fail on correct code, CODEX_WAIT would change the busy timing.
-CLEAN="-u CODEX_MODEL -u CODEX_EFFORT -u CODEX_TIER -u CODEX_BUDGET -u CODEX_SLOTS -u CODEX_WAIT -u CODEX_CHARTER -u CODEX_NO_CHARTER -u CODEX_DIFF"
+CLEAN="-u CODEX_MODEL -u CODEX_EFFORT -u CODEX_TIER -u CODEX_BUDGET -u CODEX_SLOTS -u CODEX_WAIT -u CODEX_CHARTER -u CODEX_NO_CHARTER -u CODEX_DIFF -u CODEX_HOME"
 fails=0
 fail() { echo "check-codex-review: FAIL $*" >&2; fails=$((fails + 1)); }
 
@@ -130,8 +152,11 @@ run() {
   # The route and argv records are per launch: one left by an earlier case would let
   # onstdin pass a case whose launch never recorded either.
   rm -f "$T/log.via" "$T/log.argmax"
+  # Each case's rollouts in a fresh CODEX_HOME of the check's own (RUN_CODEX_HOME= for
+  # one left to default to $HOME/.codex), so one case's rollout cannot serve another.
+  rm -rf "$T/codexhome"
   set +e
-  ( cd "${RUNDIR:-$T/repo}" && env $CLEAN PATH="$T/bin:$PATH" STUB_LOG="$T/log" CODEX_SLOTS=1000 CODEX_NO_CHARTER=1 "$@" \
+  ( cd "${RUNDIR:-$T/repo}" && env $CLEAN PATH="$T/bin:$PATH" STUB_LOG="$T/log" STUB_ROOT="$T" CODEX_HOME="${RUN_CODEX_HOME-$T/codexhome}" CODEX_SLOTS=1000 CODEX_NO_CHARTER=1 "$@" \
     sh "$SCRIPT" "${PROMPT:-$T/prompt}" "$_out" > "$T/stdout.$_n" 2> "$T/stderr.$_n" )
   _rc=$?
   set -e
@@ -192,13 +217,17 @@ done
 cmp -s "$O" "$T/stdout.ok" || fail "ok: stdout is not the out-file's content"
 # A3: one row, counts only. Fields: 1 time 2 rc 3 exit 4 elapsed 5 model 6 effort
 # 7 header 8 charter 9 charter_bytes 10 prompt_bytes 11 tokens 12 commands
-# 13 charter_reads 14 session. The stub ran one command, `cat CLAUDE.md`.
+# 13 charter_reads 14 session, then the token split (#155): 15 input 16 cached_input
+# 17 output 18 reasoning_output, read from the stub's rollout. The stub ran one
+# command, `cat CLAUDE.md`.
 [ "$(rows)" = 1 ] || fail "ok: the record has $(rows) rows, want 1"
 # No knob: the code-area parts ride (D-158).
 cb=$(charter_of core+install+testinfra | wc -c | tr -d ' ')
 [ "$(lastrow 2 3 5 6 7 8 9 11 12 13 14)" = "0 0 gpt-6-astra xhigh ok core+install+testinfra $cb 12345 1 1 00000000-0000-0000-0000-000000000001" ] ||
   fail "ok: record row is '$(lastrow 2 3 5 6 7 8 9 11 12 13 14)'"
-[ "$(awk -F '\t' '{ print NF }' "$REC")" = 14 ] || fail "ok: the record row does not have 14 fields"
+[ "$(lastrow 15 16 17 18)" = "40000 30000 2345 1000" ] || fail "ok: the token split is '$(lastrow 15 16 17 18)', want the rollout's last total"
+[ "$(awk -F '\t' '{ print NF }' "$REC")" = 18 ] || fail "ok: the record row does not have 18 fields"
+grep -q REVIEW-TEXT-q81 "$REC" && fail "ok: rollout text reached the pass record"
 tail -1 "$REC" | awk -F '\t' '$1 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/ && $4 ~ /^[0-9]+$/ && $10 ~ /^[0-9]+$/ { ok = 1 } END { exit !ok }' ||
   fail "ok: the record row's time, elapsed or prompt bytes are malformed: $(tail -1 "$REC")"
 grep -q -e REPLY -e "Review this" -e "Review charter" "$REC" && fail "ok: review or prompt text reached the pass record"
@@ -210,7 +239,7 @@ awk '/^codex-review: model=.* budget=/ { b = NR } /^codex-review: the caller run
 
 # --- no out-file: stdout is the transcript, then the status line ---
 : > "$T/log"
-( cd "$T/repo" && env $CLEAN PATH="$T/bin:$PATH" STUB_LOG="$T/log" CODEX_SLOTS=1000 CODEX_NO_CHARTER=1 sh "$SCRIPT" "$T/prompt" > "$T/stdout.none" 2>/dev/null ) || fail "none: exit $?"
+( cd "$T/repo" && env $CLEAN PATH="$T/bin:$PATH" STUB_LOG="$T/log" CODEX_HOME="$T/codexhome" CODEX_SLOTS=1000 CODEX_NO_CHARTER=1 sh "$SCRIPT" "$T/prompt" > "$T/stdout.none" 2>/dev/null ) || fail "none: exit $?"
 has "$T/stdout.none" TRANSCRIPT-ONLY-LINE || fail "none: stdout lacks the transcript"
 case $(tail -1 "$T/stdout.none") in "codex-review: status rc=0 "*) ;; *) fail "none: stdout does not end with the status line" ;; esac
 
@@ -255,7 +284,7 @@ case $(first "$O") in "codex-review: NOT RUN"*) ;; *) fail "busy: first line '$(
 has "$O" SENTINEL-7f3a && fail "busy: the stale verdict survived a busy refusal"
 has "$O.transcript" SENTINEL-7f3a && fail "busy: the stale transcript survived a busy refusal"
 [ "$launched" -eq 0 ] || fail "busy: stub launched $launched times, want 0"
-[ "$(lastrow 2 3 7 14)" = "- 75 - -" ] || fail "busy: the record's last row is '$(lastrow 2 3 7 14)', want a NOT RUN row"
+[ "$(lastrow 2 3 7 14 15 16 17 18)" = "- 75 - - - - - -" ] || fail "busy: the record's last row is '$(lastrow 2 3 7 14 15 16 17 18)', want a NOT RUN row"
 
 # --- refusals before the run: exit 1, NO VERDICT, nothing launched ---
 nrows=$(rows)
@@ -484,7 +513,7 @@ has "$O" "codex-review: status rc=124" || fail "slow: no status line"
 # Every other case overwrites the out-file at its end, so only a run that never reaches
 # its end shows the line written before it ran.
 O=$T/out/killed.txt; stale "$O"; : > "$T/log"
-( cd "$T/repo" && exec env $CLEAN PATH="$T/bin:$PATH" STUB_LOG="$T/log" STUB_MODE=slow CODEX_SLOTS=1000 CODEX_NO_CHARTER=1 CODEX_BUDGET=60 \
+( cd "$T/repo" && exec env $CLEAN PATH="$T/bin:$PATH" STUB_LOG="$T/log" STUB_MODE=slow CODEX_HOME="$T/codexhome" CODEX_SLOTS=1000 CODEX_NO_CHARTER=1 CODEX_BUDGET=60 \
   sh "$SCRIPT" "$T/prompt" "$O" > /dev/null 2>&1 ) &
 K=$!
 i=0; until grep -q launched "$T/log" 2>/dev/null; do i=$((i + 1)); [ $i -lt 100 ] || break; sleep 0.1; done
@@ -507,7 +536,7 @@ grep -q launched "$T/log" || fail "killed: the stub never launched (the case tes
 # sigstop <name> <signal> <want-rc> <group|perl>
 sigstop() {
   _n=$1 _s=$2 _want=$3 _to=$4 O=$T/out/$1.txt; stale "$O"; : > "$T/log"; rm -f "$T/log.pid"
-  ( cd "$T/repo" && exec perl -e '$SIG{INT} = "DEFAULT"; setpgrp(0, 0); exec @ARGV or exit 127' env $CLEAN PATH="$T/bin:$PATH" STUB_LOG="$T/log" STUB_MODE=park CODEX_SLOTS=1000 CODEX_NO_CHARTER=1 CODEX_BUDGET=300 \
+  ( cd "$T/repo" && exec perl -e '$SIG{INT} = "DEFAULT"; setpgrp(0, 0); exec @ARGV or exit 127' env $CLEAN PATH="$T/bin:$PATH" STUB_LOG="$T/log" STUB_MODE=park CODEX_HOME="$T/codexhome" CODEX_SLOTS=1000 CODEX_NO_CHARTER=1 CODEX_BUDGET=300 \
     sh "$SCRIPT" "$T/prompt" "$O" > "$T/stdout.$_n" 2> "$T/stderr.$_n" ) &
   K=$!
   i=0; until [ -s "$T/log.pid" ]; do i=$((i + 1)); [ $i -lt 100 ] || break; sleep 0.1; done
@@ -545,7 +574,7 @@ run hostile 0 "$T/out/hostile.txt" "CODEX_MODEL=gpt	CANARYzq7x" "CODEX_EFFORT=hi
 # `-n` passes the character test and must still be printed (echo would print nothing).
 run dashn 0 "$T/out/dashn.txt" CODEX_MODEL=-n STUB_SESSION=-n
 [ "$(lastrow 5 14)" = "-n -n" ] || fail "dashn: model/session fields are '$(lastrow 5 14)', want '-n -n'"
-[ "$(tail -1 "$REC" | awk -F '\t' '{ print NF }')" = 14 ] || fail "hostile: the row does not have 14 fields"
+[ "$(tail -1 "$REC" | awk -F '\t' '{ print NF }')" = 18 ] || fail "hostile: the row does not have 18 fields"
 grep -q CANARYzq7x "$REC" && fail "hostile: a planted value reached the pass record"
 # --- not in a git checkout: no row, a stderr note, the verdict unchanged ---
 mkdir "$T/nogit"; n0=$(rows)
@@ -562,7 +591,33 @@ rmdir "$REC"; mv "$T/rec.saved" "$REC"
 # --- a killed run's tokens are not read: a prompt carrying a footer of its own ---
 printf 'tokens used\n999999\n' > "$T/fakefoot"
 PROMPT=$T/fakefoot; run fakefoot 124 "$T/out/fakefoot.txt" STUB_MODE=slow CODEX_BUDGET=1; PROMPT=
-[ "$(lastrow 2 11)" = "124 -" ] || fail "fakefoot: a killed run recorded tokens '$(lastrow 11)' from its prompt"
+[ "$(lastrow 2 11 15 16 17 18)" = "124 - - - - -" ] || fail "fakefoot: a killed run recorded tokens '$(lastrow 11 15 16 17 18)' from its prompt"
+
+# --- the token split (#155): read only when exactly one uncompressed rollout names the
+# session and its last total agrees with the footer; else `-` (never zero), a stderr
+# note, and the verdict and exit unchanged. The ok case above is the positive control:
+# the same stub's rollout is read there. ---
+# `other`: a session id word() rewrites, and a rollout named `other` there to be found.
+for m in none disagree two nousage compressed nulllast other; do
+  O=$T/out/split-$m.txt
+  _s=; [ $m != other ] || _s="STUB_SESSION=bad session"
+  run "split-$m" 0 "$O" STUB_ROLLOUT=$m ${_s:+"$_s"}
+  [ "$(lastrow 11 15 16 17 18)" = "12345 - - - -" ] || fail "split-$m: the row's tokens and split are '$(lastrow 11 15 16 17 18)', want '12345 - - - -'"
+  [ $m != other ] || [ -f "$T/codexhome/sessions/2026/11/30/rollout-2026-11-30T00-00-00-other.jsonl" ] || fail "split-other: no rollout named other was planted (the case tests nothing)"
+  [ $m = other ] || has "$T/stderr.split-$m" "no token split in the pass record" || fail "split-$m: no stderr note"
+  [ "$(first "$O")" = "REPLY: one finding. model: gpt-6-astra" ] || fail "split-$m: the verdict changed: '$(first "$O")'"
+done
+# CODEX_HOME unset: the rollout is read from $HOME/.codex, where codex writes it.
+RUN_CODEX_HOME=; run split-home 0 "$T/out/split-home.txt" HOME="$T/home"; unset RUN_CODEX_HOME
+[ -d "$T/home/.codex/sessions" ] || fail "split-home: the stub wrote no rollout under HOME (the case tests nothing)"
+[ "$(lastrow 15 16 17 18)" = "40000 30000 2345 1000" ] || fail "split-home: the token split is '$(lastrow 15 16 17 18)', want it read from \$HOME/.codex"
+# HOME and CODEX_HOME both unset: nothing to read, and under the script's set -u the
+# verdict is still published and the row still written (an unguarded $HOME ended it).
+O=$T/out/split-nohome.txt; stale "$O"; n0=$(rows)
+( cd "$T/repo" && env -u HOME $CLEAN PATH="$T/bin:$PATH" STUB_LOG="$T/log" CODEX_SLOTS=1000 CODEX_NO_CHARTER=1 sh "$SCRIPT" "$T/prompt" "$O" > /dev/null 2> "$T/stderr.split-nohome" ) ||
+  fail "split-nohome: exit $? (stderr: $(head -3 "$T/stderr.split-nohome" | tr '\n' ' '))"
+[ "$(first "$O")" = "REPLY: one finding. model: gpt-6-astra" ] || fail "split-nohome: the verdict was not published: '$(first "$O")'"
+[ "$(rows)" = $((n0 + 1)) ] && [ "$(lastrow 11 15 16 17 18)" = "12345 - - - -" ] || fail "split-nohome: the row is '$(lastrow 11 15 16 17 18)', want '12345 - - - -'"
 
 # --- codex ran but gave no reply: exit 3; codex failed: its own code ---
 O=$T/out/noreply.txt; stale "$O"
@@ -577,4 +632,4 @@ if [ "$fails" -ne 0 ]; then
   echo "check-codex-review: RED ($fails failure(s))" >&2
   exit 1
 fi
-echo "check-codex-review: GREEN (ok + reviewer line + pass record, no-out, 3 header mismatches + quoted header + no model line, fold, busy 75, 15 knob refusals + control, 4 charter parts on stdin, a prompt over 128 KiB, 21 CODEX_DIFF picks + 28 area paths + every TestMain listed + 6 refusals, killed mid-run, INT + HUP + TERM to the group and TERM to perl end codex, read-only dir, missing prompt, missing dir, watchdog 124, no reply 3, codex failure, hostile record values, -n, no git, record write failure, prompt footer)"
+echo "check-codex-review: GREEN (ok + reviewer line + pass record, no-out, 3 header mismatches + quoted header + no model line, fold, busy 75, 15 knob refusals + control, 4 charter parts on stdin, a prompt over 128 KiB, 21 CODEX_DIFF picks + 28 area paths + every TestMain listed + 6 refusals, killed mid-run, INT + HUP + TERM to the group and TERM to perl end codex, read-only dir, missing prompt, missing dir, watchdog 124, no reply 3, codex failure, hostile record values, -n, no git, record write failure, prompt footer, token split read + 7 missing + HOME default + no HOME)"

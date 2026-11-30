@@ -192,17 +192,19 @@ knob CODEX_WAIT "$WAIT" 0 3600
 #   effort header (ok|MISMATCH|-) charter (core|core+adapter|core+process|
 #   core+adapter+process|off|-) charter_bytes prompt_bytes tokens commands (codex `exec` blocks) charter_reads (commands
 #   naming CLAUDE.md, DESIGN.md or review-charter.md: A1's measure) session (codex's
-#   session id)
+#   session id), then the token split (#155): input cached_input output
+#   reasoning_output, `-` each when not read (below). A 14-field row is an older one:
+#   its split is missing, never zero.
 # NEVER review text: every field is a number, a fixed word, or a value held to
 # [A-Za-z0-9._+-]{1,64} (anything else is `other`), so no field carries a tab or a
 # newline. A row that cannot be written is a stderr note, never a changed verdict.
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # printf, not echo: `echo -n` prints nothing, and `-n` passes the character test.
 word() { case $1 in ''|*[!A-Za-z0-9._+-]*) printf 'other\n' ;; *) if [ ${#1} -le 64 ]; then printf '%s\n' "$1"; else printf 'other\n'; fi ;; esac; }
-record() { # <rc> <exit> <elapsed> <header> <charter> <charter_bytes> <prompt_bytes> <tokens> <commands> <reads> <session>
+record() { # <rc> <exit> <elapsed> <header> <charter> <charter_bytes> <prompt_bytes> <tokens> <commands> <reads> <session> <input> <cached> <output> <reasoning>
   _c=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { echo "codex-review: no pass record (not in a git checkout)" >&2; return 0; }
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$START" "$1" "$2" "$3" "$(word "$MODEL")" "$(word "$EFFORT")" \
-    "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "$(word "${11}")" >> "$_c/codex-passes.tsv" 2>/dev/null ||
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$START" "$1" "$2" "$3" "$(word "$MODEL")" "$(word "$EFFORT")" \
+    "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "$(word "${11}")" "${12}" "${13}" "${14}" "${15}" >> "$_c/codex-passes.tsv" 2>/dev/null ||
     echo "codex-review: the pass record could not be written to $_c/codex-passes.tsv (the verdict stands)" >&2
 }
 
@@ -415,7 +417,7 @@ if [ "$n" -ge "$SLOTS" ]; then
   # Its own exit code and its own word: a busy pool is "come back later", not a
   # refusal of the request, and the out-file must say nothing was reviewed.
   [ -z "$OUT" ] || echo "codex-review: NOT RUN -- all $SLOTS review slots were busy ($n live); nothing was reviewed. Rerun (CODEX_WAIT=60) to the same out-file." > "$OUT"
-  record - 75 - - - - - - - - -
+  record - 75 - - - - - - - - - - - - -
   exit 75
 fi
 [ "$n" -eq 0 ] || echo "codex-review: $n of $SLOTS slots in use; starting in the free one." >&2
@@ -609,7 +611,73 @@ STATUS="codex-review: status rc=$rc exit=$xrc elapsed=$((T1 - T0))s model=$MODEL
 counts=$(awk '/^exec$/ { if ((getline c) > 0) { n++; if (c ~ /CLAUDE\.md|DESIGN\.md|review-charter\.md/) r++ } } END { printf "%d %d", n, r }' "$TMP/out")
 session=$(awk '/^--------$/ { if (++n == 2) exit; next } n == 1 && index($0, "session id: ") == 1 { print substr($0, 13); exit }' "$TMP/out")
 case $CHARTER_NOTE in charter=off) cpart=off cbytes=0 ;; *) cpart=$PARTS cbytes=$(wc -c < "$TMP/charter" | tr -d ' ') ;; esac
-record "$rc" "$xrc" "$((T1 - T0))" "$header" "$cpart" "$cbytes" "$(wc -c < "$TMP/prompt" | tr -d ' ')" "${tokens:--}" ${counts} "${session:--}"
+
+# The token split (#155): input, cached input, output, reasoning output. The footer
+# above cannot tell a cache hit from fresh input: it is input - cached + output (all
+# 197 of the record's rc-0 passes from 2026-11-11 to 11-23, against their rollouts), so
+# whether the charter is a third of a pass or mostly a cache hit could not be read
+# from this record. Read from the rollout codex itself writes,
+# $CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<session id>.jsonl (CODEX_HOME defaults to
+# ~/.codex, as codex reads it): its last `token_count` event's `total_token_usage`.
+# Rejected: `codex exec --json`, the documented JSONL stream with the same usage. It
+# replaces the human transcript on stdout, which the header check (3), the session
+# id, the command counts and the transcript beside the out-file are all read from;
+# every one would have to be rebuilt from a stream no pass here has yet been run
+# with, the header check (the pin) included. The rollout needs no change to how codex runs, so
+# everything this script reads and writes today stays byte for byte as it was. Read
+# only from a pass with a footer (rc 0), and recorded only when the split AGREES with
+# the footer, so a rollout of another pass or one not yet flushed cannot stand in for
+# this one; else `-` and a stderr note, never zero and never a changed verdict. A
+# rollout codex has since compressed (`.jsonl.zst`, days later) is never this pass's.
+# A session id word() would rewrite (to `other`) is not looked up: `other` would name
+# some other pass's rollout (Codex code pass). python3 -I: already required (the fold,
+# 4), and stdlib JSON; nothing from the rollout leaves it but four bounded integers.
+split='- - - -'
+# ${HOME:+}: under set -u an unset HOME would end the script here, after the run and
+# before its verdict is written.
+_chome=${CODEX_HOME:-${HOME:+$HOME/.codex}}
+if [ -n "$tokens" ] && [ -n "$session" ] && [ "$(word "$session")" = "$session" ] && [ -n "$_chome" ]; then
+  split=$(python3 -I -B -c '
+import glob, json, os, sys
+d, sid, foot = sys.argv[1], sys.argv[2], int(sys.argv[3])
+def done(v, why=""):
+    if why:
+        sys.stderr.write("codex-review: no token split in the pass record (%s)\n" % why)
+    print(" ".join(v))
+    sys.exit(0)
+miss = ["-"] * 4
+ps = glob.glob(os.path.join(glob.escape(d), "*", "*", "*", "rollout-*-" + glob.escape(sid) + ".jsonl"))
+if len(ps) != 1:
+    done(miss, "%d rollouts name this session" % len(ps))
+u = None
+try:
+    with open(ps[0], encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            p = o.get("payload") if isinstance(o, dict) else None
+            # Every token_count replaces the last: one with no total after a total
+            # leaves none, so an earlier figure cannot stand in for the final one.
+            if isinstance(p, dict) and p.get("type") == "token_count":
+                i = p.get("info")
+                t = i.get("total_token_usage") if isinstance(i, dict) else None
+                u = t if isinstance(t, dict) else None
+except OSError:
+    done(miss, "its rollout cannot be read")
+keys = ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")
+if u is None or not all(type(u.get(k)) is int and 0 <= u[k] < 10 ** 12 for k in keys):
+    done(miss, "its rollout has no token usage")
+v = [u[k] for k in keys]
+if v[1] > v[0] or v[0] - v[1] + v[2] != foot:
+    done(miss, "its rollout usage disagrees with the tokens-used footer")
+done([str(x) for x in v])
+' "$_chome/sessions" "$session" "$tokens") || split='- - - -'
+  # Four fields, each digits or `-`, or the row would shift: python missing or broken.
+  printf '%s\n' "$split" | awk '{ n++ } NF != 4 { bad = 1 } { for (i = 1; i <= NF; i++) if ($i !~ /^([0-9]+|-)$/) bad = 1 } END { exit !(n == 1 && !bad) }' || split='- - - -'
+fi
+record "$rc" "$xrc" "$((T1 - T0))" "$header" "$cpart" "$cbytes" "$(wc -c < "$TMP/prompt" | tr -d ' ')" "${tokens:--}" ${counts} "${session:--}" ${split}
 
 fired=0
 if [ "$rc" -eq 124 ] || [ "$rc" -eq 142 ] || [ "$rc" -eq 14 ]; then

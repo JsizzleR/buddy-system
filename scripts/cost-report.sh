@@ -27,7 +27,8 @@
 #                    `sessions` is main-thread session ids.
 #   Codex passes recorded  codex-review.sh's per-pass record (D-146): passes,
 #                    their verdicts, elapsed, tokens, commands and charter
-#                    re-reads, aggregates only, from the git common dir of
+#                    re-reads, the token split (input, cached, output,
+#                    reasoning; #155), aggregates only, from the git common dir of
 #                    the checkout this script lives in (its worktrees share it).
 # Skill exposure is computed over that same set: a request carries a skill
 # body when ITS TRANSCRIPT FILE loaded it earlier (a Skill call naming it, a
@@ -607,9 +608,12 @@ fi
 # that ran or found every slot busy, in the git common dir's codex-passes.tsv, so the
 # passes no receipt names (dead, rerun, never committed) are counted too. The rows'
 # layout is codex-review.sh's header's. Only aggregates are printed, never a field: a
-# row whose fields are not the shapes that script writes (14 tab-separated fields, a
-# UTC time, numbers where numbers go) counts as malformed and is otherwise skipped, so
-# a hand-edited or torn row cannot put text on a line here (invariant 9).
+# row whose fields are not the shapes that script writes (14 tab-separated fields, or
+# 18 with the token split, a UTC time, numbers where numbers go) counts as malformed
+# and is otherwise skipped, so a hand-edited or torn row cannot put text on a line
+# here (invariant 9). The split (#155) is summed over the ran passes that carry all
+# four numbers; an older 14-field row or a `-` split is counted as missing, never as
+# zero, so `of` says how many passes the sums rest on.
 echo
 rec=${common:+$common/codex-passes.tsv}
 if [ -z "$rec" ]; then
@@ -624,7 +628,7 @@ else
 		function pct(a, n, p) { return n ? a[int((n * p + 99) / 100)] : 0 }
 		function isort(a, n,   i, j, t) { for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j > 0 && a[j] > t; j--) a[j + 1] = a[j]; a[j + 1] = t } }
 		{
-			if (NF != 14 || $1 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ ||
+			if ((NF != 14 && NF != 18) || (NF == 18 && (!opt($15) || !opt($16) || !opt($17) || !opt($18))) || $1 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ ||
 			    !opt($2) || !num($3) || !opt($4) || !opt($9) || !opt($10) || !opt($11) || !opt($12) || !opt($13) ||
 			    ($7 != "ok" && $7 != "MISMATCH" && $7 != "-") || $5 == "" || $6 == "" || $8 == "" || $14 == "" ||
 			    ($2 != "-" && !num($4))) { bad++; next }
@@ -639,11 +643,14 @@ else
 			if (num($11)) { tk[++nt] = $11 + 0; ts += $11 }
 			if (num($12)) { cm[++nc] = $12 + 0 }
 			if (num($13) && $13 > 0) { rp++; rs += $13 }
+			if (NF == 18 && num($15) && num($16) && num($17) && num($18)) { sp++; si += $15; sc += $16; so += $17; sr += $18; fr[++nf] = $15 - $16 }
 		}
 		END {
-			isort(el, ne); isort(tk, nt); isort(cm, nc)
+			isort(el, ne); isort(tk, nt); isort(cm, nc); isort(fr, nf)
 			printf "passes=%d verdict=%d header_mismatch=%d no_verdict=%d not_run=%d malformed_rows=%d\n", n, ok, mm, nv, notrun, bad
 			printf "elapsed_s p50=%d p90=%d  tokens sum=%.0f p50=%d  commands p50=%d p90=%d  charter_rereads passes=%d of %d total=%d\n",
 				pct(el, ne, 50), pct(el, ne, 90), ts, pct(tk, nt, 50), pct(cm, nc, 50), pct(cm, nc, 90), rp, ne, rs
+			printf "token_split passes=%d of %d  input sum=%.0f  cached sum=%.0f (%s of input)  fresh_input sum=%.0f p50=%d  output sum=%.0f  reasoning sum=%.0f\n",
+				sp, ne, si, sc, (si > 0 ? sprintf("%.1f%%", 100 * sc / si) : "-"), si - sc, pct(fr, nf, 50), so, sr
 		}' "$rec"
 fi
