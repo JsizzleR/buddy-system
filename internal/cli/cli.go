@@ -566,8 +566,9 @@ operator      pause <target> [--note <text>]             deny the target's next 
                                     governed repository acts in its fleet (D-193)
 setup         init                  create the ledger for this repo
               mem init|status|admit   the machine-wide memory slot (~/.buddy/mem; OFF until
-                                    the operator's mem init): gate refuses a heavy Bash start
-                                    (Go tests, a tier, a done-check, a lane) below its floor;
+                                    the operator's mem init): gate refuses a heavy Bash or
+                                    Monitor start (Go tests, a tier, a done-check, a lane)
+                                    below its floor;
                                     a refused session waits its turn with
                                     buddy mem admit <kind>... --wait 900 && { <command>; }
               update [--dry-run] [--wire-hooks] [--refresh-hooks]   reinstall from the

@@ -96,8 +96,9 @@ its process GONE, or ended. Choose one:
 - **A message that reports a ledger act rides in the act's Bash call,**
   after `&&`, so nothing is sent when the act is refused: a release or a
   declared wait (never a blocking one, which does not return), then
-  `&& buddy msg ...`. One request, not two. The wake stays its own call:
-  its text names the message's id.
+  `&& buddy msg ...`. One request, not two. The wake stays its own call
+  (its text names the message's id), in the SAME response as your next
+  call (the wait) or beside your closing text: never a request of its own.
 - Your own mail arrives by itself (under Codex it does not: run
   `buddy inbox`), on your own tool calls, at a prompt that opens a turn,
   and at your Stop: mail that lands as your turn ends holds the
@@ -142,9 +143,10 @@ outcome is the close.
      lane's branch, park as full does: a restack needs you open). ONE Bash call:
      `buddy release <item> --to orc-<project> --in-run <run> && buddy msg orc-<project> "<item> READY+DONE: <the above>; parked in <run>, nothing held, no wait, no job running"`.
      The park keeps your item's paths and its outcome in the run, with the
-     orchestrator; any other claim goes the way it says. Deliver the wake,
-     then stop: commit nothing more; your pane is closed for you. A red
-     reopens the item as a fresh `<item>-2` lane from that message, so it
+     orchestrator; any other claim goes the way it says. Deliver the wake
+     with your closing text, then stop: commit nothing more; your pane is
+     closed for you. A red reopens the item as a fresh `<item>-2` lane
+     from that message, so it
      carries everything a successor needs. A wait of yours standing?
      `buddy wait clear` first: never DONE while one stands. Never release
      the item's own claim plain: a red would find no owner, and the outcome
@@ -259,7 +261,7 @@ by itself, so decide BEFORE you end a turn that something else will end:
   CLAUDE.md or AGENTS.md, both always watched) is an advisory about the file
   on disk. The copy in your context may be stale. Read the file again before
   quoting it or acting on it.
-- **A MEMORY GATE refusal** is a wait: send what it names,
+- **A MEMORY GATE refusal** (Bash or Monitor) is a wait: send what it names,
   `buddy mem admit <kind> --wait 900 && { <cmd>; }`, with run_in_background.
 - **Upgrading buddy** (`buddy update`; `--wire-hooks` adds missing hook lines,
   `--refresh-hooks` replaces wired hook copies) is an install: a lane

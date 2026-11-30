@@ -228,9 +228,11 @@ refreshed by claiming again with the same slug and scopes; `ls` shows it, and
 never an instruction. Then, every time:
 
 1. **Every READY gets an answer that names its run** ("in run 4, after
-   bravo"). A chore or lite lane parks its item at READY and says DONE in the
-   same message (D-161): close its pane on the usual evidence; its commit is
-   in that message, its item `PARKED in run` on `buddy ls`, with no READY row.
+   bravo"), except a READY+DONE. A chore or lite lane parks its item at READY
+   and says DONE in the same message (D-161): its commit is in that message,
+   its item `PARKED in run` on `buddy ls`, with no READY row. Send it nothing,
+   not even that answer (a message or wake costs it a turn): close its pane
+   on the usual evidence.
    A full-tier lane, or one built on another lane's branch (a restack needs it),
    finished but not yet landed is told to sit on its wait.
 2. **Read every `buddy msg` result; never discard it.** A queued send to an
