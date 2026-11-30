@@ -89,7 +89,8 @@ its process GONE, or ended. Choose one:
 - **Read the result line; never discard it.** A queued send to a session idle
   at its prompt names the address to wake it (`to wake it now: SendMessage to
   …`): deliver it, because that message will not arrive by itself. It arrives as
-  another session's message, never as the user's turn.
+  another session's message, never as the user's turn. `no wake needed`
+  instead: its running mail block exits on your message; send it nothing.
   Filtering the result? Keep the text with the address:
   `grep -o 'SendMessage to "[^"]*" with the text "[^"]*"'`.
 - **A message that reports a ledger act rides in the act's Bash call,**

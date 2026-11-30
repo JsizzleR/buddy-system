@@ -6554,12 +6554,12 @@ func releaseTo(st *store.Store, env Env, si store.SessionInfo, slugs []string, r
 	if unregistered != "" {
 		line += "; " + unregisteredClause(env, unregistered)
 	}
-	wake := wakeClause(env, rcpt, nowOf(env), id)
+	wake, isWake := wakeClause(st, env, rcpt, nowOf(env), id)
 	if wake != "" {
 		line += "; " + wake
 	}
 	fmt.Fprintln(env.Stdout, line)
-	if wake != "" {
+	if isWake {
 		writeWakeCopy(env, "buddy: message #%d to %s is queued; %s\n", id, fence.Line(label, 64), wake)
 	}
 	return nil
@@ -7122,7 +7122,7 @@ func cmdMsg(args []string, env Env) error {
 	// never used — buddy wakes nothing. On the SAME line (D-041), because a
 	// sender reading `| head -1` dropped it when it was the second.
 	rcpt.idleAfterSend(st)
-	wake := wakeClause(env, rcpt, nowOf(env), id)
+	wake, isWake := wakeClause(st, env, rcpt, nowOf(env), id)
 	if wake != "" {
 		line += "; " + wake
 	}
@@ -7136,8 +7136,9 @@ func cmdMsg(args []string, env Env) error {
 	// AND on stderr (issue #42): a sender that treats the result line as a
 	// receipt discards stdout (`>/dev/null`), and the wake is the one part of
 	// it that asks the sender to act. Stdout keeps it too (D-041). Not when
-	// the two are one file (`2>&1`): that reader had it twice (D-097).
-	if wake != "" {
+	// the two are one file (`2>&1`): that reader had it twice (D-097). Nor
+	// for D-249's no-wake note, which asks nothing of the sender.
+	if isWake {
 		writeWakeCopy(env, "buddy: message #%d to %s is queued; %s\n", id, fence.Line(tgt.String(), 128), wake)
 	}
 	return nil

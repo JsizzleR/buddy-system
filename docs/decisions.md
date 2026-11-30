@@ -2112,6 +2112,8 @@ fails the one-live-process condition; the guard no test can arm was removed. The
 mutation (`a && a`) survived for the wrong reason (it short-circuits on "dead"); as `a || a` it
 fails the probe-once test.
 
+*Amended by D-249:* a send the recipient's running `wait --for-mail --block` exits on names no address: `no wake needed` instead.
+
 ## D-040 — `busy` drains the inbox into the prompt that opens a turn
 
 2026-09-24 · issue #31
@@ -6634,6 +6636,8 @@ oldest-first order. Not a clear win, so not done.
 plain+measured, relay, original+correction), `TestInboxHeaderLongForALateCorrection`,
 `TestMsgWakeCopyOnlyWhenStderrIsAnotherFile` (a dup'd descriptor, one file as
 both, two files as the control), `TestSameOpenFile` (pipes, sockets, buffers).
+
+*Amended by D-249:* the no-wake note goes to stdout only; it asks nothing of the sender.
 
 ## D-098 — A refusal that shows the usage puts its reason on the last line
 
@@ -18102,6 +18106,31 @@ A lane that parked its item at READY holds nothing (D-133) and is never told; a 
 - charter: GIVEN 115 names D-248 (env-check reports the gate's onFailure and matcher; a newer harness WARNs)
 - USAGE: none (it does not list env-check's rows); skill: none (the lead skill names the script, not its rows)
 - amends: D-121 (the gate entry's onFailure and matcher are now env-check rows; its command and timeout stay install.sh's alone)
+
+## D-249 — `msg` names no wake address when the recipient's running `wait --for-mail --block` exits on the message: judged after the insert by the wait's own predicate (`mailCounts`, over that one message) and by a live block, which holds an flock(2) on a per-declaration file while it polls; every other send's clause is byte-identical (amends D-039, D-097)
+
+2026-11-30 (UTC) · lane issue169 (Opus 5.5 at high, run r1130a, class code, tier lite) under orc-16, on the operator's words in orc-16's pane at about 22:33Z on the overhead audit's follow-ups: "6 yes open issues and lanes". Fixes #169 (docs/TAIL-HANDOFF-RESEARCH.md section 5, B2).
+
+**Why.** A sender delivers the harness wake address after every `msg` to a quiet session (D-039), and a session parked on `buddy wait --for-mail --block` under run_in_background is quiet: it ended its turn. Its block exits on that message, and the harness's completion notice is the wake (D-208). The sender's SendMessage was a request spent for nothing and, where both arrived, the recipient ran a second turn. T2's measured candidate: 397 M prompt tokens over four weeks (1.7%), 350 M of them in the last two; the largest measured lever in the note.
+
+**What.**
+- Where `wakeAddr` names an address (D-039's three conditions, unchanged), `wakeClause` asks `store.MailWaitLandedBy(recipient, id)`: the open mail wait of the recipient's current, live incarnation that message `id` lands, by `mailCounts` with `m` pinned to that message, the predicate the wait's own verdict and its block read, never a second copy. The deadline is not read, because the block's verdict does not read it (LANDED wins over EXPIRED); a block that already read EXPIRED closed the row, and a closed row answers no.
+- When it lands one AND that declaration's block is running, the clause is ``no wake needed: its running `wait --for-mail --block` exits on this message (D-249)``: no address, so a sender's grep for one finds none, and nothing on stderr, whose copy (D-052, D-097) exists for a line that asks the sender to act. `msg` and `release --to`'s notice both go through `wakeClause`. Otherwise the clause, and its stderr copy, are byte-identical to before.
+- **"Running" is observed, never read off the row.** A mail wait's row is the same with `--block` and without it, and nothing records that a block is still running (D-242's Recorded open 4): a mail wait without `--block`, or whose block ended or was killed, is woken by nothing, and skipping the wake on the row alone would leave that message unread until the session's next turn. So a mail block holds an exclusive flock(2) on `~/.buddy/blocks/<decl>.lock` for as long as `blockOn` runs, and `msg` takes a non-blocking shared lock on it: refused (`EWOULDBLOCK`) is a running block; no file, a lock granted, or any error is none. The kernel drops the lock when the process dies however it dies. `decl` is the declaration's own random token, checked as 16 hex digits before it becomes a path; a replacing declaration is a new `decl`, which a block already treats as another wait. The block removes the file while still holding it, then unlocks.
+- Every arm it cannot see reads as no block and names the wake, the behaviour before this: a block still starting (the file made, not yet locked), one exiting, no `HOME`, a sender and a waiter with different `HOME`s, a directory that cannot be made.
+
+**Cut.** The row alone (no liveness): the stranded-message case above. A schema column recording `--block`: a schema change, and it still could not see a block that died. A pid of the block with an argv probe: a process probe of another session's shell, which the lock does without. Lock files beside the ledger: a fleet's directory refuses a repository's sidecars (D-240), and nothing else needs the file there. Applying it to `buddy sent`'s re-suggested wakes: `sent` re-suggests for messages already queued, which a running block has already landed on or will, and its line is a report; unchanged.
+
+**Recorded open.** A block suspended by SIGSTOP keeps its lock and reads as running, though it cannot poll until resumed (Codex code pass, answered): lock contention shows the process exists, not that it progresses; nothing in Claude Code stops a background task, a stopped job's own completion notice waits the same way, and a wake would only run a turn beside a block that cannot see the message. Not detected. A lock file whose block was killed stays, empty and unlocked, reading as no block; nothing sweeps it (one zero-byte file per killed block). A block that exits in the instant between `msg`'s predicate read and its probe reads as none, and the wake is named (redundant, D-208's accepted cost). A subagent's `msg` reads its parent's `HOME`, the same one. The `peer:buddy-wake` row of `scripts/overhead-report.sh` is the before-and-after measure; the re-measure is the operator's.
+
+**Review.** Lite, one Codex fold. Self-review: 3 raised, 3 fixed: a FIFO at the lock path hung `msg`'s open (both opens are now `O_NONBLOCK`, `TestBlockRunningOnAFIFOAndAHeldLock`); the incarnation join survived its mutant, because bye-then-hello closes the row (the test now reads it between `bye` and `hello`, where bye leaves it open, invariant 12); `wakeClause`'s comment still said it probes nothing. Codex@xhigh code pass over both commits (`CODEX_DIFF=28bc2b0..cf04ae8`): 3 raised, 2 fixed, 1 answered. Fixed: the own-send row sent from charlie to alpha, so the recipient clause excluded it and the sender clause was never exercised (now charlie to itself, its mutant killed); the fleet skill's new line contradicted "every READY gets an answer" (#170's commit). Answered: a SIGSTOP'd block (Recorded open), with USAGE's "stopped" corrected to "ended or killed". Mutation check in a private copy: 12 mutants (no liveness test; never running; an unlocked file read as running; the block holds no lock; no `mailCounts`; a closed wait counted; a timer counted; no incarnation join; the waiter's own send counted; the note copied to stderr; no note; `msg` bypassing the arm), all 12 killed by a test.
+
+### Where it lives
+- Code: `internal/store/wait.go` (`MailWaitLandedBy`), `internal/cli/blocklock.go` (new: `holdBlockLock`, `blockRunning`), `internal/cli/waitblock.go` (`blockOn` holds the lock for a mail wait), `internal/cli/wake.go` (`wakeClause`, `noWakeNote`), `internal/cli/cli.go` (`cmdMsg`, `release --to`). Tests: `internal/cli/mailwake_test.go`.
+- Wording: USAGE "Waking a session at its prompt"; the core skill's "Read the result line".
+- index: CLAUDE.md § Decisions, the "Wakes" line
+- charter: GIVEN 42 names D-249
+- amends: D-039 (a send its recipient's running mail block exits on names no address), D-097 (no stderr copy for the no-wake note)
 
 ## D-250 — Under a named `CODEX_DIFF`, a core GIVEN rides in full only when the diff is in one of its areas; the rest ride as one-line stubs cut from their own words (#171; amends D-158)
 

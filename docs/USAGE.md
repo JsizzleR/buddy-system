@@ -1202,6 +1202,21 @@ that discarded the result line as a receipt (`>/dev/null`) lost it (issue
 both, one terminal): that reader already has it on the result line, and used
 to get it twice (D-097). Stderr stays empty when there is no wake.
 
+**No wake when the recipient's block exits on the message (D-249).** Where
+the address would be named, but the message lands the recipient's open mail
+wait (the wait's own predicate, read after the insert) and that
+declaration's `wait --for-mail --block` is running, the clause is ``no wake
+needed: its running `wait --for-mail --block` exits on this message (D-249)``
+instead, with no address and nothing on stderr: the block's exit is the
+harness's wake, and a SendMessage beside it cost the sender a request and,
+where both fired, the recipient a second turn. "Running" is observed, never
+inferred from the row: the block holds an flock(2) on
+`~/.buddy/blocks/<declaration>.lock` while it polls, and `msg` probes it
+without blocking. A mail wait declared without `--block`, a block that was
+ended or killed (TaskStop, a crash), one still starting, or a sender with another `HOME`
+reads as no block, and the wake is named as before. `buddy sent`'s
+re-suggested wakes are unchanged.
+
 The wake's text names the message id and the UTC time the wake was named
 (D-059, D-132), because Claude Code drops a peer message identical to the previous
 one from the same sender: with one fixed text, a second wake to the same lane

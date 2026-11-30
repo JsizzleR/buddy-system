@@ -670,6 +670,29 @@ const mailCounts = `m.target<>'all'
 	AND (m.msg_id>w.mail_after OR NOT EXISTS
 		(SELECT 1 FROM inbox_delivery d WHERE d.msg_id=m.msg_id AND d.session_id=w.session_id AND d.delivered<w.since))`
 
+// MailWaitLandedBy reports whether message msgID lands the open mail wait of
+// sessionID's current, live incarnation, and that declaration's `decl` (D-249):
+// `msg` asks it after its insert, to say no wake is needed when the waiter's
+// block will exit on this message. The test is mailCounts, the predicate the
+// wait's own verdict reads, with m pinned to this message: never a second
+// copy. The deadline is not read, because the block's verdict does not read
+// it either (LANDED wins over EXPIRED, Verdict); a block that already read
+// EXPIRED closed the row, and a closed row answers false here.
+func (s *Store) MailWaitLandedBy(sessionID string, msgID int64) (decl string, landed bool, err error) {
+	err = s.db.QueryRow(`SELECT w.decl FROM session_waits w
+		JOIN sessions se ON se.session_id=w.session_id AND se.incarnation=w.incarnation AND se.ended IS NULL
+		JOIN inbox m ON m.msg_id=?
+		WHERE w.session_id=? AND w.cleared IS NULL AND w.mail_after>=0 AND `+mailCounts,
+		msgID, sessionID).Scan(&decl)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return decl, true, nil
+}
+
 func waitsWhere(q querier, where string, args ...any) ([]Wait, error) {
 	// The mail columns are behind CASE on mail_after so a wait that is not a
 	// mail wait (every claim wait beat reads on every tool call) never runs

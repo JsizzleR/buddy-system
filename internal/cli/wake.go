@@ -105,8 +105,8 @@ func (e Env) sockDir() string {
 
 // wakeClause is what `msg` appends to its result line when the recipient is
 // quiet and reachable through the harness channel; "" otherwise. It reads the
-// send's one observation and probes nothing itself. id is the message the wake
-// is for (a broadcast's own id on a `sent` row).
+// send's one observation and probes no process itself. id is the message the
+// wake is for.
 //
 // ON THE RESULT LINE, NOT BELOW IT (D-041, issue #32). It used to be a second
 // line. Measured on a field run's ledger, 2026-09-24: an orchestrator ran
@@ -116,9 +116,29 @@ func (e Env) sockDir() string {
 // type into its pane. The orchestrator then guessed a harness peer NAME, and
 // that send never arrived. One line survives head -1, tail -1 and a grep for
 // the recipient.
-func wakeClause(env Env, r recipient, now time.Time, id int64) string {
-	return wakeFor(wakeAddr(env, r, now), id, now)
+//
+// NO WAKE WHEN THE RECIPIENT'S BLOCK EXITS ON THIS MESSAGE (D-249, issue
+// #169). Where the address would be named, but message id lands the
+// recipient's open mail wait (store.MailWaitLandedBy: the wait's own
+// predicate, read after the insert) AND that declaration's block is running
+// (blockRunning), the clause is noWakeNote instead: the block's exit is the
+// harness's wake, and a SendMessage beside it bought a request and, where
+// both fired, a second turn. wake is false then, so nothing goes to stderr:
+// that copy exists for a line that asks the sender to act. Every other send's
+// clause is byte-identical, address or none.
+func wakeClause(st *store.Store, env Env, r recipient, now time.Time, id int64) (clause string, wake bool) {
+	addr := wakeAddr(env, r, now)
+	if addr == "" {
+		return "", false
+	}
+	if decl, ok, err := st.MailWaitLandedBy(r.si.SessionID, id); err == nil && ok && blockRunning(env, decl) {
+		return noWakeNote, false
+	}
+	return wakeFor(addr, id, now), true
 }
+
+// noWakeNote names no address, so a sender that greps for one finds none.
+const noWakeNote = "no wake needed: its running `wait --for-mail --block` exits on this message (D-249)"
 
 // wakeAddr is the harness address a wake would go to, "uds:<socket>", or ""
 // when msg's rule says no wake. Split from the text so `sent` can observe a

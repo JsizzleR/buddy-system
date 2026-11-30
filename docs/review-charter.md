@@ -368,14 +368,14 @@ ledger row entered through the CLI (D-006).
     fires on unlanded work.
 
 42. **`msg` names the harness's wake address for a quiet recipient; buddy still wakes nothing
-    (D-039).** Measured: a harness SendMessage wakes an idle session and is recorded as a
-    marked peer message (host-verified sender pid), never as the operator's turn. A body
+    (D-039).** Measured: a harness SendMessage wakes an idle session as a
+    marked peer message (host-verified sender pid), never the operator's turn. A body
     cannot forge the wrapper, because the host escapes the tag. For a quiet target (idle, stale, or registered and not
     seen since) with exactly one live registered process whose `/tmp/cc-socks/<pid>.sock`
     exists as a socket, `msg` prints `SendMessage to "uds:…"` with a text ending "run buddy
     inbox" that names the message id and the second (D-059, see 61). The body stays in the
-    ledger. One observation serves the
-    result line and the wake line. No send from buddy, no pane injection, no broadcast wake, no
+    ledger. One observation serves the line. No address when the recipient's running mail
+    block exits on the send (its predicate, its flock; D-249). No send from buddy, no pane injection, no broadcast wake, no
     name mapping. Do not propose buddy calling the harness, carrying the body in the wake, or
     deriving the address from anything but a live, birth-time-checked registered pid. The opt-in
     `buddy-adapter` is the one exception (D-074, GIVEN 75); no socket wake is offered an adapter
@@ -387,14 +387,14 @@ ledger row entered through the CLI (D-006).
     it carries only the inbox. It wakes nothing. Do not propose moving beat's notices onto the prompt,
     or claiming a SendMessage wake fires UserPromptSubmit (unmeasured).
 
-44. **`msg`'s wake address rides its result line (D-041).** One send answers on ONE line. The
-    D-039 address used to be a second line, and a reader of `msg … | head -1` lost it
-    (measured). Do not propose moving the address back onto a line of its own. It is ALSO written to
+44. **`msg`'s wake address rides its result line (D-041).** One send answers on ONE line: on
+    a second line a reader of `msg … | head -1` lost the address (measured). Do not propose
+    moving it back. It is ALSO written to
     stderr as one line (D-052): a sender that discarded stdout as a receipt (`>/dev/null`) lost
-    it, measured. Stderr is empty when there is no wake, and the copy is skipped when stderr
+    it. Stderr is empty when there is no wake, and the copy is skipped when stderr
     is stdout's own file (D-097, GIVEN 98).
-    `buddy sent` names the same wake on each still-queued recipient that the same
-    `wakeClause` says needs one. No "after N minutes" threshold: `msg` prints it at age zero.
+    `buddy sent` names the same wake on each still-queued recipient that
+    `wakeAddr` says needs one. No "after N minutes" threshold: `msg` prints it at age zero.
 
 45. **A SHARED claim may overlap other shared claims, and nothing else but GIVEN 123's pair (D-042).** One mode term
     in the one conflict scan: an overlap conflicts unless both sides are shared. The gate returns

@@ -103,6 +103,9 @@ func (e Env) sleep(d time.Duration) {
 func blockOn(st *store.Store, env Env, si store.SessionInfo, w store.Wait) error {
 	what := "it lands"
 	if w.IsMail() {
+		// Held until this function returns, so a `msg` this block will exit
+		// on can say no wake is needed (D-249, blocklock.go).
+		defer holdBlockLock(env, w.Decl)()
 		// Said here because this is the line the session reads when the
 		// block exits: what it was waiting for, and what does not end it.
 		what = "mail lands it (a direct message to this session; a broadcast or its own send does not)"
