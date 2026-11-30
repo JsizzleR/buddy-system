@@ -84,3 +84,61 @@ for _v in $(git rev-parse --local-env-vars 2>/dev/null || true) \
 	unset "$_v"
 done
 unset _v
+
+# AND THE USER-LEVEL COMMIT GATE IS OFF IN EVERY FIXTURE (D-246). With the
+# operator's install.sh --global-commit-gate on, every fixture's `git commit`
+# would run PATH's buddy commit-gate against the fixture's ledger: a buddy a
+# schema behind the tree refused them all (exit 2, the Fable cross-check,
+# measured), and a gate test would be answered by the config hook instead of
+# .githooks/pre-commit. Not through GIT_CONFIG_COUNT/_PARAMETERS: those are
+# git's LOCAL variables, cleared just above (D-057). GIT_CONFIG_GLOBAL is not,
+# so it names a file that INCLUDES the caller's own global config (identity,
+# signing, everything) and then turns that one hook off; a fixture that needs
+# its own global sets GIT_CONFIG_GLOBAL itself. Content-addressed in TMPDIR,
+# so a re-source rewrites nothing and nothing accumulates. No git, no temp
+# dir, or no hook.buddy-commit-gate key in the global config changes nothing
+# (wrapping every machine changed what `git config --global --get` read: it
+# follows no include; the orchestrator's ruling).
+isolate_user_git_hooks() {
+	command -v git >/dev/null 2>&1 || return 0
+	# Already one of these (a done-check sourced from check.sh, which sourced
+	# this too): including it again would nest a wrapper per level.
+	case ${GIT_CONFIG_GLOBAL:-} in */buddy-test-gitconfig-*) return 0 ;; esac
+	# Only where the hook is (includes followed): elsewhere nothing changes,
+	# so a machine without the flag runs every done-check as before D-246.
+	# Every scope, not --global: that reads ~/.gitconfig alone when it exists,
+	# and git's own commit reads XDG's file beside it (the Codex code pass).
+	[ -n "$(git config --includes --get-regexp '^hook\.buddy-commit-gate\.[^.]*$' 2>/dev/null || true)" ] || return 0
+	if [ -n "${GIT_CONFIG_GLOBAL:-}" ]; then
+		# Absolute: an include resolves a relative path against the file
+		# holding it, the wrapper in TMPDIR, not this cwd (the Codex code pass).
+		case $GIT_CONFIG_GLOBAL in /*) _ig_inc=$GIT_CONFIG_GLOBAL ;; *) _ig_inc=$PWD/$GIT_CONFIG_GLOBAL ;; esac
+	else
+		_ig_inc="${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/git/config
+${HOME:-/nonexistent}/.gitconfig"
+	fi
+	_ig_t=$(mktemp "${TMPDIR:-/tmp}/buddy-test-gitconfig.XXXXXX" 2>/dev/null) || return 0
+	_ig_ok=1
+	_ig_ifs=$IFS
+	IFS='
+'
+	for _ig_p in $_ig_inc; do
+		git config --file "$_ig_t" --add include.path "$_ig_p" 2>/dev/null || _ig_ok=""
+	done
+	IFS=$_ig_ifs
+	git config --file "$_ig_t" hook.buddy-commit-gate.enabled false 2>/dev/null || _ig_ok=""
+	if [ -z "$_ig_ok" ]; then
+		rm -f "$_ig_t"
+		return 0
+	fi
+	_ig_f="${TMPDIR:-/tmp}/buddy-test-gitconfig-$(id -u)-$(cksum < "$_ig_t" | tr ' ' -)"
+	if [ -f "$_ig_f" ] && cmp -s "$_ig_t" "$_ig_f"; then
+		rm -f "$_ig_t"
+	else
+		mv -f "$_ig_t" "$_ig_f" || { rm -f "$_ig_t"; return 0; }
+	fi
+	GIT_CONFIG_GLOBAL=$_ig_f
+	export GIT_CONFIG_GLOBAL
+	unset _ig_inc _ig_t _ig_ok _ig_ifs _ig_p _ig_f
+}
+isolate_user_git_hooks

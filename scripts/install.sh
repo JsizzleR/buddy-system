@@ -2,7 +2,7 @@
 # install.sh — install or UPGRADE everything buddy puts on this machine, from
 # this checkout, and say what it did. Safe to re-run after every pull.
 #
-#   sh scripts/install.sh [--wire-hooks] [--refresh-hooks]
+#   sh scripts/install.sh [--wire-hooks] [--refresh-hooks] [--global-commit-gate]
 #   buddy update [--wire-hooks] [--refresh-hooks]   (once installed, from anywhere:
 #                          runs this script in the checkout the installed buddy was built from)
 # buddy-install-accepts: --wire-hooks
@@ -42,6 +42,11 @@
 #      dies — CLAUDE.md) and checks it is running again, waiting out the
 #      launch constraint a NEW build meets first (below);
 #   5. wires THIS checkout (scripts/setup-clone.sh: hooks path, ledger);
+#      with --global-commit-gate (the operator's opt-in, D-246) it also
+#      writes the commit gate as a USER-LEVEL git config hook on git 2.54+
+#      (scripts/global-commit-gate.sh says what, and what it refuses); an
+#      older git is reported and nothing is written; `buddy update` does
+#      not forward this flag;
 #   6. REPORTS which Claude Code hook entries ~/.claude/settings.json holds
 #      (never whether Claude Code loads that file: D-184),
 #      and whether the gate's is README's fail-closed entry or the old line
@@ -175,12 +180,13 @@ say() { echo "install: $*"; }
 die() { echo "install: FAILED — $*" >&2; exit 1; }
 # The one argument (D-135). Anything else is refused before anything runs: an
 # install that ignored a mistyped flag would run in full and wire nothing.
-wire="" refresh=""
+wire="" refresh="" gcg=""
 for a in "$@"; do
 	case $a in
 	--wire-hooks) wire=1 ;;
 	--refresh-hooks) refresh=1 ;;
-	*) die "unknown argument '$(printf '%s' "$a" | LC_ALL=C tr -c '[:print:]' '?' | head -c 64)' (usage: sh scripts/install.sh [--wire-hooks] [--refresh-hooks])" ;;
+	--global-commit-gate) gcg=1 ;;
+	*) die "unknown argument '$(printf '%s' "$a" | LC_ALL=C tr -c '[:print:]' '?' | head -c 64)' (usage: sh scripts/install.sh [--wire-hooks] [--refresh-hooks] [--global-commit-gate])" ;;
 	esac
 done
 py=${BUDDY_PYTHON:-python3}
@@ -512,6 +518,17 @@ else
 	# env, not a PATH= prefix: an assignment before a FUNCTION call is
 	# unspecified in POSIX sh, and setup-clone must find the binary just built.
 	run_step setup-clone env PATH="$BIN_DIR:$PATH" sh "$ROOT/scripts/setup-clone.sh"
+fi
+
+# 5b. --global-commit-gate (D-246): the gate as a user-level git config hook,
+# for every clone with no per-clone step. Unflagged, git config is neither read
+# nor written here. Not written (an older git, a foreign section, a failed
+# write) fails the install at the end, as a refused --wire-hooks does, with
+# everything else installed: the operator asked for a gate that is not there.
+if [ -n "$gcg" ]; then
+	gcg_out=$(sh "$ROOT/scripts/global-commit-gate.sh" install 2>&1) && gcg_rc=0 || gcg_rc=$?
+	printf '%s\n' "$gcg_out" | while IFS= read -r l; do printf 'install: commit gate (git config): %s\n' "$l"; done
+	[ "$gcg_rc" -eq 0 ] || deferred="${deferred:+$deferred; }binaries installed; --global-commit-gate wrote no git config hook (above)"
 fi
 
 # 6. What is wired, reported. Absent is not an error: busy is optional

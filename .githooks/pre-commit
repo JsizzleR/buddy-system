@@ -37,8 +37,10 @@ set -eu
 # `|| true`: under set -e a failed substitution in an assignment would exit.
 COMMON_DIR=$(git rev-parse --git-common-dir 2>/dev/null || true)
 LOCAL_HOOK=${COMMON_DIR:+$COMMON_DIR/hooks.local/pre-commit}
+LOCAL_RAN=""
 if [ -n "$LOCAL_HOOK" ] && [ -x "$LOCAL_HOOK" ]; then
 	"$LOCAL_HOOK" "$@" || exit $?
+	LOCAL_RAN=1
 fi
 
 if [ "${BUDDY_COMMIT_GATE_SKIP:-}" = "1" ]; then
@@ -55,6 +57,72 @@ if [ -z "$BUDDY" ] && [ -x "$HOME/bin/buddy" ]; then
 	BUDDY="$HOME/bin/buddy"
 fi
 if [ -z "$BUDDY" ]; then
+	exit 0
+fi
+
+# THE USER-LEVEL GATE RUNS IT, SO THIS ONE STANDS ASIDE (D-246). git 2.54+ runs
+# a config hook (`install.sh --global-commit-gate` writes
+# hook.buddy-commit-gate) BEFORE this one, both of them whatever the first
+# exits (measured), so without this a repository with both would run the gate
+# twice. This is a site that BYPASSES the gate, so every test in it must hold
+# for the config hook to have run it already, and any doubt runs the gate here:
+#   - the git asked is the COMMITTING git, $GIT_EXEC_PATH/git (git exports it
+#     and puts it first on PATH for a hook): a newer git elsewhere on PATH
+#     would list a hook the committing one, older, never ran;
+#   - its effective command (the last value, the one git runs; a
+#     repository's own overrides the user's) is exactly install's literal,
+#     the same one scripts/global-commit-gate.sh writes (check-install.sh
+#     holds the two equal);
+#   - `git hook list pre-commit` prints the bare name: a hook a repository
+#     turned off reads `disabled<TAB>name`, and a git without `hook list`
+#     (older than 2.54) prints nothing; sh has no pipefail, and either way the
+#     grep fails, so the gate runs below;
+#   - this is git commit's pre-commit event: GIT_AUTHOR_DATE set (git commit
+#     exports it to its hooks) and no GIT_REFLOG_ACTION (git merge sets one).
+#     git's own pre-merge-commit sample execs this file, and the config hook
+#     is not registered for that event, so a merge read as a commit ran the
+#     gate ZERO times (the Fable cross-check, reproduced: 0 runs, and a
+#     denying gate's merge landed). Measured 2026-11-30: a commit's hook saw
+#     GIT_AUTHOR_DATE and no reflog action, a bridged merge's the reverse. A
+#     commit inside `rebase --exec` inherits a reflog action and runs the gate
+#     twice: the safe direction;
+#   - and the PARENT PROCESS is `git [options] commit`. The variables above
+#     are the caller's to set: git am exports neither to pre-applypatch, whose
+#     sample execs this file too, so `GIT_AUTHOR_DATE=... git am` read as a
+#     commit and ran the gate zero times (the Codex code pass, measured). git
+#     commit runs this file as its child, and under that exec the parent is
+#     git am. No ps, or no answer, runs the gate;
+#   - and no hooks.local ran above: the config hook judged the index BEFORE
+#     it, and a local hook may stage more (the Codex code pass).
+GATE_CMD='b=$(command -v buddy 2>/dev/null) || b="$HOME/bin/buddy"; [ -x "$b" ] || exit 0; exec "$b" commit-gate'
+CGIT=${GIT_EXEC_PATH:+$GIT_EXEC_PATH/git}
+# parent_is_git_commit: 0 when $PPID's argv is a git (any word whose last
+# component is git, so a script named git counts) whose subcommand, past
+# git's own options, is commit. Any other shape is 1, and the gate runs.
+parent_is_git_commit() {
+	pa=$(LC_ALL=C ps -ww -o args= -p "$PPID" 2>/dev/null) || return 1
+	set -f
+	set -- $pa
+	while [ $# -gt 0 ]; do
+		case ${1##*/} in git) shift; break ;; esac
+		shift
+	done
+	while [ $# -gt 0 ]; do
+		case $1 in
+		-c | -C | --git-dir | --work-tree | --namespace | --config-env)
+			[ $# -ge 2 ] || return 1
+			shift 2
+			;;
+		-*) shift ;;
+		*) break ;;
+		esac
+	done
+	[ "${1:-}" = commit ]
+}
+if [ -z "$LOCAL_RAN" ] && [ -n "$CGIT" ] && [ -x "$CGIT" ] && [ -n "${GIT_AUTHOR_DATE:-}" ] && [ -z "${GIT_REFLOG_ACTION:-}" ] &&
+	parent_is_git_commit &&
+	[ "$("$CGIT" config --get hook.buddy-commit-gate.command 2>/dev/null || true)" = "$GATE_CMD" ] &&
+	"$CGIT" hook list pre-commit 2>/dev/null | grep -qx 'buddy-commit-gate'; then
 	exit 0
 fi
 

@@ -224,6 +224,10 @@ rs_plant() {
 # links it to, so a case that leaves it can say it left it byte for byte.
 rs_snap() { (cd "$R/home/.local" 2>/dev/null && find . 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do if [ -L "$f" ]; then printf 'link %s -> %s\n' "$f" "$(readlink "$f")"; elif [ -d "$f" ]; then printf 'dir %s %s\n' "$f" "$(ls -ldn "$f" | cut -c1-10)"; else cksum "$f" 2>/dev/null || printf 'name %s\n' "$f"; fi; done); }
 
+# The git config fixture (D-246): a user's own section, then ours on top.
+printf '# mine\n[user]\n\tname = u\n' > "$WORK/gitconfig.pre"
+gcg_plant() { env HOME="$R/home" GIT_CONFIG_GLOBAL="$R/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 sh scripts/global-commit-gate.sh install >/dev/null 2>&1 || fail "could not plant the git config hook"; cp "$R/home/.gitconfig" "$WORK/gitconfig.ours"; }
+GCG_LINE="commit gate: removed: hook.buddy-commit-gate.event pre-commit and hook.buddy-commit-gate.command from $WORK/case/home/.gitconfig"
 # setup: a fresh case at $R from the prototype, with the chat daemon's plist
 # and program, the checkout's bin/ copies, and every file uninstall must leave
 # byte-identical. cp to NEW paths only (never over a running Mach-O).
@@ -236,7 +240,13 @@ setup() {
 	# The hook lines run $HOME/bin/...: this bin dir is that one, as on a
 	# machine (D-173 edits only lines that run what the run removes).
 	ln -s ../bin "$R/home/bin"
-	cp scripts/uninstall.sh scripts/install-lock.sh scripts/skill-dest.sh scripts/wire-hooks.py scripts/gate-hook.py scripts/get-oscar.sh scripts/get-ergo.sh "$R/co/scripts/"
+	cp scripts/uninstall.sh scripts/install-lock.sh scripts/skill-dest.sh scripts/wire-hooks.py scripts/gate-hook.py scripts/get-oscar.sh scripts/get-ergo.sh scripts/global-commit-gate.sh "$R/co/scripts/"
+	# The user-level git config hook (D-246) install.sh --global-commit-gate
+	# writes, beside a user's own section that must survive byte for byte;
+	# every stop's snapshot holds the file. Never the real ~/.gitconfig: un
+	# names this one in GIT_CONFIG_GLOBAL.
+	cp "$WORK/gitconfig.pre" "$R/home/.gitconfig"
+	gcg_plant
 	cp -R skills "$R/co/skills"
 	mkrepo "$R/co"
 	git -C "$R/co" config core.hooksPath .githooks
@@ -313,7 +323,7 @@ kept() { [ "$(cksum $KEEP)" = "$keep_sum" ] || fail "$1: a file uninstall must n
 $(cksum $KEEP)"; }
 # un: uninstall.sh from the scratch checkout, everything pointed into $R.
 un() {
-	env HOME="$R/home" PATH="$GUARD:$PATH" GOCACHE="$gocache" GOMODCACHE="$gomodcache" \
+	env HOME="$R/home" GIT_CONFIG_GLOBAL="$R/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 PATH="$GUARD:$PATH" GOCACHE="$gocache" GOMODCACHE="$gomodcache" \
 		BUDDY_BIN_DIR="$R/bin" BUDDY_SKILL_DIR="$R/skills/buddy" BUDDY_SETTINGS="$R/settings.json" \
 		BUDDY_PLIST="$R/home/Library/LaunchAgents/$AGENT.plist" BUDDY_LAUNCHCTL="$FAKE/launchctl" \
 		BUDDY_CLAUDE="$FAKE/claude" FAKE_CLAUDE_JSON="$R/home/.claude.json" \
@@ -375,6 +385,8 @@ for f in $skillmds; do
 $out"
 done
 echo "$out" | grep -qF "would remove the launchd job $AGENT" || fail "U-1: the plan does not name the job:
+$out"
+echo "$out" | grep -qxF "uninstall: commit gate: would remove: hook.buddy-commit-gate.event pre-commit and hook.buddy-commit-gate.command from $R/home/.gitconfig" || fail "U-1: the plan does not name the git config hook:
 $out"
 [ -z "$macos" ] || echo "$out" | grep -qF "would remove its plist $(plist)" || fail "U-1: the plan does not name the plist:
 $out"
@@ -515,6 +527,13 @@ done
 echo "$out" | tail -1 | grep -qx 'uninstall: done' || fail "U-4: no done line:
 $out"
 
+# The git config hook (D-246): install's two values gone, by value, and the
+# user's section left as it was before install, byte for byte.
+cmp -s "$R/home/.gitconfig" "$WORK/gitconfig.pre" || fail "U-4: the git config is not as it was before install:
+$(cat "$R/home/.gitconfig")
+$out"
+echo "$out" | grep -qxF "uninstall: $GCG_LINE" || fail "U-4: no line '$GCG_LINE':
+$out"
 # U-5: a second run finds nothing and finishes clean (a stopped run is
 # finished by running it again).
 label=U-5
@@ -985,6 +1004,10 @@ echo "$out" | grep -qF "buddy: left: $R/bin/buddy is not this project's buddy" |
 $out"
 echo "$out" | grep -qF "skill: left: $R/skills/buddy-fleet/SKILL.md differs" || fail "U-9: the edited skill is not named:
 $out"
+# The git config hook (D-246) runs that buddy too: left, named, unchanged.
+cmp -s "$R/home/.gitconfig" "$WORK/gitconfig.ours" || fail "U-9: the git config hook was removed while $R/bin/buddy stays"
+echo "$out" | grep -qF "commit gate: left: the user-level git config hook, since $R/bin/buddy stays" || fail "U-9: the git config hook's reason is not named:
+$out"
 # The gate line still runs what is at $R/bin/buddy: buddy's lines stay, the
 # chat lines (their buddylist is gone) do not.
 [ "$(hooks_now "$R/settings.json")" = "$(want_hooks chat)" ] || fail "U-9: with buddy left, only the chat lines may go:
@@ -1378,6 +1401,21 @@ out=$(un 2>&1) || fail "U-14b: uninstall failed:
 $out"
 cmp -s "$R/settings.json" "$WORK/settings.fixture.json" || fail "U-14b: settings were edited for a bin dir that is not ~/bin"
 echo "$out" | grep -qF "settings: left: the hook lines in $R/settings.json run \$HOME/bin/..., and this run's bin dir is $R/bin" || fail "U-14b: the reason is not named:
+$out"
+cmp -s "$R/home/.gitconfig" "$WORK/gitconfig.ours" || fail "U-14b: the git config hook was removed for a bin dir that is not ~/bin"
+echo "$out" | grep -qF "commit gate: left: the user-level git config hook runs \$HOME/bin/buddy (or PATH's), and this run's bin dir is $R/bin" || fail "U-14b: the git config hook's reason is not named:
+$out"
+# U-14o (D-246): a hook.buddy-commit-gate section holding anything but
+# install's two values is left whole and named, the run otherwise done.
+label=U-14o; setup
+env HOME="$R/home" GIT_CONFIG_GLOBAL="$R/home/.gitconfig" git config --global hook.buddy-commit-gate.enabled false
+cp "$R/home/.gitconfig" "$WORK/gitconfig.foreign"
+out=$(un 2>&1) || fail "U-14o: uninstall failed:
+$out"
+cmp -s "$R/home/.gitconfig" "$WORK/gitconfig.foreign" || fail "U-14o: a foreign hook section was changed"
+echo "$out" | grep -qF "commit gate: left: hook.buddy-commit-gate in the global git config is not this checkout's (it also holds hook.buddy-commit-gate.enabled)" || fail "U-14o: the foreign section is not named:
+$out"
+echo "$out" | tail -1 | grep -qx 'uninstall: done' || fail "U-14o: no done line:
 $out"
 # U-14c: no claude to run: every registration named with its command, the
 # file byte-identical.
@@ -1974,6 +2012,9 @@ $out"
 [ "$(rs_snap)" = "$rb" ] && [ -f "$RS/table.tsv" ] || fail "U-3b: --chat touched the model router's state:
 $out"
 grep -qx 'BUDDY_CHAT=off' "$WORK/stub.log" || fail "U-3b: update was not run with BUDDY_CHAT=off"
+cmp -s "$R/home/.gitconfig" "$WORK/gitconfig.ours" || fail "U-3b: --chat touched the git config hook"
+echo "$out" | grep -q 'commit gate: .*remove' && fail "U-3b: --chat planned the git config hook:
+$out"
 gone "$R/bin/buddylist" "$R/daemon/buddylist" "$R/co/bin/buddylist"
 there "$R/bin/buddy" "$R/co/bin/buddy" $skillmds
 grep -qx "bootout gui/$(id -u)/$AGENT" "$FAKE/calls" || fail "U-3b: the daemon was not booted out"

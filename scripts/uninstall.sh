@@ -131,7 +131,8 @@
 # trust keyed to its contents by Codex's /hooks review: an edit here would be a
 # change of trust this never makes), a pre-commit holding README's commit-gate
 # line (not enumerable: any repo's .git/hooks), core.hooksPath (who set it
-# cannot be known here), every ledger and the chat journal (data; a --purge is
+# cannot be known here), a hook.buddy-commit-gate section holding anything but
+# install's two values (1f), every ledger and the chat journal (data; a --purge is
 # out of scope), SKILL.md.bak and any installed skill file (a SKILL.md or,
 # D-171, a reference file beside it) that is not byte-identical to this
 # checkout's (an edit, or another release's), a file in a skill directory this
@@ -1082,6 +1083,32 @@ if [ -z "$chat_only" ]; then
 	fi
 fi
 
+# 1f. The user-level git config hook install.sh --global-commit-gate wrote
+# (D-246), on a full run only. Its command runs PATH's buddy or $HOME/bin/buddy,
+# so, like 1d, it is this run's only where the bin dir is ~/bin and buddy goes.
+# scripts/global-commit-gate.sh judges it: exactly the two values install
+# writes (or the command alone, a stopped install's), removed by value, the
+# event first (an event without its command is fatal for every commit, measured);
+# anything else in the section is left and named whole. Absent says nothing.
+gcg_go=""
+if [ -z "$chat_only" ]; then
+	gcg_m=plan
+	[ -z "$dry" ] || gcg_m=dry
+	gcg_out=$(sh "$ROOT/scripts/global-commit-gate.sh" uninstall "$gcg_m" 2>&1) && gcg_rc=0 || gcg_rc=$?
+	if [ -z "$gcg_out" ]; then
+		:
+	elif [ "$gcg_rc" -ne 0 ]; then
+		say "commit gate: $gcg_out"
+	elif [ -z "$bin_home" ]; then
+		say "commit gate: left: the user-level git config hook runs \$HOME/bin/buddy (or PATH's), and this run's bin dir is $BIN_DIR, so it runs nothing this run removes; if it is yours to remove: git config --global --remove-section hook.buddy-commit-gate"
+	elif ! goes "$BIN_DIR/buddy" "$rm_buddies"; then
+		say "commit gate: left: the user-level git config hook, since $BIN_DIR/buddy stays (above)"
+	else
+		say "commit gate: $gcg_out"
+		gcg_go=1
+	fi
+fi
+
 # 2. Act. Nothing above has changed anything but --chat's posture.
 if [ -z "$dry" ]; then
 	if [ "$svc" = loaded ]; then
@@ -1251,6 +1278,16 @@ if [ -z "$dry" ]; then
 		if [ -n "$toks" ]; then
 			hw_out=$("$PY" -I -B "$ROOT/scripts/wire-hooks.py" unwire write "$SETTINGS" "$hook_snap" $toks 2>&1) || true
 			for l in $hw_out; do say "$l"; done
+		fi
+	fi
+	# The git config hook (1f), after buddy's unlink for the same reason, and
+	# judged again by the helper: a section changed since the plan is left.
+	if [ -n "$gcg_go" ]; then
+		if [ -e "$BIN_DIR/buddy" ] || [ -L "$BIN_DIR/buddy" ]; then
+			say "commit gate: left: the user-level git config hook, since $BIN_DIR/buddy is still there"
+		else
+			gcg_out=$(sh "$ROOT/scripts/global-commit-gate.sh" uninstall write 2>&1) || true
+			[ -z "$gcg_out" ] || say "commit gate: $gcg_out"
 		fi
 	fi
 fi

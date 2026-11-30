@@ -229,6 +229,358 @@ $out"
 echo "$out" | grep -q 'is current$' || fail "QA-2: the skill should already be current:
 $out"
 
+# QA-20 (D-246): --global-commit-gate, the gate as a user-level git config
+# hook. Every git config here is a scratch HOME's and GIT_CONFIG_GLOBAL's,
+# never the real ~/.gitconfig. The ages: a git that says it is older than
+# 2.54, or says nothing readable, writes NOTHING (the file is never created),
+# with 2.54 and 3.0 through the same fake as the control that the fake is
+# not what refuses. Then the judge (ours, partial, foreign, a second value,
+# another key), install.sh under the flag (unflagged writes nothing; an old
+# git FAILS the install, writing nothing; a real one writes), the count of
+# commit-gate runs on real commits for every combination of the two hooks,
+# and the uninstall: only install's values, by value, the rest byte-identical.
+G20=$WORK/gcg
+GC=$G20/home/.gitconfig
+RG=$(command -v git)
+mkdir -p "$G20/home" "$G20/fake" "$G20/old" "$G20/cb"
+genv() { env HOME="$G20/home" GIT_CONFIG_GLOBAL="${GC20:-$GC}" GIT_CONFIG_NOSYSTEM=1 "$@"; }
+gcgs() { genv sh scripts/global-commit-gate.sh "$@"; }
+# fake/git says FAKE_GV for --version and is the real git for everything
+# else (install's read-back runs `git hook list` through it); old/git, an
+# exec path's git older than 2.54, knows no `hook` subcommand.
+cat > "$G20/fake/git" <<EOF
+#!/bin/sh
+case \${1:-} in
+--version) printf '%s\n' "\$FAKE_GV"; exit 0 ;;
+esac
+exec "$RG" "\$@"
+EOF
+cat > "$G20/old/git" <<EOF
+#!/bin/sh
+case \${1:-} in
+--version) echo "git version 2.53.0"; exit 0 ;;
+hook) echo "git: 'hook' is not a git command. See 'git --help'." >&2; exit 1 ;;
+esac
+exec "$RG" "\$@"
+EOF
+chmod +x "$G20/fake/git" "$G20/old/git"
+# The literal: the helper writes it, the hook compares it, one spelling.
+hook_cmd=$(sed -n "s/^GATE_CMD='\\(.*\\)'\$/\\1/p" .githooks/pre-commit)
+[ -n "$hook_cmd" ] && [ "$hook_cmd" = "$(sh scripts/global-commit-gate.sh cmd)" ] ||
+	fail "QA-20: .githooks/pre-commit's GATE_CMD is not scripts/global-commit-gate.sh's command"
+for v in "git version 2.53.9" "git version 1.99.0 (Apple Git-1)" "git version two" "" "git version 2" "git version 99999.0"; do
+	rm -f "$GC"
+	out=$(FAKE_GV=$v PATH="$G20/fake:$PATH"; export FAKE_GV PATH; gcgs install 2>&1) && fail "QA-20: '$v' wrote: $out"
+	case $out in "NOT WRITTEN: "*) ;; *) fail "QA-20: '$v' is not NOT WRITTEN: $out" ;; esac
+	[ ! -e "$GC" ] || fail "QA-20: '$v' created $GC"
+done
+for v in "git version 2.54.0" "git version 3.0.1 (Apple Git-200)"; do
+	rm -f "$GC"
+	out=$(FAKE_GV=$v PATH="$G20/fake:$PATH"; export FAKE_GV PATH; gcgs install 2>&1) || fail "QA-20: '$v' (the control) did not write: $out"
+	[ "$(gcgs status)" = ours ] || fail "QA-20: '$v' wrote, but reads $(gcgs status)"
+done
+# The judge, with a section of somebody else's beside ours that must survive.
+rm -f "$GC"
+printf '# mine\n[user]\n\tname = t\n\temail = t@t\n' > "$GC"
+cp "$GC" "$G20/pre"
+[ "$(gcgs status)" = absent ] || fail "QA-20: no section must read absent: $(gcgs status)"
+out=$(gcgs install 2>&1) || fail "QA-20: install failed: $out"
+case $out in "wrote hook.buddy-commit-gate.command and hook.buddy-commit-gate.event pre-commit in $GC:"*) ;; *) fail "QA-20: no wrote line naming the file: $out" ;; esac
+cp "$GC" "$G20/ours"
+out=$(gcgs install 2>&1) || fail "QA-20: a second install failed: $out"
+case $out in "already set: "*) ;; *) fail "QA-20: a re-run is not already set: $out" ;; esac
+cmp -s "$GC" "$G20/ours" || fail "QA-20: a re-run changed the file"
+genv "$RG" config --global --unset hook.buddy-commit-gate.event
+[ "$(gcgs status)" = partial ] || fail "QA-20: a command alone must read partial: $(gcgs status)"
+gcgs install >/dev/null 2>&1 && [ "$(gcgs status)" = ours ] || fail "QA-20: a partial was not completed"
+for f in "config --global hook.buddy-commit-gate.enabled false" "config --global --add hook.buddy-commit-gate.event pre-push" \
+	"config --global --add hook.buddy-commit-gate.command true" "config --global --replace-all hook.buddy-commit-gate.command true" \
+	"config --global --replace-all hook.buddy-commit-gate.event pre-push"; do
+	cp "$G20/ours" "$GC"
+	genv "$RG" $f
+	cp "$GC" "$G20/foreign"
+	case $(gcgs status) in "foreign "*) ;; *) fail "QA-20: after '$f' the section must read foreign: $(gcgs status)" ;; esac
+	out=$(gcgs install 2>&1) && fail "QA-20: install over '$f' succeeded: $out"
+	case $out in "REFUSED: "*) ;; *) fail "QA-20: install over '$f' is not REFUSED: $out" ;; esac
+	cmp -s "$GC" "$G20/foreign" || fail "QA-20: install over '$f' changed the file"
+	out=$(gcgs uninstall write 2>&1) && fail "QA-20: uninstall over '$f' succeeded: $out"
+	case $out in "left: "*) ;; *) fail "QA-20: uninstall over '$f' is not left: $out" ;; esac
+	cmp -s "$GC" "$G20/foreign" || fail "QA-20: uninstall over '$f' changed the file"
+done
+# An enabled = false the global file INCLUDES is git's too: foreign, refused.
+cp "$G20/pre" "$GC"
+printf '[hook "buddy-commit-gate"]\n\tenabled = false\n' > "$G20/inc"
+genv "$RG" config --global include.path "$G20/inc"
+case $(gcgs status) in "foreign "*) ;; *) fail "QA-20: an included enabled = false must read foreign: $(gcgs status)" ;; esac
+gcgs install >/dev/null 2>&1 && fail "QA-20: install over an included enabled = false succeeded"
+# Written is not run: an enabled = false in the SYSTEM file leaves the write
+# reported FAILED, from git's own list.
+cp "$G20/pre" "$GC"
+printf '[hook "buddy-commit-gate"]\n\tenabled = false\n' > "$G20/sys"
+out=$(env HOME="$G20/home" GIT_CONFIG_GLOBAL="$GC" GIT_CONFIG_SYSTEM="$G20/sys" sh scripts/global-commit-gate.sh install 2>&1) &&
+	fail "QA-20: install under a system enabled = false exited 0: $out"
+case $out in "FAILED: wrote "*"does not list it enabled"*) ;; *) fail "QA-20: install under a system enabled = false: $out" ;; esac
+# A rerun over what it wrote is still not run: it fails again, never "already set".
+out=$(env HOME="$G20/home" GIT_CONFIG_GLOBAL="$GC" GIT_CONFIG_SYSTEM="$G20/sys" sh scripts/global-commit-gate.sh install 2>&1) &&
+	fail "QA-20: a rerun under a system enabled = false exited 0: $out"
+case $out in "FAILED: found "*"does not list it enabled"*) ;; *) fail "QA-20: a rerun under a system enabled = false: $out" ;; esac
+[ "$(gcgs install 2>&1)" = "already set: hook.buddy-commit-gate.command and hook.buddy-commit-gate.event pre-commit in $GC, unchanged" ] ||
+	fail "QA-20: a rerun with the system file gone (the control) is not already set: $(gcgs install 2>&1)"
+# Keys git reads at global scope outside the --global file itself: XDG's
+# file beside an existing ~/.gitconfig (which --global then never reads),
+# and a command an included file supplies. Each is foreign: install never
+# completes it into an event alone, uninstall never orphans its event.
+rm -f "$GC"
+env HOME="$G20/home" GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$G20/xdg" sh -c 'unset GIT_CONFIG_GLOBAL; sh scripts/global-commit-gate.sh install' >/dev/null 2>&1 ||
+	fail "QA-20: could not write the hook into HOME's file"
+mkdir -p "$G20/xdg/git"; printf '[hook "buddy-commit-gate"]\n\tevent = pre-commit\n' > "$G20/xdg/git/config"
+cp "$GC" "$G20/home-ours"
+for m in status "uninstall write"; do
+	out=$(env HOME="$G20/home" GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$G20/xdg" sh -c 'unset GIT_CONFIG_GLOBAL; sh scripts/global-commit-gate.sh '"$m" 2>&1) || true
+	case $out in "foreign "*"outside the --global file"* | "left: "*"outside the --global file"*) ;; *) fail "QA-20: $m with an event in XDG's file beside ours: $out" ;; esac
+done
+cmp -s "$GC" "$G20/home-ours" || fail "QA-20: an uninstall beside XDG's event changed HOME's file"
+rm -rf "$G20/xdg" "$GC"
+rm -f "$G20/inc"; genv "$RG" config --file "$G20/inc" hook.buddy-commit-gate.command "$(sh scripts/global-commit-gate.sh cmd)"
+cp "$G20/pre" "$GC"; genv "$RG" config --global include.path "$G20/inc"
+case $(gcgs status) in "foreign "*) ;; *) fail "QA-20: a command an included file supplies must read foreign, never partial: $(gcgs status)" ;; esac
+cp "$GC" "$G20/inc-before"
+gcgs install >/dev/null 2>&1 && fail "QA-20: install completed an included command"
+cmp -s "$GC" "$G20/inc-before" || fail "QA-20: install over an included command wrote an event"
+# A value spelling a line break and a cut stays one line (printf, never echo).
+cp "$G20/pre" "$GC"
+genv "$RG" config --global hook.buddy-commit-gate.command 'x\ninstall: done\c'
+genv "$RG" config --global hook.buddy-commit-gate.event pre-commit
+out=$(gcgs install 2>&1) && fail "QA-20: install over an escape-laden command succeeded"
+[ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ] && case $out in "REFUSED: "*"then rerun") true ;; *) false ;; esac ||
+	fail "QA-20: an escape-laden value must stay one REFUSED line: $out"
+# Another hook whose name extends ours is not ours to judge.
+cp "$G20/pre" "$GC"
+genv "$RG" config --global hook.buddy-commit-gate.x.command true
+[ "$(gcgs status)" = absent ] || fail "QA-20: hook.buddy-commit-gate.x.* must not be judged ours or foreign: $(gcgs status)"
+# The uninstall: plan and dry change nothing; write leaves the file as it was
+# before install, byte for byte; a re-run says nothing; a partial goes too.
+cp "$G20/ours" "$GC"
+for m in plan dry; do
+	out=$(gcgs uninstall $m 2>&1) || fail "QA-20: uninstall $m failed: $out"
+	case $out in *"remove: hook.buddy-commit-gate.event pre-commit and hook.buddy-commit-gate.command from $GC") ;; *) fail "QA-20: uninstall $m: $out" ;; esac
+	cmp -s "$GC" "$G20/ours" || fail "QA-20: uninstall $m changed the file"
+done
+out=$(gcgs uninstall write 2>&1) || fail "QA-20: uninstall write failed: $out"
+cmp -s "$GC" "$G20/pre" || fail "QA-20: uninstall did not leave the file as it was before install: $(cat "$GC")"
+[ -z "$(gcgs uninstall write 2>&1)" ] || fail "QA-20: a second uninstall said something"
+gcgs install >/dev/null 2>&1 && genv "$RG" config --global --unset hook.buddy-commit-gate.event
+gcgs uninstall write >/dev/null 2>&1 && cmp -s "$GC" "$G20/pre" || fail "QA-20: a partial was not removed"
+
+# install.sh: unflagged reads and writes no git config; flagged under an old
+# git fails the install and writes nothing; flagged under the real git writes.
+rm -f "$GC"
+# A subshell's exports, never `VAR=x inst`: an assignment before a FUNCTION
+# call is unspecified in POSIX sh (bash's posix mode keeps it afterwards).
+# HOME stays the caller's, so go's caches are the warm ones.
+ginst() { (GIT_CONFIG_GLOBAL=$GC GIT_CONFIG_NOSYSTEM=1; export GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM; inst "$@"); }
+out=$(ginst 2>&1) || fail "QA-20: the unflagged install failed:
+$out"
+[ ! -e "$GC" ] || fail "QA-20: an unflagged install created $GC"
+echo "$out" | grep -q 'commit gate (git config)' && fail "QA-20: an unflagged install printed a git config line:
+$out"
+out=$(FAKE_GV="git version 2.53.0" PATH="$G20/fake:$PATH"; export FAKE_GV PATH; ginst --global-commit-gate 2>&1) &&
+	fail "QA-20: --global-commit-gate under git 2.53 exited 0:
+$out"
+echo "$out" | grep -q '^install: commit gate (git config): NOT WRITTEN: git version 2.53.0 is older than 2.54' && [ ! -e "$GC" ] ||
+	fail "QA-20: --global-commit-gate under git 2.53 must say NOT WRITTEN and write nothing:
+$out"
+echo "$out" | grep -q 'install: FAILED — .*--global-commit-gate wrote no git config hook' || fail "QA-20: the install did not FAIL naming the flag:
+$out"
+[ -x "$WORK/bin/buddy" ] || fail "QA-20: a refused flag must still install buddy"
+out=$(ginst --global-commit-gate 2>&1) || fail "QA-20: --global-commit-gate failed:
+$out"
+echo "$out" | grep -q "^install: commit gate (git config): wrote hook.buddy-commit-gate.command" && [ "$(gcgs status)" = ours ] ||
+	fail "QA-20: --global-commit-gate wrote no hook:
+$out"
+echo "$out" | tail -1 | grep -qx 'install: done' || fail "QA-20: no done line after the flag"
+
+# THE COUNT: how many times commit-gate actually ran on a real commit, through
+# a counting buddy in front of the one built above, in a repository with a
+# ledger. Exactly 1 wherever a buddy is found, never 0, and 2 only where the
+# stand-aside chooses the safe direction (a hooks.local ran between); 0 only
+# where no buddy is found at all (both hooks exit 0 then, as before D-246) and
+# where git itself refuses the commit. The stand-aside in .githooks/pre-commit
+# is a site that bypasses the gate, so each of its tests has a row that fails
+# without it.
+# CG_RC set makes the counted gate exit with it: the verdict rows.
+cat > "$G20/cb/buddy" <<EOF
+#!/bin/sh
+if [ "\${1:-}" = commit-gate ]; then
+	echo run >> "$G20/log"
+	[ -z "\${CG_RC:-}" ] || exit "\$CG_RC"
+fi
+exec "$WORK/bin/buddy" "\$@"
+EOF
+chmod +x "$G20/cb/buddy"
+# git alone in a directory of its own, so a buddy beside it cannot answer.
+mkdir -p "$G20/gitbin"
+ln -s "$RG" "$G20/gitbin/git"
+P20="$G20/gitbin:/usr/bin:/bin"
+if [ -n "$(PATH=$P20 command -v buddy 2>/dev/null || true)" ]; then
+	echo "check-install: QA-20's count NOT RUN (a buddy on $P20 would answer for the counting one)" >&2
+else
+	mkrepo() { # mkrepo <dir> <with core.hooksPath: 1 or empty>
+		rm -rf "$1"
+		genv "$RG" init -q "$1"
+		genv "$RG" -C "$1" config user.name t
+		genv "$RG" -C "$1" config user.email t@t
+		[ -z "$2" ] || genv "$RG" -C "$1" config core.hooksPath "$ROOT/.githooks"
+		(cd "$1" && genv "$WORK/bin/buddy" init >/dev/null 2>&1) || fail "QA-20: buddy init in $1 failed"
+	}
+	cnt() { # cnt <repo>: one commit, prints "<rc> <runs>"; Q20PATH overrides PATH
+		: > "$G20/log"
+		echo x >> "$1/f"
+		genv "$RG" -C "$1" add f
+		(cd "$1" && genv env PATH="${Q20PATH:-$G20/cb:$P20}" "$RG" commit -q -m c >/dev/null 2>&1) && r=0 || r=$?
+		printf '%s %s' "$r" "$(wc -l < "$G20/log" | tr -d ' ')"
+	}
+	row() { # row <label> <want> <repo>
+		got=$(cnt "$3")
+		[ "$got" = "$2" ] || fail "QA-20 count, $1: want '$2' (exit, commit-gate runs), got '$got'"
+	}
+	ours() { rm -f "$GC"; gcgs install >/dev/null 2>&1 || fail "QA-20: could not write the hook"; }
+	R=$G20/r
+	rm -f "$GC"; mkrepo "$R" 1; row "hooks path only (the control)" "0 1" "$R"
+	CG_RC=1; export CG_RC; row "hooks path only, the gate refusing (the control)" "1 1" "$R"; unset CG_RC
+	ours; row "config hook and hooks path" "0 1" "$R"
+	CG_RC=1; export CG_RC; row "config hook and hooks path, the gate refusing" "1 1" "$R"; unset CG_RC
+	mkrepo "$R" ""; row "config hook alone" "0 1" "$R"
+	CG_RC=1; export CG_RC; row "config hook alone, the gate refusing" "1 1" "$R"; unset CG_RC
+	# scripts/lib.sh's isolation (every done-check sources it): over a global
+	# config holding ours, the wrapper it names turns the hook off.
+	GC20=$(GIT_CONFIG_GLOBAL=$GC; export GIT_CONFIG_GLOBAL; isolate_user_git_hooks; printf '%s' "$GIT_CONFIG_GLOBAL")
+	case $GC20 in */buddy-test-gitconfig-*) ;; *) fail "QA-20: lib.sh's isolate_user_git_hooks named no wrapper: '$GC20'" ;; esac
+	row "config hook alone, under lib.sh's isolation" "0 0" "$R"; GC20=""
+	# And where no hook is, it changes nothing: GIT_CONFIG_GLOBAL stays the
+	# file it named, or stays unset (HOME's file holding no hook either).
+	cp "$GC" "$G20/withhook"; genv "$RG" config --global --remove-section hook.buddy-commit-gate
+	got=$(GIT_CONFIG_GLOBAL=$GC; export GIT_CONFIG_GLOBAL; isolate_user_git_hooks; printf '%s' "$GIT_CONFIG_GLOBAL")
+	[ "$got" = "$GC" ] || fail "QA-20: isolate_user_git_hooks changed GIT_CONFIG_GLOBAL with no hook configured: '$got'"
+	got=$(unset GIT_CONFIG_GLOBAL; HOME=$G20/home XDG_CONFIG_HOME=$G20/noxdg; export HOME XDG_CONFIG_HOME; isolate_user_git_hooks; printf '%s' "${GIT_CONFIG_GLOBAL-unset}")
+	[ "$got" = unset ] || fail "QA-20: isolate_user_git_hooks set GIT_CONFIG_GLOBAL with no hook configured: '$got'"
+	got=$(unset GIT_CONFIG_GLOBAL; HOME=$G20/home XDG_CONFIG_HOME=$G20/noxdg; export HOME XDG_CONFIG_HOME; cp "$G20/withhook" "$GC"; isolate_user_git_hooks; printf '%s' "${GIT_CONFIG_GLOBAL-unset}")
+	case $got in */buddy-test-gitconfig-*) ;; *) fail "QA-20: isolate_user_git_hooks did not wrap HOME's hook (the control): '$got'" ;; esac
+	# A hook only in XDG's file, beside a ~/.gitconfig without it (which
+	# --global alone would read), is wrapped too.
+	got=$(unset GIT_CONFIG_GLOBAL; HOME=$G20/home XDG_CONFIG_HOME=$G20/xdgh; export HOME XDG_CONFIG_HOME
+		mkdir -p "$G20/xdgh/git"; cp "$G20/withhook" "$G20/xdgh/git/config"; printf '[user]\n\tname = t\n' > "$GC"
+		isolate_user_git_hooks; printf '%s' "${GIT_CONFIG_GLOBAL-unset}")
+	rm -rf "$G20/xdgh"
+	case $got in */buddy-test-gitconfig-*) ;; *) fail "QA-20: isolate_user_git_hooks missed a hook in XDG's file beside ~/.gitconfig: '$got'" ;; esac
+	# A relative GIT_CONFIG_GLOBAL is the cwd's file, read through the wrapper
+	# from anywhere.
+	cp "$G20/withhook" "$GC"
+	got=$(cd "$G20" && GIT_CONFIG_GLOBAL=home/.gitconfig; export GIT_CONFIG_GLOBAL; isolate_user_git_hooks; cd / && git config --get hook.buddy-commit-gate.command || true)
+	[ "$got" = "$(sh scripts/global-commit-gate.sh cmd)" ] || fail "QA-20: a relative GIT_CONFIG_GLOBAL was lost through the wrapper: '$got'"
+	# A MERGE: git's pre-merge-commit sample execs the hook-directory
+	# pre-commit, for an event the config hook is not registered for, so the
+	# stand-aside must not read it as a commit (the Fable cross-check: 0 runs,
+	# and a refusing gate's merge landed).
+	mkrepo "$R" ""
+	ln -s "$ROOT/.githooks/pre-commit" "$R/.git/hooks/pre-commit"
+	printf '#!/bin/sh\n. git-sh-setup\ntest -x "$GIT_DIR/hooks/pre-commit" &&\n\texec "$GIT_DIR/hooks/pre-commit"\n:\n' > "$R/.git/hooks/pre-merge-commit"
+	chmod +x "$R/.git/hooks/pre-merge-commit"
+	# The side commit touches a file of its own: one identical to master's in
+	# parent, tree, message and author, made in the same second, IS master's
+	# (one sha), so the merge was "Already up to date", ran no hook and read
+	# 0 runs, flaking whichever row met a second boundary (measured). A row
+	# that exits 0 must also have made a merge commit (HEAD^2).
+	mg() { # mg <want> <label> [<gate exit>]: a --no-ff merge of a fresh side branch, counted
+		cnt "$R" >/dev/null
+		genv "$RG" -C "$R" checkout -q -b "side$$"
+		echo s >> "$R/s"; genv "$RG" -C "$R" add s
+		(cd "$R" && genv env PATH="$G20/cb:$P20" "$RG" commit -q -m s >/dev/null 2>&1) || fail "QA-20: the side commit failed"
+		genv "$RG" -C "$R" checkout -q -
+		cnt "$R" >/dev/null
+		: > "$G20/log"
+		(cd "$R" && genv env PATH="$G20/cb:$P20" CG_RC="${3:-}" "$RG" merge -q --no-ff -m m "side$$" >/dev/null 2>&1) && r=0 || r=$?
+		got="$r $(wc -l < "$G20/log" | tr -d ' ')"
+		[ "$r" -ne 0 ] || genv "$RG" -C "$R" rev-parse -q --verify HEAD^2 >/dev/null || fail "QA-20 count, $2: the merge exited 0 and made no merge commit"
+		[ "$r" -eq 0 ] || (cd "$R" && genv "$RG" merge --abort >/dev/null 2>&1) || true
+		genv "$RG" -C "$R" branch -q -D "side$$" >/dev/null 2>&1 || true
+		[ "$got" = "$1" ] || fail "QA-20 count, $2: want '$1' (exit, commit-gate runs), got '$got'"
+	}
+	unset CG_RC
+	rm -f "$GC"; mg "0 1" "a merge through pre-merge-commit, no config hook (the control)"
+	ours; mg "0 1" "a merge through pre-merge-commit beside the config hook"
+	mg "1 1" "a merge through pre-merge-commit beside the config hook, the gate refusing" 1
+	# git am through git's pre-applypatch sample, which execs this pre-commit
+	# too, under a caller's GIT_AUTHOR_DATE and no reflog action: every
+	# variable reads as a commit's, and only the parent (git am) says it is
+	# not one (the Codex code pass: 0 runs).
+	printf '#!/bin/sh\n. git-sh-setup\nprecommit="$(git rev-parse --git-path hooks/pre-commit)"\ntest -x "$precommit" && exec "$precommit" ${1+"$@"}\n:\n' > "$R/.git/hooks/pre-applypatch"
+	chmod +x "$R/.git/hooks/pre-applypatch"
+	cnt "$R" >/dev/null; rm -rf "$G20/am"
+	genv "$RG" -C "$R" format-patch -q -1 -o "$G20/am" >/dev/null && genv "$RG" -C "$R" reset -q --hard HEAD~1 || fail "QA-20: could not make the am fixture"
+	: > "$G20/log"
+	(cd "$R" && genv env -u GIT_REFLOG_ACTION PATH="$G20/cb:$P20" GIT_AUTHOR_DATE="@1700000000 +0000" "$RG" am -q "$G20/am"/0001-*.patch >/dev/null 2>&1) && r=0 || r=$?
+	[ "$r $(wc -l < "$G20/log" | tr -d ' ')" = "0 1" ] || fail "QA-20 count, git am through pre-applypatch beside the config hook, a caller's GIT_AUTHOR_DATE: want '0 1', got '$r $(wc -l < "$G20/log" | tr -d ' ')'"
+	# A hooks.local ran after the config hook judged the index, and may have
+	# staged more, so the gate runs again: twice, the safe direction.
+	mkrepo "$R" 1; mkdir -p "$R/.git/hooks.local"
+	printf '#!/bin/sh\nexit 0\n' > "$R/.git/hooks.local/pre-commit"; chmod +x "$R/.git/hooks.local/pre-commit"
+	row "config hook and hooks path, a hooks.local between" "0 2" "$R"
+	rm -rf "$R/.git/hooks.local"; row "config hook and hooks path, the hooks.local gone (the control)" "0 1" "$R"
+	mkrepo "$R" 1; genv "$RG" -C "$R" config hook.buddy-commit-gate.enabled false
+	row "config hook disabled in the repo, hooks path" "0 1" "$R"
+	mkrepo "$R" ""; genv "$RG" -C "$R" config hook.buddy-commit-gate.enabled false
+	row "config hook disabled in the repo, no hooks path (git's own off)" "0 0" "$R"
+	mkrepo "$R" 1; genv "$RG" -C "$R" config hook.buddy-commit-gate.command true
+	row "the repo's command overrides ours, hooks path" "0 1" "$R"
+	rm -f "$GC"; genv "$RG" config --global hook.buddy-commit-gate.command true
+	genv "$RG" config --global hook.buddy-commit-gate.event pre-commit
+	mkrepo "$R" 1; row "a foreign command under our name, hooks path" "0 1" "$R"
+	# An event with no command is fatal to every git command that loads hook
+	# config, `add` and `status` too (measured), so this row stages first.
+	rm -f "$GC"; : > "$G20/log"; echo z >> "$R/f"; genv "$RG" -C "$R" add f
+	genv "$RG" config --global hook.buddy-commit-gate.event pre-commit
+	(cd "$R" && genv env PATH="$G20/cb:$P20" "$RG" commit -q -m c >/dev/null 2>&1) && r=0 || r=$?
+	[ "$r $(wc -l < "$G20/log" | tr -d ' ')" = "128 0" ] || fail "QA-20 count, an event without a command: want '128 0' (git refuses), got '$r $(wc -l < "$G20/log" | tr -d ' ')'"
+	case $(gcgs status) in "foreign "*) ;; *) fail "QA-20: an event alone must read foreign (never ours to remove or complete): $(gcgs status)" ;; esac
+	ours; GC20=$G20/elsewhere; row "GIT_CONFIG_GLOBAL names another file" "0 1" "$R"; GC20=""
+	mkdir -p "$G20/home/bin"; cp "$G20/cb/buddy" "$G20/home/bin/buddy"
+	Q20PATH=$P20; row "buddy only in \$HOME/bin" "0 1" "$R"
+	rm -f "$G20/home/bin/buddy"
+	row "no buddy anywhere" "0 0" "$R"
+	rm -f "$GC"; row "no buddy anywhere, hooks path only (the control)" "0 0" "$R"; Q20PATH=""
+	# The committing git older than 2.54 never runs the config hook, so the
+	# hook must ask THAT git, $GIT_EXEC_PATH's: run here by hand with an exec
+	# path whose git knows no `hook list` while PATH's real one does.
+	ours; echo y >> "$R/f"; genv "$RG" -C "$R" add f
+	HK_RA=""; HK_AD="@0 +0000"; HK_SUB=commit
+	# As git commit runs it: GIT_AUTHOR_DATE set (HK_AD empty unsets it), no
+	# GIT_REFLOG_ACTION (HK_RA sets one, as git merge does), and a parent
+	# process reading `git commit` (HK_SUB names another subcommand): pc/git
+	# runs the hook as its child, never by exec, so it is the hook's $PPID.
+	mkdir -p "$G20/pc"
+	printf '#!/bin/sh\nsh "$ROOT/.githooks/pre-commit"\nrc=$?\nexit $rc\n' > "$G20/pc/git"; chmod +x "$G20/pc/git"
+	hk() { # hk <exec path or empty>: runs the hook once, prints "<rc> <runs>"
+		: > "$G20/log"
+		(cd "$R" && if [ -n "$1" ]; then genv env -u GIT_REFLOG_ACTION -u GIT_AUTHOR_DATE ${HK_RA:+GIT_REFLOG_ACTION="$HK_RA"} ${HK_AD:+GIT_AUTHOR_DATE="$HK_AD"} PATH="$G20/cb:$P20" GIT_EXEC_PATH="$1" ROOT="$ROOT" "$G20/pc/git" "$HK_SUB"; else genv env -u GIT_EXEC_PATH -u GIT_REFLOG_ACTION -u GIT_AUTHOR_DATE ${HK_AD:+GIT_AUTHOR_DATE="$HK_AD"} PATH="$G20/cb:$P20" ROOT="$ROOT" "$G20/pc/git" "$HK_SUB"; fi) >/dev/null 2>&1 && r=0 || r=$?
+		printf '%s %s' "$r" "$(wc -l < "$G20/log" | tr -d ' ')"
+	}
+	[ "$(hk "$G20/old")" = "0 1" ] || fail "QA-20 count, a committing git older than 2.54: want '0 1', got '$(hk "$G20/old")'"
+	[ "$(hk "$(genv "$RG" --exec-path)")" = "0 0" ] || fail "QA-20 count, the committing git 2.54 (the stand-aside's control): want '0 0', got '$(hk "$(genv "$RG" --exec-path)")'"
+	[ "$(hk "")" = "0 1" ] || fail "QA-20 count, the hook run with no GIT_EXEC_PATH: want '0 1', got '$(hk "")'"
+	HK_RA="merge x"
+	[ "$(hk "$(genv "$RG" --exec-path)")" = "0 1" ] || fail "QA-20 count, the committing git 2.54 under a reflog action (a merge's): want '0 1', got '$(hk "$(genv "$RG" --exec-path)")'"
+	HK_RA=""
+	HK_SUB=am
+	[ "$(hk "$(genv "$RG" --exec-path)")" = "0 1" ] || fail "QA-20 count, the committing git 2.54, every variable a commit's, the parent git am: want '0 1', got '$(hk "$(genv "$RG" --exec-path)")'"
+	HK_SUB=commit
+	# Neither variable: not git commit's event (a hook some other caller ran
+	# by hand), so the gate runs here; the author-date test's own row.
+	HK_AD=""
+	[ "$(hk "$(genv "$RG" --exec-path)")" = "0 1" ] || fail "QA-20 count, the committing git 2.54 with no GIT_AUTHOR_DATE: want '0 1', got '$(hk "$(genv "$RG" --exec-path)")'"
+	HK_AD="@0 +0000"
+fi
+
 # QA-17 (D-136, issue #79): the buddy install.sh built migrates an OLDER
 # ledger in another repository only as the binary the hook lines run
 # ($HOME/bin/buddy), and backs it up first; the same file run from a HOME
@@ -1927,4 +2279,7 @@ echo "  adds six and the browser pair, a stray argument, a preflight refusal and
 echo "  QA-19 --refresh-hooks: a differing wired copy refreshed (mode kept, one backup, no temp), current (a link to the checkout's too),"
 echo "  missing/unwired/custom/hard-linked skipped, unreadable wiring, symlink and directory refused, a failing self-test under the"
 echo "  wired interpreter and flags keeps the copy (each exit 1, FAILED then the block); the reader beside it; the ACTION NEEDED"
-echo "  records last, after a line counting them, none when nothing differs, one unforgeable record for a path with a line break)"
+echo "  records last, after a line counting them, none when nothing differs, one unforgeable record for a path with a line break;"
+echo "  QA-20 --global-commit-gate: a git older than 2.54 or unreadable writes nothing (2.54 and 3.0 the control), ours/partial/foreign judged,"
+echo "  install.sh unflagged writes no git config, flagged FAILS under 2.53 and writes under 2.54; commit-gate runs once per commit in"
+echo "  every hooks combination (disabled, overridden, foreign, elsewhere, \$HOME/bin, the committing git older), the uninstall exact)"

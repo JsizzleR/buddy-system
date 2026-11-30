@@ -2416,6 +2416,30 @@ Installing it in your repo is in the [README](../README.md#4-the-commit-gate-opt
 In the buddy-system checkout itself, `sh scripts/setup-clone.sh` sets
 `core.hooksPath` to `.githooks` and inits the ledger.
 
+**Every clone at once, on git 2.54 or later** (D-246): `sh scripts/install.sh
+--global-commit-gate` writes `hook.buddy-commit-gate.command` and
+`hook.buddy-commit-gate.event pre-commit` into the file `git config --global`
+names, so every repository's commit runs the gate with no per-clone step and
+nobody's hooks path taken (with no ledger it is the silent no-op it always is).
+An older git, or one whose version it cannot read, is reported (`NOT WRITTEN`)
+and nothing is written; a section of that name holding anything else is
+refused; either fails the install at the end. `buddy update` does not forward
+the flag. git runs the config hook first and a hooks-path `pre-commit` after
+it, so `.githooks/pre-commit` stands aside when the committing git
+(`$GIT_EXEC_PATH/git`) lists the hook enabled with exactly install's command
+and the event is a commit's (its parent process `git commit`, `GIT_AUTHOR_DATE`
+set, no `GIT_REFLOG_ACTION`: a merge through git's `pre-merge-commit` sample,
+or `git am` through `pre-applypatch`, runs it there), with no `hooks.local`
+run before it: the gate runs once. Where it is configured, the done-checks and Go tests turn it off for
+their fixtures (a `GIT_CONFIG_GLOBAL` that includes yours, then disables it);
+elsewhere they change nothing. A pre-commit you added README's line to runs it twice
+(the same verdict). `git config hook.buddy-commit-gate.enabled false` turns it
+off in one repository. `buddy uninstall` (not `--chat`) removes exactly those
+two values, by value, once `~/bin/buddy` is gone, and names anything else in
+the section. Never leave the event without its command: git then refuses
+`add`, `status` and `commit` in every repository (`git config --global
+--remove-section hook.buddy-commit-gate` clears it).
+
 The tool-call gate sees only the path a tool *declares*; a file written by a
 code generator, a shell redirect, or a formatter run across the tree reaches
 the index unasked. The commit boundary sees it, so once installed `git commit`
