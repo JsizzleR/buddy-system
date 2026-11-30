@@ -3,7 +3,7 @@
 #
 # HERMETIC: sh, git and the repo. The machine is never judged: every command
 # env-check.sh reads (uname, sw_vers, go, df, mdutil, ps, tmutil, pmset, du,
-# crontab, sysctl, buddy) is a STUB in a directory that is the whole PATH, beside
+# crontab, sysctl, buddy, claude, codex, and git's --version) is a STUB in a directory that is the whole PATH, beside
 # symlinks to the real awk, sed, grep, dirname, basename, cat, id, git and
 # cmp (/bin/sh is named absolutely). Each stub answers
 # from a scenario directory and appends its argv to a log. HOME is a fixture;
@@ -16,7 +16,7 @@
 #     worktree move, ...) and the fixture tree lists the same files as before.
 #     Control: a planted script that makes two such calls through the same
 #     stubs, which the same detector MUST report.
-#   - EVERY VERDICT ARM: a good machine is 18 PASS, exit 0, no fix line; a bad
+#   - EVERY VERDICT ARM: a good machine is 22 PASS, exit 0, no fix line; a bad
 #     one is FAIL (old Go, a full disk), WARN on every advice check, and exit
 #     1; a non-macOS box is CANNOT-ASSESS wherever the tool is missing, never
 #     PASS. A subfolder of an indexed volume is CANNOT-ASSESS, not PASS
@@ -30,6 +30,15 @@
 #     a NaN file, which a plain json.loads would read, is CANNOT-ASSESS; a
 #     Codex skill copy is WARN only when readable and different, and absence
 #     under a directory that cannot be searched is not proof.
+#   - THE GATE AND VERSION ROWS (QA-11; D-248, #163): gate-onfailure and
+#     gate-matcher read the fixture settings through gate-hook.py, the matcher
+#     judged against gate-hook.py's MATCHER (read here too, never spelled: a
+#     copy of the scripts whose MATCHER gains a name WARNs on the same file);
+#     claude-, git- and codex-version against scripts/measured-versions.tsv
+#     (read here, never spelled; a copy whose table moves flips the verdict):
+#     newer and older WARN, never FAIL, compared by number (2.1.40 is older
+#     than 2.1.328); `claude`/`codex` are called with --version and nothing
+#     else (a launch is logged and reported, with a planted one as control).
 #   - THE MEMORY ROWS (QA-10; D-209, #144): ram-sessions at its 2048 MB a
 #     session boundary, counted over the larger of 12 and the claude processes
 #     ps shows, CANNOT-ASSESS with no RAM size; user-mcp WARN only on a
@@ -58,6 +67,29 @@ for t in awk sed grep dirname basename cat id git cmp; do
 done
 PY=$(command -v python3) || fail "no python3 (the hermetic tier needs one)"
 
+# The table and the matcher the rows judge against, read from the repo, never
+# spelled here (D-248): a re-measure that moves a row, or a tool added to
+# gate-hook.py's MATCHER (#157), moves this check with it.
+MVT="$ROOT/scripts/measured-versions.tsv"
+mv_of() { awk -F'\t' -v n="$1" '$1 == n { print $2; exit }' "$MVT"; }
+MV_CLAUDE=$(mv_of claude); MV_CODEX=$(mv_of codex); MV_GIT=$(mv_of git)
+[ -n "$MV_CLAUDE" ] && [ -n "$MV_CODEX" ] && [ -n "$MV_GIT" ] || fail "no claude, codex and git rows in $MVT"
+ENTRY=$("$PY" -I -B "$ROOT/scripts/gate-hook.py" entry) || fail "gate-hook.py entry failed"
+GM=$("$PY" -I -c 'import json, sys; print(json.loads(sys.argv[1])["matcher"])' "$ENTRY")
+GM_LAST=${GM##*|}; GM_HEAD=${GM%|*}
+[ "$GM_HEAD" != "$GM" ] || fail "gate-hook.py's MATCHER $GM names one tool; QA-11's miss arm drops its last"
+GM_SHOW=$(printf '%s' "$GM" | sed 's/|/, /g')
+# gate_entry <matcher> <block|none> — README's entry under <matcher>, with or
+# without its onFailure key.
+gate_entry() {
+	"$PY" -I -c 'import json, sys
+e = json.loads(sys.argv[1])
+e["matcher"] = sys.argv[2]
+if sys.argv[3] != "block":
+    del e["hooks"][0]["onFailure"]
+print(json.dumps(e))' "$ENTRY" "$1" "$2"
+}
+
 HOMEFX="$WORK/home"; mkdir -p "$HOMEFX/Library/LaunchAgents" "$HOMEFX/.claude/projects" "$HOMEFX/bin"
 TMPFX="$WORK/tmp"; mkdir -p "$TMPFX/claude-$(id -u)"
 CO="$WORK/checkout"; mkrepo "$CO"
@@ -78,8 +110,14 @@ stub() {
 }
 # mkbin <dir> <tools...> — the stub set for a scenario; a tool left off the
 # list is missing on that machine.
+# Every set holds the git stub: it answers --version from the scenario
+# (git_version, a whole line; default the table's version) and hands every
+# other call to the real git, so git-version is the scenario's, not this
+# machine's.
 mkbin() {
 	d=$1; shift; mkdir -p "$d"
+	stub "$d" git 'if [ "$*" = --version ]; then if [ -f "$SC/git_version" ]; then cat "$SC/git_version"; else echo "git version '"$MV_GIT"'"; fi; exit 0; fi
+exec "'"$STD/git"'" "$@"'
 	for t in "$@"; do
 		case $t in
 		uname) stub "$d" uname 'cat "$SC/os"' ;;
@@ -91,6 +129,13 @@ case "$1 ${2:-}" in
 *) echo "stub go: unexpected $*" >&2; exit 1 ;;
 esac' ;;
 		python3) ln -s "$PY" "$d/python3" ;;
+		# claude and codex answer --version only (a whole line from the
+		# scenario, default the table's version); any other argv would start a
+		# session, and the launch detector below reports it.
+		claude) stub "$d" claude '[ "$*" = --version ] || { echo "stub claude: $* would start a session" >&2; exit 1; }
+if [ -f "$SC/claude_version" ]; then cat "$SC/claude_version"; else echo "'"$MV_CLAUDE"' (Claude Code)"; fi' ;;
+		codex) stub "$d" codex '[ "$*" = --version ] || { echo "stub codex: $* would start a session" >&2; exit 1; }
+if [ -f "$SC/codex_version" ]; then cat "$SC/codex_version"; else echo "codex-cli '"$MV_CODEX"'"; fi' ;;
 		# buddy answers `diagnose --codex-hooks` from the scenario when it
 		# has an answer (QA-8), else nothing. The real diagnose's output is
 		# check-install.sh QA-18's, over the binary install.sh built.
@@ -140,7 +185,8 @@ scenario() {
 	for kv in "$@"; do printf '%s\n' "${kv#*=}" > "$d/${kv%%=*}"; done
 }
 
-# run <bin> <scenario> [args...] — env-check under the fixture; output in
+# run <bin> <scenario> [args...] — env-check (FX_SCRIPT, default this
+# checkout's) under the fixture; output in
 # $out, status in $rc, the log cleared first.
 # Every run, not only the ones a case thinks of (Codex code pass: a write in
 # one verdict arm escapes a case that checks another), is held to: nothing
@@ -161,23 +207,27 @@ run() {
 		${FX_SUMMARIES+"CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES=$FX_SUMMARIES"} \
 		${FX_CODEMODE+"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=$FX_CODEMODE"} \
 		${FX_CODEX_HOME+"CODEX_HOME=$FX_CODEX_HOME"} \
-		${FX_HOME_UNSET+/usr/bin/env -u HOME} /bin/sh "$ROOT/scripts/env-check.sh" "$@" 2>&1) && rc=0 || rc=$?
+		${FX_HOME_UNSET+/usr/bin/env -u HOME} /bin/sh "${FX_SCRIPT:-$ROOT/scripts/env-check.sh}" "$@" 2>&1) && rc=0 || rc=$?
 	[ "$_before" = "$(snapshot)" ] || fail "a run ($*) wrote into the fixture:
 $out"
 	[ -z "$(mutations "$LOG")" ] || fail "a run ($*) made a mutating call: $(mutations "$LOG")"
 }
 
-# mutations <log> — every logged call that would change the machine.
+# mutations <log> — every logged call that would change the machine, and
+# every claude or codex call but `--version` (one that would start a session).
 mutations() {
-	grep -E '^(sysctl -w|sysctl [^ ]*=|go env -w|go env -u|mdutil -i|mdutil -E|mdutil -X|tmutil (add|remove)exclusion|pmset -c|pmset -a|pmset -b|killall|sudo|caffeinate|launchctl|crontab -[er]|git .*worktree (move|add|remove|prune))' "$1" || true
+	{
+		grep -E '^(sysctl -w|sysctl [^ ]*=|go env -w|go env -u|mdutil -i|mdutil -E|mdutil -X|tmutil (add|remove)exclusion|pmset -c|pmset -a|pmset -b|killall|sudo|caffeinate|launchctl|crontab -[er]|git .*worktree (move|add|remove|prune))' "$1"
+		grep -E '^(claude|codex) ' "$1" | grep -vxE '(claude|codex) --version'
+	} || true
 }
 # The control: a planted pair of mutating calls, through the same stubs, that
 # the detector MUST report, beside a read it must NOT.
-CTL="$WORK/ctl"; mkbin "$CTL" go mdutil sudo
+CTL="$WORK/ctl"; mkbin "$CTL" go mdutil sudo claude codex
 : > "$LOG"
-env PATH="$CTL:$STD" STUBLOG="$LOG" STUB_SCENARIO="$WORK/none" /bin/sh -c 'go env -w GOCACHE=/x >/dev/null 2>&1; sudo mdutil -i off / >/dev/null 2>&1; mdutil -s / >/dev/null 2>&1' || true
+env PATH="$CTL:$STD" STUBLOG="$LOG" STUB_SCENARIO="$WORK/none" /bin/sh -c 'go env -w GOCACHE=/x >/dev/null 2>&1; sudo mdutil -i off / >/dev/null 2>&1; mdutil -s / >/dev/null 2>&1; claude --version >/dev/null 2>&1; codex --version >/dev/null 2>&1; git --version >/dev/null 2>&1; claude -p hi >/dev/null 2>&1; codex exec x >/dev/null 2>&1' || true
 got=$(mutations "$LOG" | sed 's/ .*//' | tr '\n' ' ')
-[ "$got" = "go sudo " ] || fail "the mutation detector reported '$got' of its planted control, want 'go sudo ' — the gate is broken, not the script"
+[ "$got" = "go sudo claude codex " ] || fail "the mutation detector reported '$got' of its planted control, want 'go sudo claude codex ' — the gate is broken, not the script"
 
 # snapshot — the fixture tree's names and every regular file's checksum, so an
 # overwrite of an existing file shows as well as a new one (Codex code pass).
@@ -212,7 +262,7 @@ shape() {
 		END { print bad }'
 }
 
-ALL="uname sw_vers go python3 buddy df mdutil ps tmutil pmset du crontab sysctl sudo killall caffeinate launchctl"
+ALL="uname sw_vers go python3 buddy claude df mdutil ps tmutil pmset du crontab sysctl sudo killall caffeinate launchctl"
 
 # QA-1: a good machine: every check PASS, exit 0, nothing written, no fix line.
 BIN_A="$WORK/bin-a"; mkbin "$BIN_A" $ALL
@@ -228,25 +278,25 @@ printf '%s\n' "$GOODCJ" > "$CJ"
 printf '<plist><string>%s</string></plist>\n' 'go clean -cache' > "$HOMEFX/Library/LaunchAgents/com.example.trim.plist"
 : > "$TMPFX/claude-$(id -u)/one"
 SET="$HOMEFX/.claude/settings.json"
-GOODSET='{"env": {"CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES": "1"}}'
+GOODSET='{"env": {"CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES": "1"}, "hooks": {"PreToolUse": ['"$ENTRY"']}}'
 printf '%s\n' "$GOODSET" > "$SET"
 before=$(snapshot)
 run "$BIN_A" "$SC_A" --checkout "$CO"
 [ "$rc" -eq 0 ] || fail "QA-1: a good machine must exit 0 (rc=$rc):
 $out"
-[ "$(printf '%s\n' "$out" | grep -c '^\[PASS\]')" -eq 18 ] || fail "QA-1: want 18 PASS lines:
+[ "$(printf '%s\n' "$out" | grep -c '^\[PASS\]')" -eq 22 ] || fail "QA-1: want 22 PASS lines:
 $out"
 printf '%s\n' "$out" | grep -q 'fix:' && fail "QA-1: a PASS has a fix line:
 $out"
-printf '%s\n' "$out" | grep -qx 'env-check: 18 PASS, 0 WARN, 0 FAIL, 0 CANNOT-ASSESS\. A WARN is advice; only a FAIL exits non-zero\.' || fail "QA-1: the count line:
+printf '%s\n' "$out" | grep -qx 'env-check: 22 PASS, 0 WARN, 0 FAIL, 0 CANNOT-ASSESS\. A WARN is advice; only a FAIL exits non-zero\.' || fail "QA-1: the count line:
 $out"
-printf '%s\n' "$out" | grep -q '^env-check: not repeated here: hooks, gate entry, chat and handoff size (sh scripts/install.sh reports them); language servers (buddy init); harness compatibility (buddy diagnose)\.$' || fail "QA-1: the footer must name what install.sh, buddy init and buddy diagnose report:
+printf '%s\n' "$out" | grep -q '^env-check: not repeated here: hooks, the gate entry.s command and timeout, chat and handoff size (sh scripts/install.sh reports them); language servers (buddy init); harness compatibility (buddy diagnose)\.$' || fail "QA-1: the footer must name what install.sh, buddy init and buddy diagnose report:
 $out"
 [ -z "$(mutations "$LOG")" ] || fail "QA-1: a mutating call was made: $(mutations "$LOG")"
 [ "$before" = "$(snapshot)" ] || fail "QA-1: the run wrote into the fixture"
 # The stubs were reached (the control that the scenario drove the verdicts):
 # each read-only command appears in the log at least once.
-for t in uname go df mdutil ps tmutil pmset du sysctl; do
+for t in uname go df mdutil ps tmutil pmset du sysctl claude git; do
 	grep -q "^$t " "$LOG" || fail "QA-1: $t was never called; the PASS lines came from somewhere else"
 done
 
@@ -295,15 +345,15 @@ $out"
 # WARNs; the checkout is its own indexed volume (the sudo mdutil fix); exit
 # 1; one fix line under each; still nothing written and nothing mutated.
 BIN_B="$WORK/bin-b"; mkbin "$BIN_B" uname sw_vers go df mdutil ps tmutil pmset du crontab sudo killall caffeinate launchctl
-BIN_B3="$WORK/bin-b3"; mkbin "$BIN_B3" uname sw_vers go python3 df mdutil ps tmutil pmset du crontab sysctl sudo killall caffeinate launchctl
+BIN_B3="$WORK/bin-b3"; mkbin "$BIN_B3" uname sw_vers go python3 df mdutil ps tmutil pmset du crontab sysctl claude sudo killall caffeinate launchctl
 SC_B="$WORK/sc-b"
 scenario "$SC_B" os=Darwin go_version=1.25.3 gocache="$HOMEFX/Library/Caches/go-build" df_avail=1048576 df_used=99 \
 	mdutil=on fseventsd="2097152  3.0" tm_dest=yes tm_excluded=Included pm_sleep=10 du_kb=6291456 \
-	memsize=25769803776 claude_n=15
+	memsize=25769803776 claude_n=15 claude_version='99.0.0 (Claude Code)' git_version='git version 99.1.0'
 printf '%s\n' '{"mcpServers": {"pw": {"command": "npx", "args": ["-y", "x"]}, "fs": {"type": "stdio", "command": "node"}, "docs": {"type": "http", "url": "https://example.invalid/mcp"}}}' > "$CJ"
 rm -f "$HOMEFX/Library/LaunchAgents/com.example.trim.plist"
 git -C "$CO" worktree add -q "$TMPFX/wt-under-tmp" HEAD
-printf '{"sandbox": {"enabled": true}, "env": {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1"}}\n' > "$SET"
+printf '{"sandbox": {"enabled": true}, "env": {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1"}, "hooks": {"PreToolUse": [%s]}}\n' "$(gate_entry "$GM_HEAD" none)" > "$SET"
 mkdir -p "$HOMEFX/.agents/skills/buddy"
 sed 's/Claude Code/Codex/g; s/CLAUDE\.md/AGENTS.md/g' "$ROOT/skills/buddy/SKILL.md" > "$HOMEFX/.agents/skills/buddy/SKILL.md"
 before=$(snapshot)
@@ -327,7 +377,11 @@ WARN sandbox
 WARN summaries
 WARN code-mode
 WARN user-mcp
-WARN codex-skill-copy'
+WARN codex-skill-copy
+WARN gate-onfailure
+WARN gate-matcher
+WARN claude-version
+WARN git-version'
 [ "$(verdicts "$out")" = "$want" ] || fail "QA-3: verdicts:
 $(verdicts "$out")
 want:
@@ -367,7 +421,7 @@ printf '%s\n' "$out" | grep -q 'python3 MISSING' || fail "QA-4: the WARN names p
 # ...and with no python3 to run gate-hook.py's decode, a settings file that
 # exists is not read some other way: both settings rows CANNOT-ASSESS
 # (QA-3, the same file with python3, is the control: WARN on both).
-for r in sandbox summaries code-mode user-mcp; do
+for r in sandbox summaries code-mode user-mcp gate-onfailure gate-matcher; do
 	verdicts "$out" | grep -qx "CANNOT-ASSESS $r" || fail "QA-4: no python3 must leave $r CANNOT-ASSESS:
 $out"
 done
@@ -402,7 +456,11 @@ PASS sandbox
 PASS summaries
 PASS code-mode
 PASS user-mcp
-PASS codex-skill-copy'
+PASS codex-skill-copy
+PASS gate-onfailure
+PASS gate-matcher
+CANNOT-ASSESS claude-version
+PASS git-version'
 [ "$(verdicts "$out")" = "$want" ] || fail "QA-5: verdicts:
 $(verdicts "$out")
 want:
@@ -429,7 +487,8 @@ run "$BIN_A" "$SC_D" --checkout "$WORK/missing"
 [ "$rc" -eq 0 ] || fail "QA-7: CANNOT-ASSESS must not fail the run (rc=$rc):
 $out"
 for v in 'CANNOT-ASSESS checkout-spotlight' 'CANNOT-ASSESS worktrees-tmp' 'CANNOT-ASSESS scratch' 'WARN go-cache-trim' \
-	'CANNOT-ASSESS sandbox' 'CANNOT-ASSESS summaries' 'CANNOT-ASSESS code-mode' 'CANNOT-ASSESS user-mcp' 'CANNOT-ASSESS codex-skill-copy'; do
+	'CANNOT-ASSESS sandbox' 'CANNOT-ASSESS summaries' 'CANNOT-ASSESS code-mode' 'CANNOT-ASSESS user-mcp' 'CANNOT-ASSESS codex-skill-copy' \
+	'CANNOT-ASSESS gate-onfailure' 'CANNOT-ASSESS gate-matcher'; do
 	verdicts "$out" | grep -qx "$v" || fail "QA-7: want '$v' when the read fails:
 $out"
 done
@@ -451,9 +510,9 @@ grep -q '^go version' "$LOG" || fail "QA-7: go version was not reached"
 run "$BIN_A" "$SC_A" --checkout "$CO" --list
 [ "$rc" -eq 0 ] || fail "QA-6: --list rc=$rc"
 [ ! -s "$LOG" ] || fail "QA-6: --list ran a command: $(cat "$LOG")"
-[ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" -eq 19 ] || fail "QA-6: --list must name the 19 checks:
+[ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" -eq 24 ] || fail "QA-6: --list must name the 24 checks:
 $out"
-for c in platform toolchain path-bin disk-free go-cache-spotlight checkout-spotlight fseventsd ram-sessions go-cache-trim time-machine ac-sleep worktrees-tmp scratch sandbox summaries code-mode user-mcp codex-skill-copy codex-gate; do
+for c in platform toolchain path-bin disk-free go-cache-spotlight checkout-spotlight fseventsd ram-sessions go-cache-trim time-machine ac-sleep worktrees-tmp scratch sandbox summaries code-mode user-mcp codex-skill-copy gate-onfailure gate-matcher claude-version git-version codex-version codex-gate; do
 	printf '%s\n' "$out" | grep -q "^$c " || fail "QA-6: --list does not name $c"
 done
 run "$BIN_A" "$SC_A" --checkout "$CO" --help
@@ -753,7 +812,7 @@ $r"
 fi
 chmod 755 "$AG"; rm -rf "$HOMEFX/.agents"
 FX_HOME=; run "$BIN_A" "$SC_A" --checkout "$CO"; unset FX_HOME
-for r in sandbox summaries code-mode user-mcp codex-skill-copy; do
+for r in sandbox summaries code-mode user-mcp codex-skill-copy gate-onfailure gate-matcher; do
 	verdicts "$out" | grep -qx "CANNOT-ASSESS $r" || fail "QA-9: an empty HOME must leave $r CANNOT-ASSESS:
 $out"
 done
@@ -762,7 +821,7 @@ $(row codex-skill-copy)"
 # HOME not set at all: every row still prints (set -u aborted the script at
 # the first $HOME before), the HOME-rooted ones CANNOT-ASSESS, scratch too.
 FX_HOME_UNSET=1; run "$BIN_A" "$SC_A" --checkout "$CO"; unset FX_HOME_UNSET
-for r in sandbox summaries code-mode user-mcp codex-skill-copy scratch; do
+for r in sandbox summaries code-mode user-mcp codex-skill-copy gate-onfailure gate-matcher scratch; do
 	verdicts "$out" | grep -qx "CANNOT-ASSESS $r" || fail "QA-9: an unset HOME must leave $r CANNOT-ASSESS:
 $out"
 done
@@ -862,6 +921,203 @@ row user-mcp | grep -q '^\[PASS\] *user-mcp *no .*\.claude\.json: no user-scope 
 $(row user-mcp)"
 cj "$GOODCJ"
 
+# QA-11 (D-248, #163): the gate and version rows, arm by arm, each beside the
+# control that proves it could fire. QA-1 (README's entry, the table's own
+# versions: all four PASS) is the control for every WARN here.
+qa11_ok() { [ "$rc" -eq 0 ] && [ -z "$(shape "$out")" ] || fail "QA-11: $1 (rc=$rc) shape:$(shape "$out")
+$out"; }
+# gate-onfailure. README's entry without its onFailure key WARNs naming the
+# count and the hand fix; README's entry split in two, one half without the
+# key, is 1 of 2 (and its matchers' union still covers MATCHER: PASS).
+set9 '{"hooks": {"PreToolUse": ['"$(gate_entry "$GM" none)"']}}'
+run "$BIN_A" "$SC_A" --checkout "$CO"
+r=$(row gate-onfailure)
+printf '%s\n' "$r" | grep -q '^\[WARN\] *gate-onfailure *1 of 1 PreToolUse gate hook(s) in .*settings.json lack "onFailure": "block": a gate that times out or whose shell cannot start lets the tool call through (D-107)' || fail "QA-11: README's command without onFailure must WARN:
+$r"
+printf '%s\n' "$r" | grep -q 'fix: add "onFailure": "block" to each such hook object in .*by hand (no sudo; reversible: remove the key); --wire-hooks appends lines, never a key to one' || fail "QA-11: the onFailure fix line:
+$r"
+row gate-matcher | grep -q '^\[PASS\] *gate-matcher' || fail "QA-11: a missing onFailure is not a matcher fault:
+$(row gate-matcher)"
+qa11_ok "an onFailure WARN"
+set9 '{"hooks": {"PreToolUse": ['"$(gate_entry "$GM_HEAD" block)"', '"$(gate_entry "$GM_LAST" none)"']}}'
+run "$BIN_A" "$SC_A" --checkout "$CO"
+row gate-onfailure | grep -q '^\[WARN\] *gate-onfailure *1 of 2 PreToolUse gate hook(s)' || fail "QA-11: one of two gate hooks without onFailure is 1 of 2:
+$(row gate-onfailure)"
+row gate-matcher | grep -qF "name every tool README's entry gates: $GM_SHOW (scripts/gate-hook.py's MATCHER)" || fail "QA-11: README's matcher split over two entries covers MATCHER:
+$(row gate-matcher)"
+# No gate hook at all, in a file or with no file: a WARN pointing at
+# --wire-hooks, and the matcher CANNOT-ASSESS (nothing to judge), never PASS.
+for s in '{"env": {}}' '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo buddy-gate"}]}]}}' absent; do
+	if [ "$s" = absent ]; then rm -f "$SET"; else set9 "$s"; fi
+	run "$BIN_A" "$SC_A" --checkout "$CO"
+	row gate-onfailure | grep -q '^\[WARN\] *gate-onfailure *no PreToolUse buddy gate hook in .*settings.json (user layer only; a project.s settings are not read)' || fail "QA-11: $s holds no gate hook, a WARN:
+$(row gate-onfailure)"
+	row gate-onfailure | grep -q 'fix: sh scripts/install.sh --wire-hooks appends README.s entry' || fail "QA-11: the no-gate fix names --wire-hooks:
+$(row gate-onfailure)"
+	row gate-matcher | grep -q '^\[CANNOT-ASSESS\] *gate-matcher *no gate hook in .*, so no matcher to judge' || fail "QA-11: with no gate hook the matcher is CANNOT-ASSESS:
+$(row gate-matcher)"
+	qa11_ok "no gate hook ($s)"
+done
+# gate-matcher. MATCHER less its last name WARNs naming exactly that name and
+# the full MATCHER in the fix; `*` selects every tool (PASS); a regular
+# expression is not judged (CANNOT-ASSESS, never PASS), unless exact lists
+# beside it already cover MATCHER.
+set9 '{"hooks": {"PreToolUse": ['"$(gate_entry "$GM_HEAD" block)"']}}'
+run "$BIN_A" "$SC_A" --checkout "$CO"
+r=$(row gate-matcher)
+printf '%s\n' "$r" | grep -qF "[WARN]          gate-matcher        the gate's matchers in $SET miss $GM_LAST, which README's entry gates ($GM_SHOW, scripts/gate-hook.py's MATCHER): a call of that tool never reaches buddy gate" || fail "QA-11: a matcher short of $GM_LAST must WARN naming it:
+$r"
+printf '%s\n' "$r" | grep -qF "fix: set the gate entry's matcher in $SET to \"$GM\" by hand" || fail "QA-11: the matcher fix names MATCHER:
+$r"
+row gate-onfailure | grep -q '^\[PASS\] *gate-onfailure' || fail "QA-11: the short matcher's hook carries onFailure (PASS):
+$(row gate-onfailure)"
+qa11_ok "a matcher WARN"
+set9 '{"hooks": {"PreToolUse": ['"$(gate_entry '*' block)"']}}'
+run "$BIN_A" "$SC_A" --checkout "$CO"
+row gate-matcher | grep -q '^\[PASS\] *gate-matcher *a gate matcher in .* selects every tool' || fail "QA-11: * must PASS:
+$(row gate-matcher)"
+set9 '{"hooks": {"PreToolUse": ['"$(gate_entry '.*' block)"']}}'
+run "$BIN_A" "$SC_A" --checkout "$CO"
+row gate-matcher | grep -q '^\[CANNOT-ASSESS\] *gate-matcher *a gate matcher in .* is not an exact list' || fail "QA-11: a regex matcher must be CANNOT-ASSESS:
+$(row gate-matcher)"
+qa11_ok "a regex matcher"
+# A matcher that is not a string (MATCHER's names as a JSON array) is no exact
+# list either: CANNOT-ASSESS, worded as such, never PASS.
+set9 "$("$PY" -I -c 'import json, sys
+e = json.loads(sys.argv[1]); e["matcher"] = sys.argv[2].split("|")
+print(json.dumps({"hooks": {"PreToolUse": [e]}}))' "$ENTRY" "$GM")"
+run "$BIN_A" "$SC_A" --checkout "$CO"
+row gate-matcher | grep -q '^\[CANNOT-ASSESS\] *gate-matcher *a gate matcher in .* is not an exact list (a regular expression, or not a string)' || fail "QA-11: an array matcher must be CANNOT-ASSESS:
+$(row gate-matcher)"
+# An explicit "matcher": null is not an absent matcher (Codex code pass: it
+# read as every tool, PASS); the absent one, every tool, is its control.
+for m in null absent; do
+	set9 "$("$PY" -I -c 'import json, sys
+e = json.loads(sys.argv[1])
+if sys.argv[2] == "null":
+    e["matcher"] = None
+else:
+    del e["matcher"]
+print(json.dumps({"hooks": {"PreToolUse": [e]}}))' "$ENTRY" "$m")"
+	run "$BIN_A" "$SC_A" --checkout "$CO"
+	case $m in
+	null) row gate-matcher | grep -q '^\[CANNOT-ASSESS\] *gate-matcher *a gate matcher in .* is not an exact list' || fail "QA-11: a null matcher must be CANNOT-ASSESS, never every tool:
+$(row gate-matcher)" ;;
+	*) row gate-matcher | grep -q '^\[PASS\] *gate-matcher *a gate matcher in .* selects every tool' || fail "QA-11: an absent matcher selects every tool (the control):
+$(row gate-matcher)" ;;
+	esac
+done
+set9 '{"hooks": {"PreToolUse": ['"$(gate_entry '.*' block)"', '"$(gate_entry "$GM" block)"']}}'
+run "$BIN_A" "$SC_A" --checkout "$CO"
+row gate-matcher | grep -q '^\[PASS\] *gate-matcher *the gate.s matchers in .* name every tool' || fail "QA-11: exact lists covering MATCHER beside a regex PASS:
+$(row gate-matcher)"
+# The row reads MATCHER, never a copy: a private copy of the scripts whose
+# MATCHER gains one name WARNs on the file QA-1 PASSes, naming that name.
+ALT="$WORK/alt/scripts"; mkdir -p "$ALT"
+cp "$ROOT/scripts/env-check.sh" "$ROOT/scripts/codex-gate-row.sh" "$ROOT/scripts/measured-versions.tsv" "$ALT/"
+sed 's/^MATCHER = "\(.*\)"$/MATCHER = "\1|Zzqtool"/' "$ROOT/scripts/gate-hook.py" > "$ALT/gate-hook.py"
+grep -q '^MATCHER = ".*|Zzqtool"$' "$ALT/gate-hook.py" || fail "QA-11: could not plant a MATCHER name in the copy"
+printf '%s\n' "$GOODSET" > "$SET"
+FX_SCRIPT="$ALT/env-check.sh"; run "$BIN_A" "$SC_A" --checkout "$CO"; unset FX_SCRIPT
+row gate-matcher | grep -q "^\[WARN\] *gate-matcher *the gate's matchers in .* miss Zzqtool, which" || fail "QA-11: a name added to MATCHER must WARN on the old matcher:
+$(row gate-matcher)"
+# claude-version and git-version: newer WARNs "not re-measured, not broken"
+# and never FAILs (exit 0); older WARNs; compared by number, so 2.1.40 is
+# older than 2.1.328 where a string compare says newer; an Apple git suffix
+# and a fourth part parse; output with no version is CANNOT-ASSESS.
+SC_V="$WORK/sc-v"; cp -R "$SC_A" "$SC_V"
+mvbump() { printf '%s' "$1" | awk -F. '{ $NF = $NF + 1; print }' OFS=.; }
+# By number, not by string: with the table's last part over 9, <prefix>.9
+# sorts after it as a string and is older by number (2.1.9 against 2.1.328).
+NUMCASE="|"
+_last=${MV_CLAUDE##*.}
+[ "$_last" -gt 9 ] && NUMCASE="${MV_CLAUDE%.*}.9 (Claude Code)|WARN|${MV_CLAUDE%.*}.9 is older than $MV_CLAUDE"
+for c in "$(mvbump "$MV_CLAUDE") (Claude Code)|WARN|is newer than $MV_CLAUDE, the version the wiring was last measured on (D-[0-9]*): not re-measured, not broken" \
+	"$MV_CLAUDE.1 (Claude Code)|WARN|is newer than $MV_CLAUDE" \
+	"0.0.1 (Claude Code)|WARN|is older than $MV_CLAUDE, the version the wiring was last measured on" \
+	"$NUMCASE" \
+	"Claude Code (no version)|CANNOT-ASSESS|claude --version gave no version" \
+	"Warning: settings migrated from $MV_CLAUDE
+$(mvbump "$MV_CLAUDE") (Claude Code)|WARN|$(mvbump "$MV_CLAUDE") is newer than $MV_CLAUDE" \
+	"$MV_CLAUDE (Claude Code)
+$(mvbump "$MV_CLAUDE") (Claude Code)|CANNOT-ASSESS|claude --version gave no version of the shape N.N.N (Claude Code), on exactly one line" \
+	"$MV_CLAUDE-beta.1 (Claude Code)|CANNOT-ASSESS|claude --version gave no version"; do
+	line=${c%%|*}; rest=${c#*|}; want=${rest%%|*}; pat=${rest#*|}
+	[ -n "$line" ] || continue
+	printf '%s\n' "$line" > "$SC_V/claude_version"
+	run "$BIN_A" "$SC_V" --checkout "$CO"
+	row claude-version | grep -q "^\[$want\] *claude-version *.*$pat" || fail "QA-11: claude --version '$line' must be $want ($pat):
+$(row claude-version)"
+	qa11_ok "claude --version '$line'"
+done
+row claude-version | grep -q 'fix: claude --version by hand' || fail "QA-11: the no-version fix"
+printf '%s (Claude Code)\n' "$(mvbump "$MV_CLAUDE")" > "$SC_V/claude_version"
+run "$BIN_A" "$SC_V" --checkout "$CO"
+row claude-version | grep -q "fix: nothing to apply on this machine: read claude.s release notes after $MV_CLAUDE for hook, tool and permission changes; a re-measure updates scripts/measured-versions.tsv" || fail "QA-11: the newer fix line:
+$(row claude-version)"
+rm -f "$SC_V/claude_version"
+printf 'git version %s (Apple Git-157)\n' "$MV_GIT" > "$SC_V/git_version"
+run "$BIN_A" "$SC_V" --checkout "$CO"
+row git-version | grep -q "^\[PASS\] *git-version *git $MV_GIT, the version the wiring was last measured on" || fail "QA-11: an Apple git of the measured version must PASS:
+$(row git-version)"
+printf 'git version %s-rc1\n' "$MV_GIT" > "$SC_V/git_version"
+run "$BIN_A" "$SC_V" --checkout "$CO"
+row git-version | grep -q '^\[CANNOT-ASSESS\] *git-version *git --version gave no version of the shape' || fail "QA-11: a git release candidate of the measured version is no PASS:
+$(row git-version)"
+qa11_ok "a git rc"
+printf 'git version %s\n' "$(mvbump "$MV_GIT")" > "$SC_V/git_version"
+run "$BIN_A" "$SC_V" --checkout "$CO"
+row git-version | grep -q "^\[WARN\] *git-version *git $(mvbump "$MV_GIT") is newer than $MV_GIT.*not re-measured, not broken" || fail "QA-11: a newer git must WARN:
+$(row git-version)"
+qa11_ok "a newer git"
+grep -qx 'git --version' "$LOG" || fail "QA-11: git's version did not come from git --version: $(cat "$LOG")"
+[ "$(grep -c '^git --version$' "$LOG")" -eq 1 ] || fail "QA-11: git --version must be read once (the toolchain row's read): $(grep -c '^git --version$' "$LOG")"
+rm -f "$SC_V/git_version"
+# The rows read the table, never a copy: in the private copy, the claude row
+# moved to a newer version turns QA-1's PASS into an older WARN, and the row
+# removed is CANNOT-ASSESS naming the table, never PASS.
+awk -F'\t' -v OFS='\t' -v v="$(mvbump "$MV_CLAUDE")" '$1 == "claude" { $2 = v } { print }' "$MVT" > "$ALT/measured-versions.tsv"
+FX_SCRIPT="$ALT/env-check.sh"; run "$BIN_A" "$SC_A" --checkout "$CO"; unset FX_SCRIPT
+row claude-version | grep -q "^\[WARN\] *claude-version *claude $MV_CLAUDE is older than $(mvbump "$MV_CLAUDE")" || fail "QA-11: a moved table row must move the verdict:
+$(row claude-version)"
+# A row with no record is no row either (Codex code pass: it PASSed with "()").
+awk -F'\t' -v OFS='\t' '$1 == "claude" { print $1, $2; next } { print }' "$MVT" > "$ALT/measured-versions.tsv"
+FX_SCRIPT="$ALT/env-check.sh"; run "$BIN_A" "$SC_A" --checkout "$CO"; unset FX_SCRIPT
+row claude-version | grep -q "^\[CANNOT-ASSESS\] *claude-version *claude $MV_CLAUDE: no measured version for claude in" || fail "QA-11: a table row with no record must be CANNOT-ASSESS:
+$(row claude-version)"
+grep -v '^claude	' "$MVT" > "$ALT/measured-versions.tsv"
+FX_SCRIPT="$ALT/env-check.sh"; run "$BIN_A" "$SC_A" --checkout "$CO"; unset FX_SCRIPT
+row claude-version | grep -q "^\[CANNOT-ASSESS\] *claude-version *claude $MV_CLAUDE: no measured version for claude in $ALT/measured-versions.tsv" || fail "QA-11: no table row must be CANNOT-ASSESS:
+$(row claude-version)"
+qa11_ok "no table row"
+# codex-version: no row without codex on PATH and no Codex directory (QA-1);
+# the table's version PASSes, a newer one WARNs; a Codex directory with no
+# codex on PATH is CANNOT-ASSESS. claude and codex were asked --version and
+# nothing else (run's launch detector holds every run to it).
+printf '%s\n' "$(verdicts "$out")" | grep -q ' codex-version$' && fail "QA-11: no codex and no Codex directory must print no codex-version row:
+$out"
+BIN_X="$WORK/bin-x"; mkbin "$BIN_X" $ALL codex
+run "$BIN_X" "$SC_A" --checkout "$CO"
+row codex-version | grep -q "^\[PASS\] *codex-version *codex $MV_CODEX, the version the wiring was last measured on" || fail "QA-11: codex at the table's version must PASS:
+$(row codex-version)"
+grep -qx 'codex --version' "$LOG" || fail "QA-11: codex's version did not come from codex --version"
+printf 'codex-cli %s\n' "$(mvbump "$MV_CODEX")" > "$SC_V/codex_version"
+run "$BIN_X" "$SC_V" --checkout "$CO"
+row codex-version | grep -q "^\[WARN\] *codex-version *codex $(mvbump "$MV_CODEX") is newer than $MV_CODEX.*not re-measured, not broken" || fail "QA-11: a newer codex must WARN:
+$(row codex-version)"
+qa11_ok "a newer codex"
+printf 'codex-cli %s-alpha.2\n' "$MV_CODEX" > "$SC_V/codex_version"
+run "$BIN_X" "$SC_V" --checkout "$CO"
+row codex-version | grep -q '^\[CANNOT-ASSESS\] *codex-version *codex --version gave no version of the shape codex-cli N.N.N' || fail "QA-11: a prerelease of the measured codex is no PASS (Codex code pass):
+$(row codex-version)"
+qa11_ok "a codex prerelease"
+rm -f "$SC_V/codex_version"
+mkdir -p "$HOMEFX/.codex"
+run "$BIN_A" "$SC_A" --checkout "$CO"
+row codex-version | grep -q '^\[CANNOT-ASSESS\] *codex-version *.*\.codex exists but no codex is on this PATH' || fail "QA-11: a Codex directory without codex must be CANNOT-ASSESS:
+$(row codex-version)"
+rm -rf "$HOMEFX/.codex"
+
 # Python is passed with -c, never a heredoc: macOS /bin/sh writes a heredoc to
 # a temporary file (Codex code pass). Control: the same pattern finds one.
 heredoc() { grep -n '<<' "$1" | grep -v '^[0-9]*:[[:space:]]*#' || true; }
@@ -869,4 +1125,4 @@ printf 'x=$(python3 - <<%sPY%s\n' "'" "'" > "$WORK/heredoc-ctl"
 [ -n "$(heredoc "$WORK/heredoc-ctl")" ] || fail "QA-9: the heredoc detector missed its planted control"
 [ -z "$(heredoc "$ROOT/scripts/env-check.sh")" ] || fail "QA-9: env-check.sh holds a heredoc (a temporary file under macOS sh): $(heredoc "$ROOT/scripts/env-check.sh")"
 
-echo "check-env-check: GREEN (QA-1 good machine 18 PASS + stubs reached, QA-1b a different buddy on PATH WARN naming both + a link to the installed one PASS, QA-2 indexed subfolder CANNOT-ASSESS + .noindex PASS + CPU WARN, QA-3 bad machine 2 FAIL 15 WARN exit 1 + fix shapes, QA-4 PATH advice + python3 WARN + settings rows CANNOT-ASSESS without it, QA-5 non-macOS CANNOT-ASSESS never PASS, QA-7 failed reads CANNOT-ASSESS + comment/env-only trim not scheduled + go held to the installed toolchain, QA-6 --list runs nothing + --help + refusals, QA-8 the Codex row: none without ~/.codex, NOT WIRED, wired via diagnose, findings, refusal, unreadable, config.toml hooks, QA-9 sandbox WARN with and without the wait-check clause + summaries and code-mode PASS/WARN/CANNOT-ASSESS by env and settings + codex-skill-copy PASS/WARN/CANNOT-ASSESS, through gate-hook.py's decode (NaN, depth) + glob in CODEX_HOME + unset HOME + unresolvable symlink + newline in a path + no heredoc, QA-10 ram-sessions at its 2048 MB boundary over max(12, running) + CANNOT-ASSESS without a RAM size, user-mcp WARN only on a user-scope command, PASS on remote and local scope, CANNOT-ASSESS unread; every run: no write (names + contents), no mutating call; planted mutation and overwrite controls)"
+echo "check-env-check: GREEN (QA-1 good machine 22 PASS + stubs reached, QA-1b a different buddy on PATH WARN naming both + a link to the installed one PASS, QA-2 indexed subfolder CANNOT-ASSESS + .noindex PASS + CPU WARN, QA-3 bad machine 2 FAIL 19 WARN exit 1 + fix shapes, QA-4 PATH advice + python3 WARN + settings rows CANNOT-ASSESS without it, QA-5 non-macOS CANNOT-ASSESS never PASS, QA-7 failed reads CANNOT-ASSESS + comment/env-only trim not scheduled + go held to the installed toolchain, QA-6 --list runs nothing + --help + refusals, QA-8 the Codex row: none without ~/.codex, NOT WIRED, wired via diagnose, findings, refusal, unreadable, config.toml hooks, QA-9 sandbox WARN with and without the wait-check clause + summaries and code-mode PASS/WARN/CANNOT-ASSESS by env and settings + codex-skill-copy PASS/WARN/CANNOT-ASSESS, through gate-hook.py's decode (NaN, depth) + glob in CODEX_HOME + unset HOME + unresolvable symlink + newline in a path + no heredoc, QA-10 ram-sessions at its 2048 MB boundary over max(12, running) + CANNOT-ASSESS without a RAM size, user-mcp WARN only on a user-scope command, PASS on remote and local scope, CANNOT-ASSESS unread, QA-11 gate-onfailure WARN counted N of M + no gate WARN, gate-matcher against MATCHER (a short one WARN naming the name, *, regex CANNOT-ASSESS, a MATCHER grown in a copy), claude/git/codex newer and older WARN by number never FAIL, no version or no table row CANNOT-ASSESS, a moved table row; every run: no write (names + contents), no mutating call, claude and codex asked --version only; planted mutation, launch and overwrite controls)"

@@ -1061,17 +1061,17 @@ ledger row entered through the CLI (D-006).
     112's "the skill states the default as that day's". Do not propose putting model ids or
     the operator's defaults back into a shipped skill, or one skill again. A third skill,
     `skills/buddy-lead/SKILL.md`, leads a FIRST-TIME user (D-121): it asks before anything
-    happens, routes each answer to the text that already serves it (AGENT-SETUP, the two
-    skills, USAGE, the fleet-conventions example) and restates none, ends each step in
-    something visibly working, and never installs, edits settings, changes a mode, runs sudo
-    or launches on its own. Its machine check is `scripts/env-check.sh`, read-only: PASS /
-    WARN / FAIL / CANNOT-ASSESS per check with one `fix:` line (sudo? reversible?) under a
-    non-PASS, CANNOT-ASSESS where its own read could not tell (never PASS), exit non-zero on
-    FAIL only, nothing written or signalled, and it repeats nothing `install.sh`, `buddy init`
-    or `buddy diagnose` report. `install-skill.sh` installs every `skills/*/SKILL.md` from the
-    directory, floor three. Do not propose a `buddy doctor` verb, a check that applies a fix,
-    or the operator's personal machine layout as a shipped check. The fleet and core
-    skills' read-once sections are reference files beside each SKILL.md (#151 the core's),
+    happens, routes each answer to the text that serves it and restates none, ends each step
+    visibly working, and never installs, edits settings, changes a mode, runs sudo or
+    launches on its own. Its machine check is `scripts/env-check.sh`, read-only: PASS / WARN
+    / FAIL / CANNOT-ASSESS per check with one `fix:` line (sudo? reversible?) under a
+    non-PASS, CANNOT-ASSESS (never PASS) where its read could not tell, exit non-zero on
+    FAIL only, nothing written or signalled; it repeats nothing `install.sh`, `buddy init`
+    or `buddy diagnose` report but the gate's onFailure and matcher, and a claude, codex or
+    git newer than measured WARNs, never FAILs (D-248). `install-skill.sh` installs every
+    `skills/*/SKILL.md`, floor three. Do not propose a `buddy doctor` verb, a check that
+    applies a fix, or the operator's personal machine layout as a shipped check. The fleet
+    and core skills' read-once sections are reference files beside each SKILL.md (#151 the core's),
     which names each with when to read it and keeps
     the rules that refuse or lose work one line each; a skill is every file in its directory,
     installed reference files first with a manifest that removes a file the checkout dropped,

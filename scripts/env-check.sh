@@ -35,7 +35,7 @@
 #
 # WHAT IT NEVER DOES. No write anywhere (not `go env -w`, not a settings
 # file, not a temp file of its own), no sudo, no process signalled, no
-# network, nothing launched. It reads: `uname`, `sw_vers`, `go version`,
+# network, no session launched. It reads: `uname`, `sw_vers`, `go version`,
 # `go env GOCACHE`, `git --version`, `git worktree list`, `df`, `mdutil -s`
 # (the volume's indexing state; `-i` would change it and is never run),
 # `ps`, `tmutil destinationinfo|isexcluded`, `pmset -g custom`, `du` of
@@ -45,7 +45,9 @@
 # scripts/gate-hook.py's one decode, python3 -I -B), two variables of its own
 # environment, `cmp` of each shipped SKILL.md against the copies under
 # ~/.agents/skills and Codex's skills directory, and, where Codex's directory
-# exists, its config.toml and `buddy diagnose --codex-hooks` of its hooks.json.
+# exists, its config.toml and `buddy diagnose --codex-hooks` of its hooks.json;
+# `claude --version` and `codex --version` (each prints a version and exits: no
+# session is launched) and scripts/measured-versions.tsv beside this script.
 # `go` runs with GOTOOLCHAIN=local
 # and GOTELEMETRY=off: from a checkout pinning a newer toolchain a bare `go
 # version` would download it, and go writes telemetry counters at startup. The done-check
@@ -58,7 +60,10 @@
 # init`); harness compatibility (`buddy diagnose`). The footer says so. The
 # Codex gate row is the exception that keeps the rule: install.sh prints it
 # from the same sourced reader (codex-gate-row.sh), so it is one report printed
-# twice, for a user who runs only this script.
+# twice, for a user who runs only this script. So are gate-onfailure and
+# gate-matcher (D-248): two facts of the gate entry read through gate-hook.py's
+# own functions, the ones a harness release turned into holes (#157, #158);
+# the entry's command and timeout stay install.sh's alone.
 #
 # KNOBS, for the done-check only: BUDDY_ENV_CHECK_TMP (default /tmp) is where
 # the harness's scratch root `claude-<uid>` and the /tmp worktree rule are
@@ -120,6 +125,11 @@ summaries|subagent progress summaries add an estimated 20% to subagent spend, un
 code-mode|with Code Mode on the gate was measured to refuse; mail lost on late code output is now skipped (D-195), not re-measured live
 user-mcp|a user-scope MCP server that runs a command starts in every session of every repository; about 220 MB each
 codex-skill-copy|a SKILL.md under ~/.agents/skills or the Codex skills directory that is not the shipped one is stale
+gate-onfailure|a gate entry without onFailure block lets a call through when the gate times out or its shell cannot start
+gate-matcher|a tool named in the MATCHER of scripts/gate-hook.py that the wired gate matcher does not select never reaches buddy gate
+claude-version|a Claude Code newer than the one the wiring was measured on is not re-measured: four such changes were found on one day
+git-version|the commit gate relies on the hook environment git hands it, measured on one git version
+codex-version|a Codex newer than the one the wiring was measured on is not re-measured; only where Codex is installed
 codex-gate|plain Codex is gated only by a hand-wired hooks.json, and an absent hook is a silent allow; only where ~/.codex exists'
 
 if [ "$LIST" = 1 ]; then
@@ -203,9 +213,10 @@ Darwin)
 esac
 
 # toolchain
-gov=""; gitv=""; pyv=""
+gov=""; gitv=""; gitraw=""; pyv=""
 have go && gov=$(gocmd version 2>/dev/null | sed -n 's/^go version go\([0-9][0-9.]*\).*/\1/p')
-have git && gitv=$(git --version 2>/dev/null | sed -n 's/^git version \([0-9][0-9.]*\).*/\1/p')
+have git && gitraw=$(git --version 2>/dev/null || true)
+gitv=$(printf '%s\n' "$gitraw" | sed -n 's/^git version \([0-9][0-9.]*\).*/\1/p')
 have python3 && pyv=yes
 gomaj=${gov%%.*}; gomin=${gov#*.}; gomin=${gomin%%.*}
 goold=0
@@ -593,12 +604,60 @@ def truthy(v):
 
 allow = get(s, "permissions", "allow")
 v = get(s, "env", "CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES")
-print("ok sandbox=%d autoallow=%d rule=%d summaries=%d codemode=%d" % (
+
+# The gate rows (D-248). Which hooks run the gate, and which tools a matcher
+# selects, are the gate_hooks and matcher_names of gate-hook.py; the tools the
+# gate must see are its MATCHER, read here and never copied, so a tool added
+# there (#157) is asked of this machine the day it lands. gmatch: every (a
+# matcher selects every tool), exact (exact lists cover every MATCHER name),
+# regex (they do not, and a matcher that is no exact list, a regular
+# expression or a value that is not a string, may),
+# miss:<names> (exact lists only, short of those), none (no gate hook), or
+# unknown (MATCHER itself is not an exact list). Only MATCHER names are
+# printed, never a value from the file.
+found = list(gh.gate_hooks(s))
+want = gh.matcher_names(gh.MATCHER)
+order = [n.strip() for n in gh.re.split(r"[|,]", gh.MATCHER) if n.strip()]
+# Per entry, so an explicit "matcher": null (which gate_hooks hands on as
+# None, the same as no matcher, and matcher_names reads as every tool) is
+# told from an absent one: null, like any value that is not a string, is no
+# exact list (Codex code pass: it PASSed as selecting every tool).
+hooks = s.get("hooks")
+pre = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+matchers = []
+for entry in pre if isinstance(pre, list) else []:
+    if isinstance(entry, dict) and any(True for _ in gh.gate_hooks({"hooks": {"PreToolUse": [entry]}})):
+        m = entry.get("matcher")
+        matchers.append(False if "matcher" in entry and not isinstance(m, str) else m)
+names, every, regex = set(), False, False
+for m in matchers:
+    n = None if m is False else gh.matcher_names(m)
+    if n is None:
+        regex = True
+    elif n == "*":
+        every = True
+    else:
+        names |= n
+miss = [n for n in order if n not in names]
+if not isinstance(want, set):
+    gmatch = "unknown"
+elif not found:
+    gmatch = "none"
+elif every or not miss:
+    gmatch = "every" if every else "exact"
+elif regex:
+    gmatch = "regex"
+else:
+    gmatch = "miss:" + ",".join(miss)
+print("ok sandbox=%d autoallow=%d rule=%d summaries=%d codemode=%d gates=%d nofail=%d gmatch=%s want=%s" % (
     get(s, "sandbox", "enabled") is True,
     get(s, "sandbox", "autoAllowBashIfSandboxed") is True,
     any(covers(r) for r in allow) if isinstance(allow, list) else False,
     isinstance(v, str) and v.strip().lower() in ("1", "true"),
-    truthy(get(s, "env", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"))))
+    truthy(get(s, "env", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE")),
+    len(found),
+    sum(1 for _, h in found if h.get("onFailure") != "block"),
+    gmatch, "|".join(order)))
 '
 CSET=${HOME:-}/.claude/settings.json
 cset=""
@@ -616,12 +675,13 @@ else
 	[ -n "$cset" ] || cset="unread python3 could not run scripts/gate-hook.py's decode on it"
 fi
 
-sb=0; aa=0; ar=0; sm=0; cm=0
+sb=0; aa=0; ar=0; sm=0; cm=0; gn=0; gnf=0; gmt=unknown; gwant=""
 case $cset in
 ok\ *)
 	for kv in ${cset#ok }; do
 		case $kv in
 		sandbox=1) sb=1 ;; autoallow=1) aa=1 ;; rule=1) ar=1 ;; summaries=1) sm=1 ;; codemode=1) cm=1 ;;
+		gates=*) gn=${kv#gates=} ;; nofail=*) gnf=${kv#nofail=} ;; gmatch=*) gmt=${kv#gmatch=} ;; want=*) gwant=${kv#want=} ;;
 		esac
 	done ;;
 esac
@@ -847,6 +907,149 @@ else
 	fi
 fi
 
+# gate-onfailure and gate-matcher (D-248, #163, amending D-121's "not repeated
+# here"): two facts of the Claude Code gate entry that a harness release can
+# turn from cosmetic into a hole, read from the same decode and through
+# gate-hook.py's own gate_hooks and matcher_names, so this row and install.sh's
+# report judge one reading. onFailure: without `"onFailure": "block"` a gate
+# that times out or whose shell cannot start lets the call through (D-107),
+# and a machine wired before the key existed keeps an entry without it
+# (#158). The matcher: a tool README's entry gates (gate-hook.py's MATCHER,
+# never a copy here) that the wired matchers do not select never reaches
+# `buddy gate`: no brake, no claim, no memory slot for it (#157). Only the
+# user layer is read, as for the rows above; each line says so.
+gwshow=$(printf '%s' "$gwant" | sed 's/|/, /g')
+case $cset in
+unread\ *)
+	verdict CANNOT-ASSESS gate-onfailure "$CSET: ${cset#unread }; whether its gate hook carries onFailure is unknown"
+	fix "read hooks.PreToolUse in $CSET by hand, as the user"
+	verdict CANNOT-ASSESS gate-matcher "$CSET: ${cset#unread }; which tools its gate selects is unknown"
+	fix "compare its gate matcher with scripts/gate-hook.py's MATCHER by hand, as the user" ;;
+*)
+	if [ "$cset" = absent ] || [ "$gn" -eq 0 ]; then
+		verdict WARN gate-onfailure "no PreToolUse buddy gate hook in $CSET (user layer only; a project's settings are not read): no tool call is judged by buddy gate from it"
+		fix "sh scripts/install.sh --wire-hooks appends README's entry (no sudo; reversible: remove the entry), or wire it by hand from README \"Hook wiring\""
+		verdict CANNOT-ASSESS gate-matcher "no gate hook in $CSET, so no matcher to judge"
+		fix "nothing to apply until a gate is wired (gate-onfailure above)"
+	else
+		if [ "$gnf" -gt 0 ]; then
+			verdict WARN gate-onfailure "$gnf of $gn PreToolUse gate hook(s) in $CSET lack \"onFailure\": \"block\": a gate that times out or whose shell cannot start lets the tool call through (D-107)"
+			fix "add \"onFailure\": \"block\" to each such hook object in $CSET by hand (no sudo; reversible: remove the key); --wire-hooks appends lines, never a key to one"
+		else
+			verdict PASS gate-onfailure "each of the $gn PreToolUse gate hook(s) in $CSET carries \"onFailure\": \"block\" (user layer only)"
+		fi
+		case $gmt in
+		every) verdict PASS gate-matcher "a gate matcher in $CSET selects every tool, so it covers $gwshow (scripts/gate-hook.py's MATCHER)" ;;
+		exact) verdict PASS gate-matcher "the gate's matchers in $CSET name every tool README's entry gates: $gwshow (scripts/gate-hook.py's MATCHER)" ;;
+		miss:*)
+			gmiss=$(printf '%s' "${gmt#miss:}" | sed 's/,/, /g')
+			verdict WARN gate-matcher "the gate's matchers in $CSET miss $gmiss, which README's entry gates ($gwshow, scripts/gate-hook.py's MATCHER): a call of that tool never reaches buddy gate, so no brake, claim or memory slot judges it"
+			fix "set the gate entry's matcher in $CSET to \"$gwant\" by hand, as README \"Hook wiring\" shows (no sudo; reversible: put the old matcher back); --wire-hooks never edits an existing entry" ;;
+		regex)
+			verdict CANNOT-ASSESS gate-matcher "a gate matcher in $CSET is not an exact list (a regular expression, or not a string), so whether it selects each of $gwshow is not judged here"
+			fix "compare it with \"$gwant\" (scripts/gate-hook.py's MATCHER) by hand, as the user" ;;
+		*)
+			verdict CANNOT-ASSESS gate-matcher "scripts/gate-hook.py's MATCHER is not an exact list, so there is nothing to compare $CSET's gate matcher with"
+			fix "run this script from a buddy-system checkout" ;;
+		esac
+	fi ;;
+esac
+
+# claude-version, git-version, codex-version (D-248, #163): each installed
+# version against the one the wiring was last MEASURED on, from
+# scripts/measured-versions.tsv, which the commit that re-measures updates.
+# Newer is a WARN that says "not re-measured", never "broken": on 2026-11-30
+# four changes to what the wiring assumes (#157, #158, #160, #162) were found
+# by reading release notes, and none by a check. Older is a WARN too: a key
+# the wiring relies on may be unknown to that build. `claude --version` and
+# `codex --version` print a version and exit; no session is launched. git's
+# is the toolchain row's own read, not a second call. Codex's row prints only
+# where codex is on PATH or its directory exists, as codex-gate's does.
+MV="$SCRIPTS/measured-versions.tsv"
+# measured <program> — "<version><TAB><record>" from the table, or nothing; a
+# row whose version is not digits and dots, or that names no record, is no
+# row: a two-column row PASSed with an empty "()" (Codex code pass).
+measured() {
+	[ -r "$MV" ] || return 0
+	awk -F'\t' -v n="$1" '{ sub(/\r$/, "") } $1 == n && NF >= 3 && $2 ~ /^[0-9]+(\.[0-9]+)*$/ && $3 ~ /[^ ]/ { print $2 "\t" $3; exit }' "$MV" 2>/dev/null || true
+}
+# vercmp <a> <b> — lt, eq or gt, dot-separated numbers left to right, a
+# missing part read as 0.
+vercmp() {
+	awk -v a="$1" -v b="$2" 'BEGIN { na = split(a, x, "."); nb = split(b, y, "."); n = na > nb ? na : nb
+		for (i = 1; i <= n; i++) { p = x[i] + 0; q = y[i] + 0; if (p < q) { print "lt"; exit } if (p > q) { print "gt"; exit } }
+		print "eq" }'
+}
+# verof <before> <after> — the version on the ONE line of stdin that is
+# exactly <before>, a dotted version, <after> (each an ERE), else nothing.
+# Not the first dotted number anywhere: a warning line naming another
+# version before the real one was read as the installed version, and a
+# prerelease (`0.169.0-alpha.2`) was cut to the measured stable one and
+# PASSed (Codex code pass). A shape it does not know, or two such lines, is
+# no version: CANNOT-ASSESS, never a guess.
+verof() {
+	awk -v b="$1" -v a="$2" '{ sub(/\r$/, "") } $0 ~ ("^" b "[0-9]+(\\.[0-9]+)+" a "$") {
+		t = $0; sub("^" b, "", t); match(t, /^[0-9]+(\.[0-9]+)+/); v = substr(t, 1, RLENGTH); n++ }
+		END { if (n == 1) print v }'
+}
+# version_row <row> <program> <installed version>
+version_row() {
+	_m=$(measured "$2")
+	if [ -z "$_m" ]; then
+		verdict CANNOT-ASSESS "$1" "$2 $3: no measured version for $2 in $MV to compare with (a row of name, version and record)"
+		fix "run this script from a buddy-system checkout"
+		return 0
+	fi
+	_mv=$(printf '%s' "$_m" | awk -F'\t' '{ print $1 }'); _rec=$(printf '%s' "$_m" | awk -F'\t' '{ print $2 }')
+	case $(vercmp "$3" "$_mv") in
+	eq) verdict PASS "$1" "$2 $3, the version the wiring was last measured on ($_rec)" ;;
+	gt)
+		verdict WARN "$1" "$2 $3 is newer than $_mv, the version the wiring was last measured on ($_rec): not re-measured, not broken; a release can change what a hook is sent, how its failure is read, or which tools run a shell"
+		fix "nothing to apply on this machine: read $2's release notes after $_mv for hook, tool and permission changes; a re-measure updates scripts/measured-versions.tsv in the commit that makes it" ;;
+	*)
+		verdict WARN "$1" "$2 $3 is older than $_mv, the version the wiring was last measured on ($_rec): a key or hook field the wiring relies on may be unknown to this build"
+		fix "upgrade $2 (the user's act; reversible by reinstalling the older build), or measure this build before relying on the gate under it" ;;
+	esac
+}
+if have claude; then
+	clv=$(claude --version </dev/null 2>/dev/null | verof '' ' \\(Claude Code\\)' || true)
+	if [ -n "$clv" ]; then
+		version_row claude-version claude "$clv"
+	else
+		verdict CANNOT-ASSESS claude-version "claude --version gave no version of the shape N.N.N (Claude Code), on exactly one line"
+		fix "claude --version by hand, as the user"
+	fi
+else
+	verdict CANNOT-ASSESS claude-version "no claude on this PATH, so no version to compare"
+	fix "nothing to apply where Claude Code is not used; else run this from a shell whose PATH finds claude"
+fi
+# git's line is the toolchain row's read, judged by the same exact shape
+# (Apple's build adds ` (Apple Git-N)`).
+gvv=$(printf '%s\n' "$gitraw" | verof 'git version ' '( \\(Apple Git-[0-9]+\\))?')
+if [ -n "$gvv" ]; then
+	version_row git-version git "$gvv"
+elif [ -n "$gitraw" ]; then
+	verdict CANNOT-ASSESS git-version "git --version gave no version of the shape git version N.N.N"
+	fix "git --version by hand, as the user"
+else
+	verdict CANNOT-ASSESS git-version "no git version was read (toolchain above)"
+	fix "nothing to apply until git is installed (toolchain above)"
+fi
+if have codex; then
+	cxv=$(codex --version </dev/null 2>/dev/null | verof 'codex-cli ' '' || true)
+	if [ -n "$cxv" ]; then
+		version_row codex-version codex "$cxv"
+	else
+		verdict CANNOT-ASSESS codex-version "codex --version gave no version of the shape codex-cli N.N.N, on exactly one line"
+		fix "codex --version by hand, as the user"
+	fi
+elif [ -n "$HOME" ] || [ -n "${CODEX_HOME:-}" ]; then
+	if [ -d "${CODEX_HOME:-$HOME/.codex}" ]; then
+		verdict CANNOT-ASSESS codex-version "${CODEX_HOME:-$HOME/.codex} exists but no codex is on this PATH, so no version to compare"
+		fix "run this from a shell whose PATH finds codex"
+	fi
+fi
+
 # codex-gate (Codex report B1): one row, only where Codex's directory exists,
 # from scripts/codex-gate-row.sh, the reader install.sh's report shares, so the
 # two cannot drift. It runs `buddy diagnose --codex-hooks` (a read; cwd /, so
@@ -870,5 +1073,5 @@ elif [ -d "${CODEX_HOME:-$HOME/.codex}" ]; then
 fi
 
 echo "env-check: $npass PASS, $nwarn WARN, $nfail FAIL, $ncant CANNOT-ASSESS. A WARN is advice; only a FAIL exits non-zero."
-echo "env-check: not repeated here: hooks, gate entry, chat and handoff size (sh scripts/install.sh reports them); language servers (buddy init); harness compatibility (buddy diagnose)."
+echo "env-check: not repeated here: hooks, the gate entry's command and timeout, chat and handoff size (sh scripts/install.sh reports them); language servers (buddy init); harness compatibility (buddy diagnose)."
 [ "$nfail" -eq 0 ]

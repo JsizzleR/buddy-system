@@ -1,0 +1,26 @@
+# measured-versions.tsv — the version of each program the wiring was last
+# MEASURED on, read by scripts/env-check.sh's claude-version, codex-version and
+# git-version rows (D-248). An installed version that differs is a WARN that
+# says "not re-measured", never "broken": a release notes read found four
+# changes to what the wiring assumes on 2026-11-30 (#157, #158, #160, #162),
+# and no check had reported one.
+#
+# THE RULE: the commit that re-measures the wiring on a newer build (a hook
+# payload, a gate verdict, a git hook's environment) updates its row here, in
+# the same commit, naming the record. A version read off a release note or a
+# `--version` is not a measurement; leave the row.
+#
+# One row per program: name, TAB, version (digits and dots), TAB, the record.
+# Today's rows:
+#   claude  D-237: Code Mode's gate warns and refusals, every transcript
+#           entry's `version` (the O3 before it ran 2.1.327, D-236).
+#   codex   D-236 and D-237: the TUI that ran the O2 cells; its hooks ran in
+#           the machine-wide 0.170.0 app-server (D-237), and 0.169.0's own
+#           hook engine is unmeasured, so a 0.170.0 here is the next
+#           measurement's to write, not this one's.
+#   git     review-charter.md "Git facts relevant to hooks (measured on git
+#           2.54.0)", issue #162 (85f411f), pinned by
+#           internal/cli/commitgate_gitenv_test.go.
+claude	2.1.328	D-237
+codex	0.169.0	D-236, D-237
+git	2.54.0	review-charter.md Git facts, #162
