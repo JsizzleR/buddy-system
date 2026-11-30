@@ -162,8 +162,8 @@ func TestHelloHelpLineTeachesTheTimerWait(t *testing.T) {
 // skillFiles are the shipped skills (D-114, D-121): the core every session
 // loads, the fleet skill only a coordinator loads, and the lead skill a
 // first-time user's helper loads, the three SKILL.md first in that order; then
-// the fleet skill's reference files (D-171), the read-once sections its
-// SKILL.md names and says when to read. A name any file teaches must exist,
+// the reference files of the core (#151) and of the fleet skill (D-171), the
+// read-once sections each SKILL.md names and says when to read. A name any file teaches must exist,
 // and every verb and flag must be taught by at least one of them: a verb
 // taught only in a reference file is taught, and a stale name there is caught.
 // The list is written out, and TestSkillFilesAreEveryShippedFile holds it to
@@ -171,6 +171,11 @@ func TestHelloHelpLineTeachesTheTimerWait(t *testing.T) {
 // come the files of a skill that names no buddy verb (noVerbSkills).
 var skillFiles = []string{
 	"../../skills/buddy/SKILL.md", "../../skills/buddy-fleet/SKILL.md", "../../skills/buddy-lead/SKILL.md",
+	"../../skills/buddy/codex.md",
+	"../../skills/buddy/landed.md",
+	"../../skills/buddy/refused.md",
+	"../../skills/buddy/review.md",
+	"../../skills/buddy/verbs.md",
 	"../../skills/buddy-fleet/codex-lanes.md",
 	"../../skills/buddy-fleet/fleet-of-fleets.md",
 	"../../skills/buddy-fleet/handoff.md",
@@ -394,11 +399,15 @@ func readSkills(t *testing.T) []string {
 
 // fleetSkill is the fleet skill whole: its SKILL.md, then each reference
 // file beside it (D-171), for a test that asks whether the fleet skill still
-// teaches a rule wherever in it the rule now lives.
-func fleetSkill(bodies []string) string {
-	all := bodies[1]
+// teaches a rule wherever in it the rule now lives. coreSkill is the same for
+// the core (#151).
+func fleetSkill(bodies []string) string { return wholeSkill(bodies, 1, "../../skills/buddy-fleet/") }
+func coreSkill(bodies []string) string  { return wholeSkill(bodies, 0, "../../skills/buddy/") }
+
+func wholeSkill(bodies []string, md int, dir string) string {
+	all := bodies[md]
 	for i, f := range skillFiles {
-		if i >= 3 && strings.HasPrefix(f, "../../skills/buddy-fleet/") {
+		if d, _ := filepath.Split(f); i >= 3 && d == dir {
 			all += "\n" + bodies[i]
 		}
 	}
@@ -432,10 +441,16 @@ func TestSkillNamesOnlyWhatHelpAnswers(t *testing.T) {
 			continue
 		}
 		// A SKILL.md names dozens; a reference file is one section, and the
-		// smallest (codex-lanes.md) names 13.
+		// smallest (codex-lanes.md) names 13. The core's review.md teaches
+		// the review tiers and the receipt, which no buddy verb does: its
+		// names are still checked (a wrong one is an error above), and the
+		// floor, which only proves the parser read the file, is zero.
 		floor := 20
 		if i >= 3 {
 			floor = 5
+		}
+		if skillFiles[i] == "../../skills/buddy/review.md" {
+			floor = 0
 		}
 		if checked < floor {
 			t.Fatalf("checked only %d names in %s; the parser no longer reads it", checked, skillFiles[i])
@@ -476,25 +491,34 @@ func TestSkillSplitPointsAtTheFleetSkill(t *testing.T) {
 	// parse error or a comment (Codex code pass: the fleet skill's first
 	// description held "one item: a lane"), and a loader that rejects the
 	// frontmatter loses the one line that decides who loads the skill.
-	// Each fleet reference file is named in the fleet SKILL.md with when to
-	// read it ("read `restack.md` beside this file"), and every file such a
-	// pointer names exists: a renamed file would leave the pointer naming
-	// nothing, and a file nothing names is never opened (D-171).
+	// Each reference file of the core and of the fleet skill is named in its
+	// SKILL.md with when to read it ("read `restack.md` beside this file"),
+	// and every file such a pointer names exists: a renamed file would leave
+	// the pointer naming nothing, and a file nothing names is never opened
+	// (D-171; the core's since #151).
 	pointer := regexp.MustCompile("`([A-Za-z0-9._-]+\\.md)` beside this file")
-	named := map[string]bool{}
-	for _, m := range pointer.FindAllStringSubmatch(bodies[1], -1) {
-		named[m[1]] = true
-		if _, err := os.Stat("../../skills/buddy-fleet/" + m[1]); err != nil {
-			t.Errorf("the fleet skill points at %s beside it, which does not ship: %v", m[1], err)
+	for _, sk := range []struct {
+		name, dir string
+		md, min   int // min: the reference files its split moved out
+	}{
+		{"core skill", "../../skills/buddy/", 0, 5},
+		{"fleet skill", "../../skills/buddy-fleet/", 1, 6},
+	} {
+		named := map[string]bool{}
+		for _, m := range pointer.FindAllStringSubmatch(bodies[sk.md], -1) {
+			named[m[1]] = true
+			if _, err := os.Stat(sk.dir + m[1]); err != nil {
+				t.Errorf("the %s points at %s beside it, which does not ship: %v", sk.name, m[1], err)
+			}
 		}
-	}
-	for _, f := range skillFiles[3:] {
-		if dir, base := filepath.Split(f); dir == "../../skills/buddy-fleet/" && !named[base] {
-			t.Errorf("%s ships beside the fleet skill and its SKILL.md has no \"`%s` beside this file\" pointer saying when to read it", f, base)
+		for _, f := range skillFiles[3:] {
+			if dir, base := filepath.Split(f); dir == sk.dir && !named[base] {
+				t.Errorf("%s ships beside the %s and its SKILL.md has no \"`%s` beside this file\" pointer saying when to read it", f, sk.name, base)
+			}
 		}
-	}
-	if len(named) < 6 {
-		t.Errorf("the fleet skill names %d reference files beside it, want the six it moved out (D-171)", len(named))
+		if len(named) < sk.min {
+			t.Errorf("the %s names %d reference files beside it, want the %d it moved out", sk.name, len(named), sk.min)
+		}
 	}
 	// Every SKILL.md, not only the first three: a fourth skill's frontmatter
 	// is read by the same loader (D-177). Its name is its directory, which is

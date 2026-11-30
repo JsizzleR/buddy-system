@@ -11806,6 +11806,22 @@ is the installer's own file, and a forged line is the user's act); an uninstall 
 edited SKILL.md removes its identical reference files, as specified file by file, and names the
 SKILL.md it left.
 
+**Amended (#151, 2026-11-30, lane issue151 of run r1130a).** The core skill splits the same
+way; "Not done"'s leave-the-core is overturned on #149's numbers (the core 79% of the skill
+bytes sessions carry, 509 loads in four weeks). Claude Code's skills doc (code.claude.com
+/docs/en/skills, "Skill content lifecycle"; context-window, "What survives compaction"), read
+2026-11-30, says a compaction re-attaches each invoked skill's first 5,000 tokens, 25,000 in
+all: a doc read, not a measurement. So the core keeps, first, what refuses or loses work before
+a session would open a file (claim before you edit, a refusal, messages, READY on one screen,
+the handoff, parking), and five read-once files sit beside it with when to read each:
+`refused.md` (a parked rider, a stale holder), `verbs.md` (who is who, message flags, ids),
+`landed.md` (after READY), `review.md` (tiers, receipt, a budgeted text) and `codex.md` (Codex
+and adapter workers). 28,663 → 18,608 bytes (about 4,650 tokens at #149's bytes/4, not
+counted); `review.md` names no buddy verb, so its floor in `TestSkillNamesOnlyWhatHelpAnswers`
+is 0 (its names still checked); `TestSkillSplitPointsAtTheFleetSkill` holds both skills'
+pointers, and `TestSkillsTeachTheDeadJobCheck` reads the core whole. No installer change: a
+skill is already every file in its directory.
+
 ### Where it lives
 - index: CLAUDE.md § Decisions, the "Skills" line (amended; number added)
 - GIVEN: review-charter.md GIVEN 115 (amended; number added)

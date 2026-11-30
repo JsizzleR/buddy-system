@@ -1070,9 +1070,9 @@ ledger row entered through the CLI (D-006).
     FAIL only, nothing written or signalled, and it repeats nothing `install.sh`, `buddy init`
     or `buddy diagnose` report. `install-skill.sh` installs every `skills/*/SKILL.md` from the
     directory, floor three. Do not propose a `buddy doctor` verb, a check that applies a fix,
-    or the operator's personal machine layout as a shipped check. The fleet skill's six
-    read-once sections (restack, handoff, fleet of fleets, model pick, non-code, Codex lanes)
-    are reference files beside its SKILL.md, which names each with when to read it and keeps
+    or the operator's personal machine layout as a shipped check. The fleet and core
+    skills' read-once sections are reference files beside each SKILL.md (#151 the core's),
+    which names each with when to read it and keeps
     the rules that refuse or lose work one line each; a skill is every file in its directory,
     installed reference files first with a manifest that removes a file the checkout dropped,
     and uninstalled file by file (D-171). A fourth, `skills/model-router/`, routes for any user

@@ -73,6 +73,7 @@ func TestAKilledRunReclaimedForARerunKeepsItsRiders(t *testing.T) {
 func TestSkillsTeachTheDeadJobCheck(t *testing.T) {
 	bodies := readSkills(t)
 	fleet := fleetSkill(bodies) // its reference files too: handoff.md holds the handoff's job lines (D-171)
+	core := coreSkill(bodies)   // landed.md holds the ABORTED line (#151)
 	read := func(path string) string {
 		t.Helper()
 		b, err := os.ReadFile(path)
@@ -85,7 +86,7 @@ func TestSkillsTeachTheDeadJobCheck(t *testing.T) {
 	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 	// The one rule the design struck: nothing may teach growth as a healthy sign.
-	for where, text := range map[string]string{"fleet skill": fleet, "core skill": bodies[0], "USAGE": read("../../docs/USAGE.md")} {
+	for where, text := range map[string]string{"fleet skill": fleet, "core skill": core, "USAGE": read("../../docs/USAGE.md")} {
 		for _, gone := range []string{"output is still growing", "output growing;", "must still be growing", "is growing"} {
 			if strings.Contains(flat(text), gone) {
 				t.Errorf("%s still teaches growth as evidence: %q", where, gone)
@@ -109,9 +110,9 @@ func TestSkillsTeachTheDeadJobCheck(t *testing.T) {
 		{"fleet skill", fleet, "A pid not running when declared is granted and reads GONE"},
 		{"fleet skill", fleet, "a finished job reads this too"},
 		{"fleet skill", fleet, "Output growing or flat says neither"},
-		{"core skill", bodies[0], "Whatever the tier, schedule a check"},
-		{"core skill", bodies[0], "Gone with no final status line is a failed run, not a slow one; output growing or flat says neither"},
-		{"core skill", bodies[0], "ABORTED: that run landed nothing"},
+		{"core skill", core, "Whatever the tier, schedule a check"},
+		{"core skill", core, "Gone with no final status line is a failed run, not a slow one; output growing or flat says neither"},
+		{"core skill", core, "ABORTED: that run landed nothing"},
 		{"USAGE", read("../../docs/USAGE.md"), "a job that died leaves nothing here"},
 		{"USAGE", read("../../docs/USAGE.md"), "Output growth proves neither completion nor progress"},
 	} {
