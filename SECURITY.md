@@ -50,8 +50,8 @@ here fit together is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   which names the layouts it leaves open); or when a ledger exists but cannot
   be opened or read, is newer than the binary, or cannot be told from an
   absent one (those must deny, never allow: D-037, D-084, D-231).
-- Where a ledger governs, the gate letting through a `Bash` command it parses
-  as running `apply_patch`; one of gh stack's rewriting subcommands while the
+- Where a ledger governs, the gate letting through a `Bash` or `Monitor`
+  command it parses as running `apply_patch`; one of gh stack's rewriting subcommands while the
   caller does not hold `.buddy/slot/gh-stack` in the ledger of the repository
   the command runs in (D-108; a ledger above that repository applies its
   pause, not its slot, D-226); or any command while a ledger that its working
@@ -91,13 +91,18 @@ here fit together is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Anything that bypasses the harness.** Enforcement is cooperative. The gate
   adjudicates the paths Claude Code tool calls declare (`Edit`, `Write`,
   `NotebookEdit`, any other tool the hook's matcher sends it that names a
-  `file_path`) and every path of a Codex `apply_patch`. A `Bash` command is
-  checked against the operator's pause, and parsed (never run) for a route by
+  `file_path`) and every path of a Codex `apply_patch`. A `Bash` command, and
+  a `Monitor` one (a shell script too, D-245), is checked against the
+  operator's pause, and parsed (never run) for a route by
   which a shell would run `apply_patch`, which is refused where a ledger
   governs. A command that only might run it (a name built at run time, a
   script that will not parse) is refused under Codex only. Anything else it
   writes is not adjudicated. A tool the matcher does not name (an MCP tool, a
-  document connector) never reaches the gate. The commit gate checks staged
+  document connector, Claude Code's `PowerShell` tool, off by default on
+  macOS, unless a `*` matcher sends it; a `ws` `Monitor` on a machine wired
+  before README named it, where a command one arrives only as Claude Code's
+  rewrite of it into `Bash`, which `install.sh` reports, D-245) never reaches
+  the gate. The commit gate checks staged
   paths against claims, but by default it only warns (`BUDDY_COMMIT_GATE=deny`
   makes it refuse a collision with another session's claim; a staged path no
   claim of the committer covers is reported and never refused, D-228), and

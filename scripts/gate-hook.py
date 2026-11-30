@@ -10,6 +10,7 @@ and the install report's reading of a settings file against it (D-107).
     python3 -I scripts/gate-hook.py action <settings.json>   # install's ACTION NEEDED text, or nothing (#158)
     python3 -I scripts/gate-hook.py browser-report <settings.json>   # also the failure beat (D-238)
     python3 -I scripts/gate-hook.py tokens                # install.sh's `wanted`, one line
+    python3 -I scripts/gate-hook.py matcher-action <settings.json>  # ACTION NEEDED text for a tool no gate selects, or nothing (#157)
 
 WHY THE LINE CHANGED. The documented gate was
 `[ -x "$HOME/bin/buddy" ] && "$HOME/bin/buddy" gate; exit 0`. `buddy gate` says
@@ -73,7 +74,14 @@ COMMAND = (
     ' Operator, from a terminal: sh scripts/install.sh in the buddy-system checkout" >&2; exit 2; }'
 )
 LEGACY = '[ -x "$HOME/bin/buddy" ] && "$HOME/bin/buddy" gate; exit 0'
-MATCHER = "Edit|Write|NotebookEdit|Bash"
+# Monitor runs `command` as a shell script, as Bash does (#157, D-245): the
+# gate reads its payload as it reads Bash's. Without the name here a Monitor
+# reached the gate only by Claude Code's own rewrite of a command Monitor into
+# a Bash call for a matcher that selects Bash (undocumented; measured on
+# 2.1.332, the Fable gate-verdict lens), and a `ws` one not at all. PowerShell (Claude Code 2.1.332 has the
+# tool; on macOS only with CLAUDE_CODE_USE_POWERSHELL_TOOL set) is NOT named:
+# recorded open in D-245, with what naming it would also owe.
+MATCHER = "Edit|Write|NotebookEdit|Bash|Monitor"
 TIMEOUT = 10
 ENTRY = {
     "matcher": MATCHER,
@@ -153,7 +161,31 @@ def line_for(token):
 # Not `buddy-adapter hook ... --buddy /abs/buddy`: that wrapper is the adapter's
 # own strict contract (internal/harness/claude.go), checked there.
 GATE_RE = re.compile(r"buddy[\"']?\s+gate(?![\w-])")
-NEEDED = ("Edit", "Write", "NotebookEdit", "Bash")
+# What the report requires the gate's matchers to select: MATCHER's own names,
+# so README's entry and the report cannot disagree about which tools the gate
+# must see (#157: a machine wired before Monitor was named reads as custom).
+NEEDED = tuple(MATCHER.split("|"))
+MISS = "the gate's matchers miss "
+# What a Monitor missed by name gets where a gate matcher selects Bash: Claude
+# Code sends a command Monitor to that hook as tool_name "Bash" with
+# {command, description} (measured on 2.1.332: the old matcher's gate refused
+# a Monitor `false && apply_patch` as "this Bash command"; its source matches
+# through the other name, 2.1.326 to 2.1.332), so its claims and patch
+# verdicts are Bash's, its refusal words are Bash's, its booking is made
+# foreground and kept to fade only because its PostToolUse names Monitor
+# (memCallOf; before #157 that beat released it as the script started), and
+# a ws Monitor runs unbraked.
+REWRITE = ("a command Monitor reaches it only as Bash, by Claude Code's undocumented rewrite (measured on 2.1.332), "
+           "and a ws one not at all")
+
+
+def gap_said(gaps):
+    """What a matcher gap costs, said exactly: Monitor beside a selected Bash
+    is the rewrite route, every other missed tool never reaches the gate."""
+    rw = "Monitor" in gaps and "Bash" not in gaps
+    rest = [g for g in gaps if not (rw and g == "Monitor")]
+    said = ["%s calls never reach the gate" % ", ".join(rest)] if rest else []
+    return "; ".join(said + ([REWRITE] if rw else []))
 
 
 def gate_hooks(settings):
@@ -209,25 +241,33 @@ def judge(h):
 def set_reasons(verdicts, settings):
     """Why a set of non-legacy gate hooks is not README's entry, or [] when it is.
     Coverage is the union over every gate entry: README's entry split in two
-    (`Edit|Write` and `NotebookEdit|Bash`) gates the same calls."""
-    why = next((v for _, v in verdicts if v), [])
-    if why:
-        return why
+    (`Edit|Write` and `NotebookEdit|Bash|Monitor`) gates the same calls."""
+    why = list(next((v for _, v in verdicts if v), []))
     names, every = set(), False
     for m, _ in verdicts:
         n = matcher_names(m)
         if n is None:
-            return ["matcher %s not read as an exact list" % json.dumps(m)]
+            return why or ["matcher %s not read as an exact list" % json.dumps(m)]
         if n == "*":
             every = True
         else:
             names |= n
+    # A hook's own fault no longer hides a matcher gap, nor a gap
+    # disableAllHooks (#157, the install-report panel: the developing machine,
+    # README's command without onFailure on the old matcher, read
+    # "(onFailure is not "block")" and never named Monitor). _judged reads a
+    # lone gap as README's entry on another matcher.
     gaps = [] if every else [n for n in NEEDED if n not in names]
     if gaps:
-        return ["the gate's matchers miss %s" % ", ".join(gaps)]
+        why.append(MISS + ", ".join(gaps))
     if settings.get("disableAllHooks") is True:
-        return ["disableAllHooks is true in the same file"]
-    return []
+        why.append("disableAllHooks is true in the same file")
+    return why
+
+
+def only_gaps(why):
+    """The fail-closed entries are README's in all but the tools they select."""
+    return len(why) == 1 and why[0].startswith(MISS)
 
 
 # THE DEPTH CAP (#96, D-182), the one definition every settings reader uses:
@@ -247,10 +287,10 @@ def set_reasons(verdicts, settings):
 # 2026-11-12) is 7 containers, README's block 6; and every walk after the
 # decode (copy.deepcopy, about two frames a level; wire-hooks' span scan; a
 # json.dumps of a matcher) stays far inside the 1000-frame limit at 64. The
-# RecursionError catches stay. Two are still reached, by a regex matcher's own
+# RecursionError catches stay. Three are still reached, by a regex matcher's own
 # nesting, which is not JSON depth (600 groups in a matcher, a 6-deep file): browser-
 # report's re.search, and wire-hooks main's catch around the same reading
-# (check-install holds both). The decode
+# (check-install holds both), and selects_tool's own (check-gate-line). The decode
 # catches are the second line, reached by no file past the cap.
 MAX_DEPTH = 64
 DEEP = "nested deeper than %d levels" % MAX_DEPTH
@@ -385,18 +425,43 @@ def _judged(path, settings):
     others = [(m, v) for m, v in verdicts if v != "legacy"]
     why = set_reasons(others, settings) if others else ["no gate but the LEGACY one"]
     if len(others) < len(verdicts):
-        if not why:
+        # A tool the fail-closed entries miss that a LEGACY hook selects is
+        # gated by the fail-open line alone: the LEGACY verdict below. One
+        # that no gate hook selects (Monitor, on a machine wired before #157)
+        # is not: the entries are README's beside LEGACY, with the gap said
+        # (Codex design pass: the gap alone sent them to the fail-open line,
+        # wrong for every tool they do select).
+        # Probed only for a lone gap, where every fail-closed matcher read as
+        # an exact list, so no regex but a LEGACY hook's own is searched here
+        # (the fail-closed panel: before, a 600-group matcher beside LEGACY
+        # made this report say "nested deeper", where it said LEGACY).
+        via_legacy = False
+        if only_gaps(why):
+            legacy_ms = [m for m, v in verdicts if v == "legacy"]
+            missed = [t for t in NEEDED if not any(selects_tool(m, t, False) for m, _ in others)]
+            via_legacy = any(selects_tool(m, t, False) for t in missed for m in legacy_ms)
+        if not why or (only_gaps(why) and not via_legacy):
             # Deny wins over no decision, so README's entry beside the old one
             # still refuses for a dead buddy; the old one is a second run per
             # call that decides nothing when it matters (the false-denials panel).
+            gap = "; README's entry's %s (D-245)" % why[0][len("the gate's "):] if why else ""
             return (
                 "gate: README's fail-closed gate entry in %s, with the LEGACY command beside it (D-107): the gate "
-                "runs twice per call and the old one decides nothing when buddy dies; remove that entry; settings unchanged; %s" % (path, LOADS)
+                "runs twice per call and the old one decides nothing when buddy dies; remove that entry%s; settings unchanged; %s" % (path, gap, LOADS)
             )
         return (
             "gate: LEGACY fail-open command in %s: a buddy that crashes or is killed lets the tool call "
             "through (D-107). Replace that PreToolUse entry with README's; settings unchanged: %s"
             % (path, json.dumps(ENTRY))
+        )
+    if only_gaps(why):
+        # README's entry, onFailure and timeout judged, on a matcher that
+        # misses a tool: "custom ... NOT VERIFIED" was false of what judge()
+        # checked (the install-report panel). The remedy is matcher-action's
+        # ACTION NEEDED record, which install prints last.
+        return (
+            "gate: README's fail-closed gate entry in %s, but %s: %s (D-245; ACTION NEEDED below); settings unchanged; %s"
+            % (path, why[0], gap_said(why[0][len(MISS):].split(", ")), LOADS)
         )
     if why:
         return (
@@ -480,16 +545,40 @@ def browser_gone(settings):
     return [] if gone == ["PostToolUseFailure"] else gone
 
 
-def selects_bash(m):
+def selects_tool(m, tool, unreadable=True):
+    """Whether matcher m selects tool, as the harness reads it: an exact list by
+    name, "*" or none for every tool, else a regex searched unanchored. One
+    Python cannot compile is `unreadable`: True (not judged) for a beat; the
+    gate's readers pass False, since Claude Code selects nothing for a
+    matcher its RegExp rejects ("Invalid regex pattern in hook matcher",
+    2.1.332's source; the Fable gate-verdict lens: a gate on "(" drew no
+    record while it ran for no tool), so that spelling over-warns at worst.
+    One Python compiles that JavaScript rejects ((?i), (?P<n>...), (?#...)) or
+    reads apart (\\Z) can still hide a gate that runs for no tool: recorded
+    open in D-245 (the Fable cross-check), no recognizer widened. A group
+    nested past the parser's recursion limit counts as selecting (the
+    fail-closed panel; JavaScript reads it). The
+    subject is a tool name, at most 12 characters; a regex whose backtracking
+    stalls even on that would stall the harness's own matching too (open in
+    D-245, as is where Python's and JavaScript's regexes read one apart)."""
     names = matcher_names(m)
     if names == "*":
         return True
     if names is None:
         try:
-            return re.search(m, "Bash") is not None
-        except (re.error, TypeError):
+            return re.search(m, tool) is not None
+        except RecursionError:
             return True
-    return "Bash" in names
+        except (re.error, TypeError, OverflowError):
+            # OverflowError: a repeat count past Python's limit, x{4294967296}
+            # (the Codex code pass: a traceback lost the closing record);
+            # JavaScript compiles it and it selects no tool name.
+            return unreadable
+    return tool in names
+
+
+def selects_bash(m):
+    return selects_tool(m, "Bash")
 
 
 def failure_gone(settings):
@@ -537,6 +626,45 @@ def browser_report(settings):
         out.append('hooks: no buddy beat on PostToolUseFailure for Bash, so a failed heavy shell call keeps its memory-slot '
                    'booking until it fades (90 s); README "Hook wiring" has the line (D-238)')
     return out
+
+
+# #157 (D-245): a machine wired before README's matcher named Monitor runs the
+# gate for a Monitor only by Claude Code's rewrite of a command one into a
+# Bash call (REWRITE above), never for a ws one, and booked its start released
+# at once before memCallOf kept it to fade. Nothing
+# moves that wiring (--wire-hooks appends missing lines and finds the gate
+# present; the operator edits their own settings), and the report line above
+# says "custom" mid-output, so install.sh records this as an ACTION NEEDED
+# line, last (D-232). Judged over EVERY gate hook, the LEGACY one included: a
+# tool some gate hook selects does reach the gate, and that hook's own fault
+# is the report line's. With a LEGACY hook there, "add it to the matcher" was
+# the wrong fix (the panel: added to the fail-open line, it silenced this
+# record and left every tool on that line), so the remedy is README's single
+# entry. Nothing printed when the file cannot be read, holds no gate hook, or
+# sets disableAllHooks (no hook runs, so a matcher edit changes nothing; the
+# report line says so).
+def matcher_action(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            settings = decode(f.read())
+        found = list(gate_hooks(settings))
+        gone = [t for t in NEEDED if found and not any(selects_tool(m, t, False) for m, _ in found)]
+        legacy = any(h["command"] == LEGACY for _, h in found)
+        off = settings.get("disableAllHooks") is True
+    except (OSError,) + UNREADABLE:
+        return None
+    if not gone or off:
+        return None
+    one = len(gone) == 1
+    if legacy:
+        fix = ("make that file's PreToolUse gate README's single entry, matcher %s, by hand: the gate line above names "
+               "what differs" % json.dumps(MATCHER))
+    else:
+        fix = "add %s to the gate hook's matcher by hand, as README's %s" % ("it" if one else "them", json.dumps(MATCHER))
+    return (
+        "no PreToolUse gate hook in %s selects %s by name: %s (D-245): %s (--wire-hooks adds missing lines, never "
+        "edits one)" % (path, ", ".join(gone), gap_said(gone), fix)
+    )
 
 
 def block_after(path, heading):
@@ -592,6 +720,10 @@ def main(argv):
             print(l)
     elif argv == ["tokens"]:
         print(" ".join(t for t, _ in TOKENS if not decoded(t)))
+    elif len(argv) == 2 and argv[0] == "matcher-action":
+        a = matcher_action(argv[1])
+        if a:
+            print(a)
     elif argv[:1] == ["check-readme"] and len(argv) in (2, 3):
         try:
             got = readme_entries(argv[1])

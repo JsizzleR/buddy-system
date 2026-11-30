@@ -571,6 +571,7 @@ if [ -n "$wire" ]; then
 	[ -z "$wired_out" ] || printf '%s\n' "$wired_out" | while IFS= read -r l; do say "$l"; done
 	[ "$wired_rc" = 0 ] || deferred="${deferred:+$deferred; }--wire-hooks did not complete (above)"
 fi
+matcher_act="" # 6a's record (#157): set only where the settings file is read
 if [ ! -f "$SETTINGS" ]; then
 	say "hooks: no $SETTINGS — none are wired; README \"Hook wiring\" has the lines"
 else
@@ -614,6 +615,10 @@ else
 	if command -v "$py" >/dev/null 2>&1; then
 		beat=$("$py" -I -B "$ROOT/scripts/gate-hook.py" browser-report "$SETTINGS" 2>/dev/null || true)
 		[ -z "$beat" ] || printf '%s\n' "$beat" | while IFS= read -r l; do say "$l"; done
+		# A tool README's gate matcher names that no gate hook selects, Monitor
+		# on a machine wired before #157 (D-245): recorded as ACTION NEEDED
+		# with the closing lines, since nothing here edits an entry.
+		matcher_act=$("$py" -I -B "$ROOT/scripts/gate-hook.py" matcher-action "$SETTINGS" 2>/dev/null || true)
 	fi
 fi
 
@@ -1143,6 +1148,9 @@ else
 	*) say "handoff: BUDDY_HANDOFF_AT=$handoff in $SETTINGS; every session is told as a turn opens once its last prompt is at or past it" ;;
 	esac
 fi
+# 6a's matcher record (#157, D-245), its own fallback: a settings path
+# holding a control character is no hook copy.
+[ -z "${matcher_act:-}" ] || act "gate: $matcher_act" "gate: no PreToolUse gate hook selects a tool README's gate matcher names, in a settings file whose path holds a control character: add it to the gate hook's matcher by hand"
 # The closing lines (D-232). The ACTION NEEDED records come LAST, after a
 # line that counts them: the reader who looks only at the end of the output,
 # the one 2026-11-18's DIFFERS line missed, sees each, and a check for the

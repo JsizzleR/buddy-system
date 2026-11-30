@@ -185,7 +185,7 @@ const (
 const usageMem = "usage: buddy mem init [--floor-gb <n>|auto] [--reset]   (the OPERATOR's act: turn the machine-wide memory slot on, ~/.buddy/mem, fitted to this machine: the floor is 1/6 of its memory, 1 to 8 GB, or the <n> GB named, and one start books at most 1/3 of that memory (never under 1 GB); a config an earlier init wrote keeps its floor and uncapped costs until --floor-gb is given; --reset clears every booking)\n" +
 	"       buddy mem status                    free memory, what is booked and pending, the floor and where it came from\n" +
 	"       buddy mem admit <kind>... [--wait <secs>]   book a heavy start before running it; with --wait, hold a place in line (exit 0 admitted, 3 still refused, 1 an error; 0 with nothing booked when the slot is off)\n" +
-	"       (kinds: tier goall race vm gotest check lane codex; `buddy mem admit K --wait 900 && { <cmd>; }` is not judged again by the gate. Refused by the gate: wait that way, run_in_background)"
+	"       (kinds: tier goall race vm gotest check lane codex; `buddy mem admit K --wait 900 && { <cmd>; }` is not judged again by the gate. Refused by the gate: wait that way, run_in_background; a Monitor: as its command, timeout_ms past the wait)"
 
 // memReading is one sample of the machine's memory, filled by a reader
 // (memread_*.go) and judged only after Env.memReading has checked it.
@@ -677,6 +677,14 @@ func memCallOf(h hookInput) memHookCall {
 	}
 	var bg bool
 	_ = json.Unmarshal(h.ToolInput.RunInBackground, &bg) // raw: any other shape is "not backgrounded"
+	// A Monitor call is backgrounded whatever its input says (#157): the
+	// tool returns the moment its script starts ("Monitor started (task
+	// ...)", measured on Claude Code 2.1.332), so its PostToolUse fires then,
+	// and a foreground row released there left a `go test -race ./...` run
+	// through Monitor unbooked for up to its 30 minutes. Its row fades, as a
+	// run_in_background Bash call's does (memTTL), which bounds the booking
+	// to that burst, not to the script's life: recorded in D-245.
+	bg = bg || h.ToolName == "Monitor"
 	return memHookCall{owner: owner, call: id, background: bg, codex: h.Harness == "codex"}
 }
 
@@ -844,8 +852,16 @@ func gateMemory(h hookInput, env Env, slot memSlot, started time.Time) string {
 	dropReplaced(&book, call, cost)
 	why, _ := memVerdict(m, floor, book.booked(nil, now, m.freeGB(), floor), need)
 	if len(why) > 0 {
-		return fmt.Sprintf("MEMORY GATE: nothing in this call ran. It starts %s (%s GB) and the machine cannot hold that now: %s. Two hard freezes came from starts that each looked fine, landing together. To wait your turn (it holds your place, so smaller starts cannot starve you), send `buddy mem admit %s --wait 900 && { <the same command>; }` and run it with run_in_background (the braces keep every statement of it behind the admit). Or lower the cost: one package, not ./...; no -race until the plain run is green. `buddy mem status` shows what is booked. Do not retry the bare command in a loop; an override is the operator's word only.",
-			fence.Line(strings.Join(kinds, ", "), 256), gb(need), fence.Line(strings.Join(why, "; "), 1024), fence.Line(strings.Join(kinds, " "), 256))
+		// Monitor has no run_in_background field and needs none: it runs in
+		// the background already (#157, Codex design pass). Its timeout_ms
+		// defaults to 300000, under the admit's 900 s wait, so a Monitor sent
+		// with the default could be stopped mid-wait (the fail-closed panel).
+		how := "run it with run_in_background"
+		if h.ToolName == "Monitor" {
+			how = "send that as the Monitor's command with timeout_ms past the wait and the run (a Monitor runs in the background already; its timeout_ms defaults to 300000, at most 1800000)"
+		}
+		return fmt.Sprintf("MEMORY GATE: nothing in this call ran. It starts %s (%s GB) and the machine cannot hold that now: %s. Two hard freezes came from starts that each looked fine, landing together. To wait your turn (it holds your place, so smaller starts cannot starve you), send `buddy mem admit %s --wait 900 && { <the same command>; }` and %s (the braces keep every statement of it behind the admit). Or lower the cost: one package, not ./...; no -race until the plain run is green. `buddy mem status` shows what is booked. Do not retry the bare command in a loop; an override is the operator's word only.",
+			fence.Line(strings.Join(kinds, ", "), 256), gb(need), fence.Line(strings.Join(why, "; "), 1024), fence.Line(strings.Join(kinds, " "), 256), how)
 	}
 	bookCall(&book, call, cost, now)
 	if err := writeMemBook(slot.dir, book); err != nil {
@@ -1096,7 +1112,7 @@ func memInit(args []string, env Env) error {
 	}
 	who, _, _ := nativeSession(env)
 	_ = logMemOverride(dir, firstNonEmpty(who, "a terminal"), fmt.Sprintf("init version=%d floor=%s reset=%t", cfg.Version, cfg.word(), *reset), "buddy mem init", nowOf(env))
-	fmt.Fprintf(env.Stdout, "memory slot %s: floor %s GB, %s (free %s GB now). Heavy Bash starts are judged by buddy gate on every session of this machine; delete %s to turn it off.\n",
+	fmt.Fprintf(env.Stdout, "memory slot %s: floor %s GB, %s (free %s GB now). Heavy shell starts (Bash, Monitor) are judged by buddy gate on every session of this machine; delete %s to turn it off.\n",
 		was, gb(cfg.floor(m.TotalGB)), dir, gb(m.freeGB()), filepath.Join(dir, "config.json"))
 	fmt.Fprintf(env.Stdout, "rule: %s\n", cfg.rule(m.TotalGB))
 	if kept && !cfg.fitted() {

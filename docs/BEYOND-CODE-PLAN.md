@@ -77,7 +77,7 @@ a `.git` in a notes folder; it is not recommended first.
   repository, commits optional. A non-repo directory is feature-off (above).
   Instead: `git init` there. The ledger is unseen by git either way.
 - **The gate adjudicates tool-call PATHS**, and the shipped `PreToolUse`
-  matcher routes four tools to it (`Edit|Write|NotebookEdit|Bash`). For a lane
+  matcher routes five tools to it (`Edit|Write|NotebookEdit|Bash|Monitor`, D-245). For a lane
   whose work is browsing, chat or an API, the path check is meaningless and
   harmless: a call with no path is allowed (`len(paths) == 0`). Two things
   still matter. The **brake**: the gate applies `pause` to every tool it sees

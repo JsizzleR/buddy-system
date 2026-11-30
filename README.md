@@ -224,7 +224,7 @@ either. Sessions started after this pick it up:
   "hooks": {
     "SessionStart": [{"hooks": [{"type": "command",
       "command": "[ -x \"$HOME/bin/buddy\" ] && \"$HOME/bin/buddy\" hello 2>/dev/null; exit 0"}]}],
-    "PreToolUse": [{"matcher": "Edit|Write|NotebookEdit|Bash", "hooks": [{"type": "command",
+    "PreToolUse": [{"matcher": "Edit|Write|NotebookEdit|Bash|Monitor", "hooks": [{"type": "command",
       "command": "[ -x \"$HOME/bin/buddy\" ] || exit 0; { \"$HOME/bin/buddy\" gate; } 2>/dev/null || { echo \"buddy gate failed (status $?); refusing the tool call (the gate fails closed). Operator, from a terminal: sh scripts/install.sh in the buddy-system checkout\" >&2; exit 2; }",
       "timeout": 10, "onFailure": "block"}]}],
     "PostToolUse": [{"matcher": "*", "hooks": [
@@ -250,7 +250,7 @@ either. Sessions started after this pick it up:
 | Hook | Line | What it does | Needed? |
 | --- | --- | --- | --- |
 | `SessionStart` | `buddy hello` | registers the session; prints who holds what and any queued mail | yes |
-| `PreToolUse` | `buddy gate` | denies an edit inside another session's claim, or while paused | yes — this is the safety |
+| `PreToolUse` | `buddy gate` | denies an edit inside another session's claim, or while paused; a Monitor's command is a shell's, judged as Bash's (D-245) | yes — this is the safety |
 | `PostToolUse` | `buddy beat` | heartbeat; delivers the inbox; on matcher `*`, it also sees the browser tool calls `who` reports | yes |
 | `PostToolUseFailure` | `buddy beat` | on matcher `Bash`: a failed shell call releases its memory-slot booking at once rather than in 90 s (D-238) | only with the memory slot on |
 | `SessionEnd` | `buddy bye` | ends the session once no registered harness process for it is alive, so its claims can be freed | yes |
@@ -271,7 +271,7 @@ a `buddy` that cannot run cannot tell them apart, and Bash is refused with the
 rest. Reinstall from a terminal; if the checkout cannot build, `chmod -x
 ~/bin/buddy` turns the feature off (the `[ -x ]` guard) until it can. That
 switch is named here and not in the refusal, which the model reads.
-`scripts/install.sh` reports a gate still wired the old way (D-107). Its report reads the hook
+`scripts/install.sh` reports a gate still wired the old way (D-107), and records ACTION NEEDED for a gate matcher missing a tool README's names, such as Monitor (D-245). Its report reads the hook
 entries only; Claude Code unloads the whole file, hooks included, for a schema error in any
 other key, so whether it loads is for the user's own `claude doctor` to say, never a session's (D-184).
 Why each hook behaves as it does is in [docs/USAGE.md](docs/USAGE.md#hooks-in-detail).

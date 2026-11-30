@@ -59,7 +59,7 @@ inst() {
 cat > "$WORK/settings.json" <<'EOF'
 {"hooks": {
  "SessionStart": [{"hooks": [{"command": "[ -x \"$HOME/bin/buddy\" ] && \"$HOME/bin/buddy\" hello 2>/dev/null; exit 0"}]}],
- "PreToolUse": [{"matcher": "Edit|Write|NotebookEdit|Bash", "hooks": [{"type": "command", "command": "[ -x \"$HOME/bin/buddy\" ] || exit 0; { \"$HOME/bin/buddy\" gate; } 2>/dev/null || { echo \"buddy gate failed (status $?); refusing the tool call (the gate fails closed). Operator, from a terminal: sh scripts/install.sh in the buddy-system checkout\" >&2; exit 2; }", "timeout": 10, "onFailure": "block"}]}],
+ "PreToolUse": [{"matcher": "Edit|Write|NotebookEdit|Bash|Monitor", "hooks": [{"type": "command", "command": "[ -x \"$HOME/bin/buddy\" ] || exit 0; { \"$HOME/bin/buddy\" gate; } 2>/dev/null || { echo \"buddy gate failed (status $?); refusing the tool call (the gate fails closed). Operator, from a terminal: sh scripts/install.sh in the buddy-system checkout\" >&2; exit 2; }", "timeout": 10, "onFailure": "block"}]}],
  "PostToolUse": [{"hooks": [{"command": "\"$HOME/bin/buddy\" beat 2>/dev/null; exit 0"},
                             {"command": "\"$HOME/bin/buddylist\" alert 2>/dev/null; exit 0"}]}],
  "Stop": [{"hooks": [{"command": "\"$HOME/bin/buddy\" idle 2>/dev/null; exit 0"}]}],
@@ -786,7 +786,7 @@ $line"
 [ "${line##*settings unchanged: }" = "$(python3 -I scripts/gate-hook.py entry)" ] || fail "QA-9: the legacy line must end with README's entry, whole:
 $line"
 cmp -s "$WORK/s9legacy.json" "$WORK/s9legacy.orig" || fail "QA-9: the settings file was touched"
-printf '{"hooks": {"PreToolUse": [{"matcher": "Edit|Write|NotebookEdit|Bash", "hooks": [{"type": "command", "command": "/abs/bin/buddy gate", "timeout": 10, "onFailure": "block"}]}]}}\n' > "$WORK/s9bare.json"
+printf '{"hooks": {"PreToolUse": [{"matcher": "Edit|Write|NotebookEdit|Bash|Monitor", "hooks": [{"type": "command", "command": "/abs/bin/buddy gate", "timeout": 10, "onFailure": "block"}]}]}}\n' > "$WORK/s9bare.json"
 out=$(inst9 "$WORK/s9bare.json" 2>&1) || fail "QA-9: install over a bare gate failed:
 $out"
 echo "$out" | grep -qxF "install: gate: custom PreToolUse gate in $WORK/s9bare.json (command differs from README's); crash and timeout blocking NOT VERIFIED; compare README \"Hook wiring\"; settings unchanged; $LOADS" ||
@@ -825,7 +825,7 @@ out=$(inst9 "$WORK/s9bare.json" 2>&1) || fail "QA-9 (#158): install over a bare 
 $out"
 printf '%s\n' "$out" | grep -q '^install: ACTION NEEDED: gate: ' && fail "QA-9 (#158): a custom command with the key drew a gate record:
 $out"
-python3 -I -c 'import json; print(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Edit|Write|NotebookEdit|Bash", "hooks": [{"type": "command", "command": "/abs/bin/buddy gate", "timeout": 10}]}]}}))' > "$WORK/s9barenofail.json"
+python3 -I -c 'import json; print(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Edit|Write|NotebookEdit|Bash|Monitor", "hooks": [{"type": "command", "command": "/abs/bin/buddy gate", "timeout": 10}]}]}}))' > "$WORK/s9barenofail.json"
 out=$(inst9 "$WORK/s9barenofail.json" 2>&1) || fail "QA-9 (#158): install over a bare gate without the key failed:
 $out"
 echo "$out" | grep -qF "install: gate: custom PreToolUse gate in $WORK/s9barenofail.json (command differs from README's; onFailure is not \"block\")" ||
@@ -835,7 +835,7 @@ printf '%s\n' "$out" | grep -q '^install: ACTION NEEDED: gate: ' && fail "QA-9 (
 $out"
 python3 -I -c 'import json, sys
 e = json.loads(sys.argv[1]); h = e["hooks"][0]; del h["onFailure"]
-print(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Edit|Write", "hooks": [h]}, {"matcher": "NotebookEdit|Bash", "hooks": [dict(h, onFailure="continue")]}]}}))' "$(python3 -I scripts/gate-hook.py entry)" > "$WORK/s9two.json"
+print(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Edit|Write", "hooks": [h]}, {"matcher": "NotebookEdit|Bash|Monitor", "hooks": [dict(h, onFailure="continue")]}]}}))' "$(python3 -I scripts/gate-hook.py entry)" > "$WORK/s9two.json"
 out=$(inst9 "$WORK/s9two.json" 2>&1) || fail "QA-9 (#158): install over two gate hooks without the key failed:
 $out"
 [ "$(printf '%s\n' "$out" | tail -n 2)" = "install: done, but ACTION NEEDED (1 below)
@@ -870,6 +870,32 @@ $out"
 echo "$out" | grep -qxF "install: gate: no PreToolUse buddy gate hook in $WORK/s9stop.json (README \"Hook wiring\")" ||
 	fail "QA-9: a gate under another event is no PreToolUse gate:
 $out"
+# #157 (D-245): README's entry on the matcher before Monitor was named is
+# custom on the gate line and ONE ACTION NEEDED record among the last lines,
+# naming README's matcher; the file is left byte-identical. QA-1 (README's
+# entry: a bare done line) is the control. A settings path holding a control
+# character gets the record's own fallback, which prints no path.
+for s9m in "$WORK/s9oldm.json" "$(printf '%s/s9\tctl.json' "$WORK")"; do
+	python3 -I -c 'import json, sys
+e = json.loads(sys.argv[1]); e["matcher"] = "Edit|Write|NotebookEdit|Bash"
+print(json.dumps({"hooks": {"PreToolUse": [e]}}))' "$(python3 -I scripts/gate-hook.py entry)" > "$s9m"
+	cp "$s9m" "$WORK/s9oldm.orig"
+	out=$(inst9 "$s9m" 2>&1) || fail "QA-9 (#157): install over the old matcher failed:
+$out"
+	closing "$out" "QA-9 (#157)"
+	case $s9m in
+	*ctl.json) want="install: ACTION NEEDED: gate: no PreToolUse gate hook selects a tool README's gate matcher names, in a settings file whose path holds a control character: add it to the gate hook's matcher by hand" ;;
+	*)
+		echo "$out" | grep -qxF "install: gate: README's fail-closed gate entry in $s9m, but the gate's matchers miss Monitor: a command Monitor reaches it only as Bash, by Claude Code's undocumented rewrite (measured on 2.1.332), and a ws one not at all (D-245; ACTION NEEDED below); settings unchanged; $LOADS" ||
+			fail "QA-9 (#157): the old matcher is README's entry missing Monitor:
+$out"
+		want="install: ACTION NEEDED: gate: no PreToolUse gate hook in $s9m selects Monitor by name: a command Monitor reaches it only as Bash, by Claude Code's undocumented rewrite (measured on 2.1.332), and a ws one not at all (D-245): add it to the gate hook's matcher by hand, as README's \"Edit|Write|NotebookEdit|Bash|Monitor\" (--wire-hooks adds missing lines, never edits one)" ;;
+	esac
+	[ "$(printf '%s\n' "$out" | grep -c '^install: ACTION NEEDED: gate: ')" = 1 ] && printf '%s\n' "$out" | grep -qxF "$want" ||
+		fail "QA-9 (#157): want exactly one gate ACTION NEEDED record, $want:
+$out"
+	cmp -s "$s9m" "$WORK/s9oldm.orig" || fail "QA-9 (#157): the settings file was touched"
+done
 out=$(inst9 "$WORK/s9legacy.json" BUDDY_PYTHON="$WORK/no-python" 2>&1) || fail "QA-9: install without a python failed:
 $out"
 echo "$out" | grep -qxF "install: gate: not checked (no $WORK/no-python to decode $WORK/s9legacy.json); README \"Hook wiring\" has the fail-closed entry (D-107)" ||

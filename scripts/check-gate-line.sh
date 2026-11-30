@@ -178,14 +178,59 @@ legacy = subprocess.run(["python3", "-I", "scripts/gate-hook.py", "legacy"], cap
 def pre(*entries, **top):
     return dict(top, hooks={"PreToolUse": list(entries)})
 README = "README's fail-closed gate entry"
+OLD_M = "Edit|Write|NotebookEdit|Bash"  # README's matcher before #157
+# What a gap costs, pinned literally (D-245): Monitor beside a selected Bash
+# reaches the gate as Bash, by Claude Code's own rewrite (the Fable
+# gate-verdict lens; measured on 2.1.332), a ws one never.
+REW = "a command Monitor reaches it only as Bash, by Claude Code's undocumented rewrite (measured on 2.1.332), and a ws one not at all"
+GAP = "but the gate's matchers miss %s: %s (D-245; ACTION NEEDED below); settings unchanged"
 rows = [
     ("README's entry", pre(entry), README),
     ("a statusMessage beside it", pre({"matcher": m, "hooks": [dict(h, statusMessage="x")]}), README),
-    ("split in two entries", pre({"matcher": "Edit|Write", "hooks": [h]}, {"matcher": "NotebookEdit, Bash", "hooks": [h]}), README),
+    ("split in two entries", pre({"matcher": "Edit|Write", "hooks": [h]}, {"matcher": "NotebookEdit, Bash, Monitor", "hooks": [h]}), README),
     ("every tool", pre({"matcher": "*", "hooks": [h]}), README),
     ("a float timeout", pre({"matcher": m, "hooks": [dict(h, timeout=10.0)]}), README),
     ("a regex matcher", pre({"matcher": "^(Edit|Write)$", "hooks": [h]}), 'matcher "^(Edit|Write)$" not read as an exact list'),
-    ("Bash left out", pre({"matcher": "Edit|Write|NotebookEdit", "hooks": [h]}), "the gate's matchers miss Bash"),
+    ("Bash left out", pre({"matcher": "Edit|Write|NotebookEdit", "hooks": [h]}), GAP % ("Bash, Monitor", "Bash, Monitor calls never reach the gate")),
+    # #157 (D-245): README's entry on the matcher before Monitor was named is
+    # README's on another matcher, never "custom ... NOT VERIFIED" (judge()
+    # verified its onFailure and timeout: the install-report panel); the
+    # remedy is matcher-action's record.
+    ("the matcher before Monitor (#157)", pre({"matcher": OLD_M, "hooks": [h]}), GAP % ("Monitor", REW)),
+    # Neither a hook's own fault nor disableAllHooks hides the gap, nor the
+    # gap them (the panel: the developing machine's line never named Monitor).
+    ("the old matcher and disableAllHooks (#157)", pre({"matcher": OLD_M, "hooks": [h]}, disableAllHooks=True),
+     "the gate's matchers miss Monitor; disableAllHooks is true in the same file"),
+    ("the old matcher without onFailure (#157)", pre({"matcher": OLD_M, "hooks": [{k: v for k, v in h.items() if k != "onFailure"}]}),
+     '(onFailure is not "block"; the gate\'s matchers miss Monitor)'),
+    # The Codex design pass: README's command on the old matcher beside LEGACY
+    # is README's beside LEGACY, not the fail-open line (which every tool its
+    # matcher selects contradicts), with the gap said.
+    ("legacy beside README's on the old matcher (#157)",
+     pre({"matcher": OLD_M, "hooks": [h]}, {"matcher": OLD_M, "hooks": [{"type": "command", "command": legacy}]}),
+     "with the LEGACY command beside it (D-107): the gate runs twice per call and the old one decides nothing when buddy dies; "
+     "remove that entry; README's entry's matchers miss Monitor (D-245)"),
+    # ...but where the LEGACY hook selects the missed tool, that tool is gated
+    # by the fail-open line alone: the LEGACY verdict, as for any gap it fills.
+    ("legacy on Monitor beside README's on the old matcher (#157)",
+     pre({"matcher": OLD_M, "hooks": [h]}, {"matcher": "Monitor", "hooks": [{"type": "command", "command": legacy}]}),
+     "LEGACY fail-open command"),
+    # A regex nested past the parser's recursion limit (600 groups, a 6-deep
+    # file) is not judged, counted as selecting (the fail-closed panel: it made
+    # this report say "nested deeper" where it said LEGACY). It selects
+    # Monitor if parsed, so the verdict is the same on a Python that can.
+    ("a 600-group regex on the fail-closed entry beside legacy (#157)",
+     pre({"matcher": "(" * 600 + "Monitor" + ")" * 600, "hooks": [h]}, {"matcher": m, "hooks": [{"type": "command", "command": legacy}]}),
+     "LEGACY fail-open command"),
+    ("legacy on a 600-group regex beside README's on the old matcher (#157)",
+     pre({"matcher": OLD_M, "hooks": [h]}, {"matcher": "(" * 600 + "Monitor" + ")" * 600, "hooks": [{"type": "command", "command": legacy}]}),
+     "LEGACY fail-open command"),
+    # A repeat count past Python's limit raised OverflowError, a traceback
+    # (the Codex code pass); it selects no tool name, so the gap is said.
+    ("legacy on x{4294967296} beside README's on the old matcher (#157)",
+     pre({"matcher": OLD_M, "hooks": [h]}, {"matcher": "x{4294967296}", "hooks": [{"type": "command", "command": legacy}]}),
+     "with the LEGACY command beside it (D-107): the gate runs twice per call and the old one decides nothing when buddy dies; "
+     "remove that entry; README's entry's matchers miss Monitor (D-245)"),
     ("an if rule", pre({"matcher": m, "hooks": [dict(h, **{"if": "Bash(git *)"})]}), "an if rule narrows when it runs"),
     ("exec form", pre({"matcher": m, "hooks": [dict(h, args=[])]}), "exec form (args)"),
     ("disableAllHooks", pre(entry, disableAllHooks=True), "disableAllHooks is true in the same file"),
@@ -215,14 +260,15 @@ for i, (name, settings, want) in enumerate(rows):
     f = "%s/report-%d.json" % (work, i)
     json.dump(settings, open(f, "w"))
     got = subprocess.run(["python3", "-I", "scripts/gate-hook.py", "report", f], capture_output=True, text=True).stdout
-    custom = want != README and "LEGACY" not in want
-    if want not in got or (custom and "custom PreToolUse gate" not in got):
+    gap = "(D-245; ACTION NEEDED below)" in want
+    custom = want != README and "LEGACY" not in want and not gap
+    if want not in got or (custom and "custom PreToolUse gate" not in got) or (gap and not got.startswith("gate: " + README + " in ")):
         print("report row %r: want %r in: %s" % (name, want, got.strip()), file=sys.stderr)
         bad += 1
     line = got.rstrip("\n")
     if want == README:
         tail_ok = line == "gate: README's fail-closed gate entry in %s (onFailure block, timeout set)%s" % (f, TAIL)
-    elif custom or "beside it" in want:
+    elif custom or gap or "beside it" in want:
         tail_ok = line.endswith(TAIL) and line.count(TAIL) == 1
     else:
         tail_ok = TAIL not in line
@@ -349,6 +395,75 @@ for t in ("NaN", "Infinity", "-Infinity"):
 for how, inner in (("1", "1"), ("1e400", "1e400"), ("-1e400", "-1e400")):
     bad += deep("%s beside README's entry" % how, sibling(0, inner), lambda out: README in out)
     bad += browser("%s beside README's entry" % how, sibling(0, inner), True)
+# 3b. matcher-action (#157, D-245): install's ACTION NEEDED text for a tool
+# README's matcher names that no gate hook selects, read as the harness reads
+# a matcher. The old-matcher row is the positive control that the reader is
+# armed; every row that prints nothing beside it is a false-alarm control.
+MATCHER = gh.MATCHER
+if "Monitor" not in MATCHER.split("|") or tuple(MATCHER.split("|")) != gh.NEEDED:
+    print("README's matcher %r must name Monitor and be NEEDED %r (D-245)" % (MATCHER, gh.NEEDED), file=sys.stderr)
+    bad += 1
+LEG = {"type": "command", "command": legacy}
+act_rows = [
+    ("README's entry", pre(entry), None),
+    ("the old matcher", pre({"matcher": OLD_M, "hooks": [h]}),
+     "selects Monitor by name: " + REW + " (D-245): add it to the gate hook's matcher by hand"),
+    # Only a missed Monitor is blamed on Monitor (the panel).
+    ("Bash alone left out", pre({"matcher": "Edit|Write|NotebookEdit|Monitor", "hooks": [h]}), "selects Bash by name: Bash calls never reach the gate (D-245): add it"),
+    # With a LEGACY hook there, the fix is README's single entry: adding the
+    # tool to the fail-open line silenced the record (the panel).
+    ("README's beside LEGACY, both on the old matcher", pre({"matcher": OLD_M, "hooks": [h]}, {"matcher": OLD_M, "hooks": [LEG]}),
+     "selects Monitor by name: " + REW + " (D-245): make that file's PreToolUse gate README's single entry"),
+    # No hook runs: a matcher edit would change nothing, and the report says so.
+    ("the old matcher with disableAllHooks", pre({"matcher": OLD_M, "hooks": [h]}, disableAllHooks=True), None),
+    ("the old matcher, split", pre({"matcher": "Edit|Write", "hooks": [h]}, {"matcher": "NotebookEdit,Bash", "hooks": [h]}), "selects Monitor by name: " + REW),
+    ("Bash and Monitor left out", pre({"matcher": "Edit|Write|NotebookEdit", "hooks": [h]}), "selects Bash, Monitor by name: Bash, Monitor calls never reach the gate (D-245)"),
+    ("an anchored regex without Monitor", pre({"matcher": "^(Edit|Write|NotebookEdit|Bash)$", "hooks": [h]}), "selects Monitor by name: " + REW),
+    ("Monitor in a second entry", pre({"matcher": OLD_M, "hooks": [h]}, {"matcher": "Monitor", "hooks": [h]}), None),
+    ("every tool", pre({"matcher": "*", "hooks": [h]}), None),
+    ("an empty matcher", pre({"matcher": "", "hooks": [h]}), None),
+    ("no matcher", pre({"hooks": [h]}), None),
+    ("a regex selecting Monitor", pre({"matcher": "^(Edit|Write|NotebookEdit|Bash|Mon.*)$", "hooks": [h]}), None),
+    # Searched unanchored, as the harness tests a RegExp: "Monit[o]" selects
+    # Monitor (the Fable cross-check: a full match went unpinned).
+    ("an unanchored regex selecting Monitor", pre({"matcher": "Edit|Write|NotebookEdit|Bash|Monit[o]", "hooks": [h]}), None),
+    # Claude Code selects nothing for a matcher its RegExp rejects (2.1.332's
+    # source), so one Python cannot compile is no tool here: an over-warning
+    # at worst, never the silence that hid a gate running for no tool (the
+    # Fable gate-verdict lens).
+    ("a regex Python cannot read", pre({"matcher": "(", "hooks": [h]}), "selects Edit, Write, NotebookEdit, Bash, Monitor by name: Edit, Write, NotebookEdit, Bash, Monitor calls never reach the gate"),
+    ("an unreadable regex beside README's", pre(entry, {"matcher": "(", "hooks": [h]}), None),
+    ("README's on the old matcher beside LEGACY on x{4294967296}", pre({"matcher": OLD_M, "hooks": [h]}, {"matcher": "x{4294967296}", "hooks": [LEG]}),
+     "selects Monitor by name: " + REW + " (D-245): make that file's PreToolUse gate README's single entry"),
+    # The LEGACY hook reaches the gate too; its own fault is the report line's.
+    ("LEGACY on every tool beside the old matcher", pre({"matcher": OLD_M, "hooks": [h]}, {"matcher": "*", "hooks": [LEG]}), None),
+    ("LEGACY alone on the old matcher", pre({"matcher": OLD_M, "hooks": [LEG]}), "selects Monitor by name: " + REW + " (D-245): make that file's PreToolUse gate README's single entry"),
+    ("no gate hook", pre({"matcher": OLD_M, "hooks": [{"type": "command", "command": "true"}]}), None),
+    ("no hooks at all", {}, None),
+]
+for i, (name, settings, want) in enumerate(act_rows):
+    f = "%s/action-%d.json" % (work, i)
+    json.dump(settings, open(f, "w"))
+    got = subprocess.run(["python3", "-I", "-B", "scripts/gate-hook.py", "matcher-action", f], capture_output=True, text=True)
+    out = got.stdout
+    ok = got.returncode == 0 and not got.stderr and ((want is None and out == "") or (
+        want is not None and out.count("\n") == 1 and want in out and f in out and json.dumps(MATCHER) in out
+        and out.rstrip("\n").endswith("(--wire-hooks adds missing lines, never edits one)")))
+    if not ok:
+        print("matcher-action row %r: rc=%d %r %r" % (name, got.returncode, out[:400], got.stderr[-300:]), file=sys.stderr)
+        bad += 1
+for name, body in (("not JSON", "{"), ("NaN", json.dumps(pre({"matcher": OLD_M, "hooks": [h]}))[:-1] + ', "x": NaN}'),
+                   ("too deep", "[" * 100)):
+    f = "%s/action-bad-%s.json" % (work, name.replace(" ", "-"))
+    open(f, "w").write(body)
+    got = subprocess.run(["python3", "-I", "-B", "scripts/gate-hook.py", "matcher-action", f], capture_output=True, text=True)
+    if got.returncode != 0 or got.stdout or got.stderr:
+        print("matcher-action on a file it cannot read (%s): rc=%d %r %r" % (name, got.returncode, got.stdout, got.stderr[-300:]), file=sys.stderr)
+        bad += 1
+got = subprocess.run(["python3", "-I", "-B", "scripts/gate-hook.py", "matcher-action", work + "/absent.json"], capture_output=True, text=True)
+if got.returncode != 0 or got.stdout or got.stderr:
+    print("matcher-action on an absent file: %r %r" % (got.stdout, got.stderr), file=sys.stderr)
+    bad += 1
 # The walk's catch, on every Python and stack (Codex code pass): since the cap
 # no file reaches it by depth alone, so in-process, over an ordinary file, with
 # the walk made to raise what a too-deep walk raises: not checked, not a
@@ -375,5 +490,6 @@ EOF
 echo "check-gate-line: GREEN (README's entry is gate-hook.py's; under $n shell(s) [$shells]: real deny and two real allows pass through,"
 echo "  absent and non-executable stay silent, exits 1/2/126/127, a Go panic, SIGKILL before and after partial JSON, deny-then-exit-1,"
 echo "  hostile stderr and a missing interpreter each exit 2 with only the fixed line, every HOME holding a space; the old line still"
-echo "  lets the killed stub through; the install report judges 18 settings shapes (each README or custom gate line saying the file's loading is not checked) and 14 nested ones: past gate-hook.py's depth cap not checked, at it read, strings never counted, one pass;"
-echo "  NaN, Infinity and -Infinity not checked by the report and browser-report, as a string, a key, 1e400 read)"
+echo "  lets the killed stub through; the install report judges 26 settings shapes (each README or custom gate line saying the file's loading is not checked) and 14 nested ones: past gate-hook.py's depth cap not checked, at it read, strings never counted, one pass;"
+echo "  NaN, Infinity and -Infinity not checked by the report and browser-report, as a string, a key, 1e400 read;
+  README's matcher names Monitor, and matcher-action names a tool no gate hook selects in 9 shapes (README's single entry the fix beside LEGACY) and none in 12, nor in 4 unreadable files; D-245)"

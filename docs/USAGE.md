@@ -53,7 +53,11 @@ gate fails **closed**: an unreadable or corrupt ledger denies mutating tools
 rather than shrugging. And enforcement is **cooperative**. The gate adjudicates
 the paths tools declare (including cross-repo targets, against the *target*
 repo's ledger), but it cannot bind processes that bypass the harness. It is a
-seatbelt for agents, not a sandbox against them.
+seatbelt for agents, not a sandbox against them. A `Monitor` call's `command` is a shell
+script, judged as a `Bash` one is (D-245); README's matcher does not send a `PowerShell` one. A gate
+matcher missing a tool README's names (`Monitor`, wired before it was named: a command one
+reached the gate only as Claude Code's rewrite of it into `Bash`, a `ws` one never) is an
+`install: ACTION NEEDED: gate: ...` record, its fix the operator's edit.
 
 **An edit no claim of yours covers is caught (D-228).** A path a tool call
 declares (Edit, Write, NotebookEdit, a `file_path`, every side of a patch) that
@@ -1966,7 +1970,8 @@ worse, or swap is over 8 GB with under 30% free. A booking fades to nothing over
 90 s: it bounds how much may START inside one window, and is not a handover to
 the reading (on macOS what a start took shows there only as the kernel
 compresses or wires for it; measured, D-239). `buddy beat` drops a
-foreground call's booking when it ends. A failed call reaches beat only on
+foreground call's booking when it ends. A `Monitor` call is never foreground:
+the tool returns as its script starts, so its booking fades (D-245). A failed call reaches beat only on
 `PostToolUseFailure`: README's hook block carries that line (matcher `Bash`),
 and `install.sh --wire-hooks` appends it when missing. A lane, a VM and
 `&`-detached work are never released early; they fade.
