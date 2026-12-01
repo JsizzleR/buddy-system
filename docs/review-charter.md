@@ -368,13 +368,13 @@ ledger row entered through the CLI (D-006).
     fires on unlanded work.
 
 42. **`msg` names the harness's wake address for a quiet recipient; buddy still wakes nothing
-    (D-039).** Measured: a harness SendMessage wakes an idle session as a
-    marked peer message (host-verified sender pid), never the operator's turn. A body
-    cannot forge the wrapper, because the host escapes the tag. For a quiet target (idle, stale, or registered and not
+    (D-039).** Measured: SendMessage wakes an idle session as a
+    marked peer message (host-verified pid), never the operator's turn. A body
+    cannot forge the wrapper (the host escapes the tag). For a quiet target (idle, stale, or registered and not
     seen since) with exactly one live registered process whose `/tmp/cc-socks/<pid>.sock`
     exists as a socket, `msg` prints `SendMessage to "uds:…"` with a text ending "run buddy
-    inbox" that names the message id and the second (D-059, see 61). The body stays in the
-    ledger. One observation serves the line. No address when the recipient's running mail
+    inbox" that names the message id and the second (D-059, see 61). One observation serves the
+    line. A wake names its recipient's prompt size (D-252). No address when the recipient's running mail
     block exits on the send (its predicate, its flock; D-249). No send from buddy, no pane injection, no broadcast wake, no
     name mapping. Do not propose buddy calling the harness, carrying the body in the wake, or
     deriving the address from anything but a live, birth-time-checked registered pid. The opt-in

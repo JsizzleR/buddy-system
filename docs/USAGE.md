@@ -1217,6 +1217,16 @@ ended or killed (TaskStop, a crash), one still starting, or a sender with anothe
 reads as no block, and the wake is named as before. `buddy sent`'s
 re-suggested wakes are unchanged.
 
+**The recipient's prompt size (D-252).** A named wake is followed by the
+recipient's last observed prompt, in the roster's words: `…; this copy stays
+queued either way; its prompt was 276k (turn 13m ago)`. A wake opens a turn
+that re-reads that whole prompt (a mean of about 1.06 M prompt tokens a wake
+turn, four weeks), so a sender can hold or batch a wake to a large session.
+It is the observation `who` reads, for the current incarnation only, one
+request stale by construction; nothing observed adds nothing, and the clause
+before it is byte-identical. `release --to`'s notice carries it too; `buddy
+sent` and the no-wake note do not.
+
 The wake's text names the message id and the UTC time the wake was named
 (D-059, D-132), because Claude Code drops a peer message identical to the previous
 one from the same sender: with one fixed text, a second wake to the same lane

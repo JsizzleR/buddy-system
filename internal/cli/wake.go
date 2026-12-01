@@ -134,7 +134,36 @@ func wakeClause(st *store.Store, env Env, r recipient, now time.Time, id int64) 
 	if decl, ok, err := st.MailWaitLandedBy(r.si.SessionID, id); err == nil && ok && blockRunning(env, decl) {
 		return noWakeNote, false
 	}
-	return wakeFor(addr, id, now), true
+	return wakeFor(addr, id, now) + wakePromptNote(st, r, now), true
+}
+
+// wakePromptNote is the recipient's last observed prompt size, appended to a
+// wake msg names; "" when nothing of its current incarnation was observed.
+//
+// WHY (D-252, issue #178; docs/TAIL-HANDOFF-RESEARCH.md section 5, D). A
+// wake opens a turn that re-reads the recipient's whole prompt: over four
+// weeks 3,011 wake-opened turns cost a mean of about 1.06 M prompt tokens
+// each (a median of 3 requests, the first at a median of about 235k), 13.4%
+// of the machine's prompt. The sender is the one deciding whether to wake
+// now, hold or batch, and `who` already knew the size; the wake line did not
+// say it. The saving is the sender's behaviour and NOT MEASURED; the overhead
+// report's peer:buddy-wake row is the before and after.
+//
+// ONE READER: sampleOf, the observation `wait check` and `who`'s WAITING line
+// read, for the recipient's current incarnation only, from the same `r.si`
+// the address was formed from. The words are the roster's (`prompt 276k`,
+// `turn 3m`), dated by the turn's own time because the number is one request
+// stale by construction (contextNote). Model, window, handoff word and cache
+// tier are left to `who`: some 30 bytes on a line read on every send, not 100.
+// AFTER the clause, so the clause's own bytes, and a grep for the SendMessage
+// text (D-247), are unchanged; on the same line (D-041), and so in its stderr
+// copy (D-052). A read error is the unobserved arm: nothing added.
+func wakePromptNote(st *store.Store, r recipient, now time.Time) string {
+	c, ok := sampleOf(st, r.si)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("; its prompt was %s (turn %s ago)", tokens(c.Prompt), age(now, c.TurnAt))
 }
 
 // noWakeNote names no address, so a sender that greps for one finds none.

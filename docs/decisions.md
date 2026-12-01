@@ -2113,6 +2113,7 @@ mutation (`a && a`) survived for the wrong reason (it short-circuits on "dead");
 fails the probe-once test.
 
 *Amended by D-249:* a send the recipient's running `wait --for-mail --block` exits on names no address: `no wake needed` instead.
+*Amended by D-252:* a named wake also names the recipient's last observed prompt size.
 
 ## D-040 — `busy` drains the inbox into the prompt that opens a turn
 
@@ -18265,3 +18266,29 @@ diff until its row is widened, and nothing but review sees that.
 - USAGE: "Memory slot" (the release paragraph); index: CLAUDE.md's "Memory slot" line
 - skill: none (no verb or flag)
 - amends: D-238 (what beat releases), D-245 (the old matcher's Monitor row is marked)
+
+## D-252 — When `msg` names a wake, its result line also names the recipient's last observed prompt size, in the roster's words, read by the one reader `who` uses; nothing observed adds nothing, and the wake clause is byte-identical (#178)
+
+2026-12-01 (UTC) · lane issue178 (Opus 5.5 at high, run r1201b, class code, tier lite) under orc-16, then orc-17, on the operator's words in orc-16's pane on 2026-12-01: "yes go ahead and work whatever wont require interaction from me". Fixes #178 (docs/TAIL-HANDOFF-RESEARCH.md section 5, proposal D; #150).
+
+**Why.** A wake opens a turn that re-reads the recipient's whole prompt: four weeks, 3,011 wake-opened turns, 3,196 M prompt tokens (13.4% of the machine's), a mean of about 1.06 M a turn, a median of 3 requests, the first at a median of about 235k. The sender decides whether to wake now, hold, or batch, and `who` already showed the size; the wake line did not.
+
+**What.**
+- `wakeClause` appends `wakePromptNote`, ``; its prompt was 276k (turn 13m ago)``, after `wakeFor`'s clause, only where it returns an address. The read is `sampleOf`, the observation `who`'s WAITING line and `wait check` read, for the recipient row msg already observed and its current incarnation only, never a second copy. The words are the roster's (`prompt`, `turn`, `tokens`, `age`), dated by the turn's own time because the number is one request stale (contextNote).
+- Nothing observed for that incarnation, or a read error: nothing added, and the line is D-249's byte for byte. The clause's own bytes are unchanged, so a grep for the SendMessage text (D-247) still finds it.
+- On the same line (D-041) and so in its stderr copy (D-052, D-097). `release --to`'s notice goes through `wakeClause` and carries it; D-249's no-wake note (no address) and `buddy sent`'s re-suggested wakes do not.
+- 36 bytes for a size under 1M and a turn under an hour, on a send that names a wake.
+
+**Measured.** Not the saving: it is the sender's behaviour and NOT MEASURED. The before-and-after measure is table T's `peer:buddy-wake` row per week (`scripts/overhead-report.sh`); the re-measure is the operator's.
+
+**Cut.** The roster's whole `contextNote` (model, effort, window, handoff word, cache tier): some 100 bytes on every waking send, and the routing question is `who`'s. A rule that refuses or holds a wake above a size: buddy wakes nothing and refuses nothing on an observation (invariant 10); the size is a word. A skill line teaching senders to hold or batch: not in #178's scope; open for the operator.
+
+**Recorded open.** The size is the recipient's LAST observed request, as `who` says it: a session that compacted or grew since its last beat reads stale, and the turn age beside it is how a reader tells. A `bye` that lands between `observe` and the sample read still prints the size (Codex code pass, answered): it is the size of the incarnation the address was formed from in that same observation, and the address is as stale in that interleaving (D-039's one observation; D-249's accepted redundant wake); an ended check would be a third query with its own window.
+
+**Review.** Lite, one Codex fold. Self-review: 1 raised, 1 fixed: the incarnation comparison survived its mutant, because the store's join already hides an ended incarnation's sample after a revival; it guards only a revival between `observe` and the read, now pinned by calling `wakePromptNote` with the recipient observed before it. Codex@xhigh code pass (`CODEX_DIFF=fc0742e..e522deb`): 1 raised, 0 fixed, 1 answered (a `bye` between the two reads; Recorded open). Mutation check in a private copy: 7 mutants (no size; a size with nothing observed; no incarnation comparison; the size before the clause; the size on the no-wake note; the size with no wake; no turn age), all 7 killed by a test.
+
+### Where it lives
+- Code: `internal/cli/wake.go` (`wakeClause`, `wakePromptNote`). Tests: `internal/cli/wakesize_test.go` (`TestMsgWakeNamesTheRecipientsLastObservedPrompt`: observed, nothing observed, an ended incarnation's observation, and the no-wake control; `TestMsgNoWakeNoteCarriesNoPromptSize` beside its positive control; `TestWakePromptNoteIsTheObservedIncarnations`: a revival between `observe` and the read, which the store's join cannot see).
+- Wording: USAGE "Waking a session at its prompt" (its D-252 paragraph); skill: none (no verb or flag)
+- index: CLAUDE.md § Decisions, the "Wakes" line
+- amends: D-039 (a named wake also names the recipient's prompt size)
