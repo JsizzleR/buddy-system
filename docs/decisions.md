@@ -18322,3 +18322,28 @@ diff until its row is widened, and nothing but review sees that.
 - index: CLAUDE.md § Decisions, the "Launching" line (number and rule)
 - GIVEN: 83 (confirmed by `buddy who` in the same foreground call)
 - amends: D-144 (a start runs in the foreground with its confirm, not in the background); D-209 (the admit runs without `--wait` first)
+
+## D-254 — A lane past its handoff size writes no state note: it hands its claims to its coordinator in one report, and the coordinator briefs the successor from the ledger and git (issue #179; amends D-055, D-064, D-224)
+
+2026-12-01 (UTC) · lane issue179 (Sonnet 5.5 at high, class docs, tier lite) under orc-18, on the operator's words in orc-17's pane at about 02:30Z and 05:35Z ("yes go ahead and work whatever wont require interaction from me"). Proposal E of `docs/TAIL-HANDOFF-RESEARCH.md` section 5 (#153).
+
+**Measured** (that note, section 3, weeks of 11-16 and 11-23; `sh scripts/overhead-report.sh`, table U2): 1,789 requests after the first handoff notice; finishing the step and writing the note were 578 of them (32.3%, 185 M tokens), the requests whose act is the note 97 (30.9 M). The longest phase is after the note (864 requests, 47.8% of post-notice tokens): report, hand-on and replies.
+
+**The rule.** A lane told it is past its size finishes the tool step in hand and starts nothing, writes no state note, and in ONE Bash call releases every claim `--to orc-<project>` and sends `PAST SIZE+DONE`. The message carries what the ledger and git cannot show or would not make plain: the tip, why anything is uncommitted, an unfinished rebase or merge, each test run (an unnamed one counts as not run), the review passes spent or none (unnamed, they are unknown, not zero: the coordinator looks for them, and where it cannot tell, the operator decides on another), files outside the worktree, a stash, what is owed, what the operator typed in its pane. With nothing to hand on, the message goes alone. The coordinator closes the pane, keeps the worktree, writes `<item>-2`'s brief from the original brief, that message, the claims and git, and hands the claims to the successor (fleet skill step 10; `resume.md`, "Replacing a lane at its handoff size"). `resume.md`'s crash case (step 5) now writes the same brief.
+
+**Why the claims go to the coordinator in the same call.** The old rule had the lane wait to be told `<item>-2` and then release to it: another turn at past-size cost, in the phase the research measured as the largest. Handing to the coordinator makes the one message also the lane's DONE, so the pane closes on the evidence the operator already requires (no claims, no wait, no job), and the paths stay held while uncommitted work sits in the worktree. The alternative, the coordinator releasing under the live lane's `--session`, was cut: it acts as a session that is still running.
+
+**Measured here** (installed `buddy`, a temporary repository's ledger): one `release <two claims> --to <coordinator>` moved both with a timer wait standing, and the wait stood until `wait clear`; the same call naming a `.buddy/slot/browser` claim refused the whole set; a `BASED ON` claim kept its declaration through that hand-on and the coordinator's next one. In a temporary git repository: `diff --stat` showed nothing for staged-only work (the old `resume.md` command); `status --short` showed a resolved, unfinished rebase as a plain `M`, and `log <base>..HEAD` then left out the lane's own commit; `status.showUntrackedFiles=no` hid new files until `--untracked-files=all`; `status.short=true` gave the short form until `--long`.
+
+**Considered and cut.** A WIP commit before stopping: the successor works in the same worktree, so nothing is lost without one. A coordinator's own handoff: unchanged (`handoff.md`), since what it holds (promises, lanes, jobs) is in no ledger or tree and the research measured lanes' notes with it, not apart.
+
+**Recorded open.** The saving is not measured: the note phase (329 requests, 106 M) is the ceiling of what goes, and the coordinator now spends requests assembling. The notice `internal/cli/handoff.go` prints still says "finish the round" and points a lane at step 6 (the core skill's step is 5), and `docs/USAGE.md` quotes it: code, out of this item, reported to orc-18. The operator's own standing decisions on the developing machine still say a lane writes its state note; only the operator edits them.
+
+**Review.** Lite. Self-review: 5 raised, 5 fixed ("park it as step 3 does" read as a full lane's wait; a running subagent unnamed; a parked item and an idle slot handed to the successor; the crash case had no claim source once the notice's was named; a relayed operator mark dropped from the successor's brief). Codex@xhigh code, one pass (`CODEX_DIFF=c940a79..15a046a`, 273 s): 3 raised, 3 fixed (an unnamed review pass read as not run would allow one past the ceiling; a lane with nothing to hand on was refused and its `&&` swallowed the report; `status.short=true` hid an unfinished rebase). No re-verify at lite. No code changed, so no mutation check; the skill tests failed twice on a lone flag beside the wrong verb and pass.
+
+### Where it lives
+- skill: core, "Landing through an orchestrator" lane step 5; fleet, Landing step 10; `resume.md`, steps 5 and "Replacing a lane at its handoff size"
+- docs: `docs/examples/fleet-conventions.md`, "Handoff size"
+- index: CLAUDE.md "Handoff size" line
+- GIVEN: 114
+- amends: D-055 and D-064 (a lane no longer finishes its round or item past the size); D-224 (its claim-time line points at the same step)

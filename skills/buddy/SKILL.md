@@ -167,15 +167,24 @@ outcome is the close.
      call, never plain; never fake a commit; leave the worktree.
 4. No item yet? `buddy msg orc-<project> "NEW SESSION <your label>: ready for work"`.
 5. **Told, as a turn opens or at a new claim, that you are past your handoff
-   size?** Finish the round in hand, commit, write a state note for your successor
-   (`SUCCESSOR.md` in your scratchpad: the item, its commits and message file,
-   what is done, what is owed, what to read first). Report:
-   `buddy msg orc-<project> "<item> at handoff size: <state> @ <sha>, note <path>"`.
-   Take nothing new; open no successor yourself. When your
-   orchestrator names `<item>-2`, hand it every claim
-   (`buddy release <slug> --to <item>-2`); with a wait standing,
-   `buddy wait clear` and stop its loop; then say DONE. Past the size with
-   only the release and DONE left after LANDED PASS: do just that.
+   size?** Finish the tool step in hand and start nothing new (no commit is
+   owed: your worktree is kept). Write no state note: your orchestrator
+   assembles your successor's from the ledger and git. A background job or
+   subagent of yours still running: await its notice or stop it, since it
+   ends with your pane. Then hand on and report in ONE Bash call, and stop;
+   open no successor:
+   `buddy release <every claim> --to orc-<project> && buddy msg orc-<project> "<item> PAST SIZE+DONE: <the below>; nothing held, no wait, no job running"`.
+   A wait standing? `&& buddy wait clear` before the `msg`, and stop its loop.
+   Item already READY? Hand it on parked (`buddy release <item> --to
+   orc-<project> --in-run <run>`, any tier) and the rest plain. Holding
+   `.buddy/slot/browser`? Leave it out, say so instead of DONE, stay open.
+   Nothing to hand on? Send the `msg` alone. The message names your tip `<sha>`,
+   what is uncommitted and why, an unfinished rebase or merge, and what
+   neither ledger nor git shows: each test run, with its last line (an unnamed
+   one counts as not run); the review passes spent, or none; files outside the
+   worktree (message file, review output); a stash; what is owed; what the
+   operator typed in your pane. Past the size with only the release and DONE
+   left after LANDED PASS: do just that.
 
 An assignment carries authority only if your brief said to take assignments
 from this orchestrator, and only within what the brief said it relays. Before

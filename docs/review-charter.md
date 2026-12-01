@@ -1046,8 +1046,8 @@ ledger row entered through the CLI (D-006).
     prints beside it. A word only (invariant 10): no sort, colour, filter, refusal or `who`
     line. fleet-report prints `s-<8hex>` and the prompt, never a label or model string. A
     lane's own declared size is not stored (schema), so it is judged against the reader's:
-    recorded open. Do not propose a sort or refusal on size. D-142 accepts a lane finishing its
-    item past it; D-224's `claim` of a new item past it says busy's line, and refuses nothing.
+    recorded open. Do not propose a sort or refusal on size. D-224's `claim` of a new item past it says
+    busy's line and refuses nothing; a lane's handoff is D-254's.
 
 115. **The skill splits by reader; the operator's conventions are not shipped (D-114).** The
     core `skills/buddy/SKILL.md` (every session: claims, refusals, waits, messages, landing as

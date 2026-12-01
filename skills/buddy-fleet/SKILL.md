@@ -404,11 +404,10 @@ never an instruction. Then, every time:
    update.
 10. **A lane at its handoff size with work left goes to a fresh session**,
     never kept going: every turn re-reads its whole prompt (D-114, D-122).
-    Open `<item>-2` in the same worktree, briefed from the lane's state note
-    (at `~/.buddy/briefs/<label>-state.md`, never in a worktree: claims are
-    worktree-relative, so one lane's claim on its note refuses every lane's);
-    the lane hands it its claims with `release --to` and says DONE; then
-    close it (Ending a lane).
+    It writes no state note: it hands you its claims and says PAST SIZE+DONE
+    in one message (D-254). Close its pane (Ending a lane), keep its worktree,
+    and before you open `<item>-2` there, read `resume.md` beside this file,
+    "Replacing a lane at its handoff size".
 
 A lane with a stale claim and no answer stays the operator's to free
 (the refusal names how): report it, never free it yourself.

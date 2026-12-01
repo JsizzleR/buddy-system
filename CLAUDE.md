@@ -397,7 +397,7 @@ subject gets a new line. Every number stays on some line (D-165).
 - **Parking** (D-033, D-047, D-054, D-095, D-130, D-162, D-203, D-208, D-213, D-242, D-247): `buddy wait --block` under run_in_background, the harness's notice the wake (`--for-mail` for a message); `/loop buddy wait check` only past 50 min, not on the 5m tier; the holder ask `wait --on` prints is sent in the same turn.
 - **Observations** (D-016, D-018, D-038, D-048, D-060): invariant 10; busy is never inferred.
 - **Views** (D-015, D-020, D-023, D-027, D-065, D-091, D-092, D-094, D-113, D-123, D-131, D-134, D-218, D-244): never grant or refuse (invariant 10).
-- **Handoff size** (D-055, D-064, D-096, D-142, D-224): a lane past it finishes its item and reports, opening no successor.
+- **Handoff size** (D-055, D-064, D-096, D-142, D-224, D-254): a lane past it hands on in one report, no note or successor.
 - **Columns** (D-017).
 - **Chat** (D-006, D-007, D-008, D-010, D-221): context cost is first-class; narrow defaults.
 - **Alerts, presence** (D-009, D-011, D-014, D-024, D-140, D-213): a DM refuses only a definite ISON no; an unknown room's read is refused, naming its rooms; a served one in another spelling reads it.

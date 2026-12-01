@@ -95,9 +95,10 @@ skill).
 
 - **Handoff size: <300k>**, set fleet-wide in the settings `env` block
   (`BUDDY_HANDOFF_AT`) and on each lane's tab (`--env BUDDY_HANDOFF_AT=<n>`).
-  A lane at its size with work left goes to a fresh session `<item>-2`,
-  briefed from the lane's state note, which takes the claims with
-  `buddy release --to`; it is never kept going.
+  A lane at its size with work left hands its claims to the orchestrator in
+  one report and writes no state note; the orchestrator briefs a fresh session
+  `<item>-2` from the ledger and git and hands it the claims with
+  `buddy release --to`. The lane is never kept going.
   *Why:* one cost audit counted 75 sessions past 300k; one lane kept on went from
   402k to about 710k over four review rounds, every turn re-reading the whole
   prompt.
