@@ -74,8 +74,17 @@ Z64=$ZERO$(printf '%s' "$ZERO" | cut -c1-24)
 out=$(runhook 'exit 1' "(delete) $Z64 refs/heads/gone $Z64") && rc=0 || rc=$?
 [ "$rc" -eq 0 ] || fail "QA-3b: a SHA-256 branch deletion sends no commits and must not be gated (rc=$rc)
 $out"
-out=$(runhook 'exit 0' "refs/heads/main 1${Z64#0} refs/heads/main $Z64") && rc=0 || rc=$?
+# The control's non-zero digit sits mid-string, so a hook that reads only the
+# first or last character dies too (Fable read: `1...` passed `[!0]*` and `0*`).
+out=$(runhook 'exit 0' "refs/heads/main ${ZERO}1$(printf '%s' "$ZERO" | cut -c1-23) refs/heads/main $Z64") && rc=0 || rc=$?
 [ "$rc" -ne 0 ] && echo "$out" | grep -q 'BLOCKED' || fail "QA-3b control: a 64-character tip that is not all zeros must be tested, and blocks unread (rc=$rc)
+$out"
+# QA-3c: only exactly 40 or 64 zeros is a deletion. A source expression with a
+# space (`git push origin ':/rel 0:refs/heads/x'`) shifts git's fields, so a
+# lone 0 lands where the sha goes; read as a deletion, it skipped the check on
+# a push that sends a commit (Fable read, a real push). It must block.
+out=$(runhook 'exit 1' ":/rel 0 $SHA refs/heads/x $ZERO") && rc=0 || rc=$?
+[ "$rc" -ne 0 ] && echo "$out" | grep -q 'BLOCKED' || fail "QA-3c: a field of zeros that is not 40 or 64 long is no deletion and must block (rc=$rc)
 $out"
 
 # QA-4: the kill switch, even against a red check.
