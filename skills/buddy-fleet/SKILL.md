@@ -250,12 +250,15 @@ never an instruction. Then, every time:
    squash can silently revert what `<base>` has and `<tip>` lacks) and
    `git log --merges <base>..<tip>` prints nothing. Either failing, do not
    squash it: the lane re-reports the base it sits on, or rebases its merge
-   out; one still to move is restacked (step 6), a closed one goes as in
-   step 4. Then `git commit-tree -p <base> -m squash '<tip>^{tree}'` (prints
-   one commit holding the lane's whole `<base>..<tip>`),
+   out (base on main: `git rebase --no-update-refs <main>`, which can drop
+   a merge-only hunk: before the pick, `git diff <flags> <old tip> <new tip>`
+   must show only main's changes); one still to move is restacked (step 6), a
+   closed one goes as in step 4. Then
+   `git commit-tree -p <base> -m squash '<tip>^{tree}'` (one commit holding
+   the lane's whole `<base>..<tip>`),
    `git cherry-pick -n <that sha>`, then
    `git commit -F <its message file>`. On a conflict: resolve, `git add` or
-   `git rm`, commit. `<flags>` below stands for the options in
+   `git rm`, commit. `<flags>` stands for the options in
    `git diff --no-ext-diff --no-textconv --ignore-submodules=none` (your diff
    config hides differences otherwise). A modify/delete may be a rename the net diff
    lost: before `git rm`, read both sides,
@@ -269,16 +272,15 @@ never an instruction. Then, every time:
    later commits unseen (#175).
    Under Claude Code's Bash sandbox,
    `git worktree add` and `remove` and that worktree's `cherry-pick -n` and
-   `commit` fail "Operation not permitted" (the sandbox keeps the repository's
+   `commit` fail "Operation not permitted" (the sandbox keeps
    `.git/worktrees` read-only): run those calls with the sandbox off
    (`dangerouslyDisableSandbox`); `git merge --ff-only` from the main checkout
    runs sandboxed. Right after each commit, check it is the lane's work,
    whatever its base.
-   `git diff <flags> --stat=200 HEAD~ HEAD` names the files its READY names and no
-   others, hunks you carried aside (compare with the READY, not with
+   `git diff <flags> --name-only --no-renames HEAD~ HEAD` names the files its
+   READY names and no others, hunks you carried aside (compare with the READY, not
    `<base> <tip>`, which a wrong base fools alike). Names alone hide a dropped commit, so also:
-   `git log --oneline <base>..<tip>` lists the lane's commits, all of them and
-   no others;
+   `git log --oneline <base>..<tip>` lists exactly the lane's commits;
    `git merge-tree --write-tree --name-only --merge-base=<base> HEAD~ <tip>`
    prints a tree id, then any conflicted paths;
    `git diff <flags> <that tree id> HEAD` must be empty, or only your
@@ -349,24 +351,21 @@ never an instruction. Then, every time:
    rerun starting this turn, or the riders change):
    `buddy release <run> --outcome aborted --note "<what happened, who reruns>"`,
    and form the next run.
-5. **After each landing, tell every lane still working the new main**, so
-   any rebase it needs goes onto that, not onto the tree it started from. A
-   READY lane built on ANOTHER lane's branch, whose fold has since moved it,
-   you can restack yourself while it is parked (Restacking a dependent
-   lane, below).
+5. **After each landing, tell every lane still working the new main**: any
+   rebase it needs is `git rebase --no-update-refs --onto <new base> <old base>`
+   (a bare `git rebase main` can replay old squashes), but one that merged main
+   takes step 3's. A parked READY lane on ANOTHER lane's moved branch you can
+   restack yourself (Restacking a dependent lane, below).
 6. **Never hold new lanes for a run in flight.** The next round may branch
    from the run's pinned tree, or a READY lane's tip, instead of main; the
-   brief names that base, and the lane's READY repeats it. Step 3 squashes
-   each lane's own `<base>..<tip>`, so a commit on the run's tip that touches
-   only docs or ledgers (its batch record) never forces a restack.
-   A code change under a lane does: an item ejected on a red,
-   or a fold. Then restack its dependents (tell a lane still working to
-   rebase itself, `git rebase --no-update-refs --onto <new base> <old base>`:
-   a bare `git rebase main` can replay an old run's squashes into its
-   range) and land none of them before each has re-reported on its new
-   tip. A restacked lane's base is then the tree it now sits on: its
-   READY names that, and the next restack or squash starts from it (the
-   brief's base would carry the fold's commits along) (D-119). A rider's claim
+   brief names that base and the READY repeats it. Step 3 squashes
+   each lane's own `<base>..<tip>`, so only a code change under a lane (an item
+   ejected on a red, a fold) forces a restack, never a docs- or ledger-only
+   commit on the run's tip (its batch record). Then restack its dependents (tell
+   a lane still working to rebase itself, per step 5) and land
+   none before it re-reports on its new tip. A restacked lane's READY names the
+   base it now sits on, and the next restack or squash starts there, not at the
+   brief's, which carries the fold along (D-119). A rider's claim
    on the path must not hold them either: have that lane park it (A rider's
    claims at READY, below).
 7. **Before you hand off or exit, sweep your assignments**: `buddy who` each

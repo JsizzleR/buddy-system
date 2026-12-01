@@ -89,7 +89,7 @@ The recipe:
    `buddy release gh-stack --outcome aborted --note "<B> conflicted on <A> @ <sha>"`,
    and tell B: "restacking you onto <A> @
    <sha> conflicted and was aborted; your branch is unchanged. Rebase onto it
-   yourself, resolve, re-run your checks, and report READY again." Never
+   yourself (`git rebase --no-update-refs --onto <A> <A's old tip>`), resolve, re-run your checks, and report READY again." Never
    resolve a conflict in a lane's worktree. Skip step 5; step 6 still holds.
 5. Clean: `buddy release gh-stack --outcome pass --note "<B> now <new sha>"`,
    then tell B in words: "restacked onto <A>
