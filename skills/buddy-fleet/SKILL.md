@@ -32,30 +32,32 @@ nobody authorised.
   it). Your workspace is the part of `$HERDR_PANE_ID` before the colon:
   `herdr tab create --workspace <ws> --cwd <repo> --label <label> --env BUDDY_LABEL=<label> [--env BUDDY_CHAT=off] --no-focus`
   prints the new tab's `root_pane` id (`BUDDY_LABEL` makes the lane's `hello`
-  wear that label, so `buddy msg <label>` reaches it by the name you gave it;
+  wear that label, so `buddy msg <label>` reaches it;
   a label is `a-z 0-9 . _ -`, a letter or digit at each end, not another
   session's id or open slug: one outside that is refused and the lane wears
   `<repo>/s-<8hex>`, warned in its digest, which is also the name every lane
   wears without one; `BUDDY_CHAT=off` drops the
-  digest's chat line, for a lane that never reads chat); then
-  `herdr agent start <label> --kind claude --pane <pane id> -- -n <label> --session-id <uuid> --model <model> --effort <effort> --permission-mode <mode> "You are <label>. Read <brief file> in full and follow it as your brief."`.
-  The model and effort are the operator's default lane model and effort,
+  digest's chat line, for a lane that never reads chat); then start and
+  confirm a Claude lane in ONE foreground Bash call (tool timeout 120000),
+  `buddy mem admit lane && { <start> ><log> 2>&1; <poll>; buddy who <uuid>; }`:
+  <start> is `herdr agent start <label> --kind claude --pane <pane id> --timeout 10000 -- -n <label> --session-id <uuid> --model <model> --effort <effort> --permission-mode <mode> "You are <label>. Read <brief file> in full and follow it as your brief."`,
+  <poll> `n=0; until buddy who <uuid> >/dev/null 2>&1 || [ $n -ge 30 ]; do sleep 1; n=$((n+1)); done`.
+  <uuid> is fresh from `uuidgen`. The start exits 1, lane up or not (herdr
+  waits for an idle agent; a briefed one is busy): the verdict is `buddy
+  who`'s row (live with its pid, not GONE, or ended). A background start's notice, failed
+  or not, costs a turn (D-253). Admit refused (exit 3, nothing
+  started): `buddy mem admit lane --wait 600` instead, in background; its
+  notice carries the row. Unknown after 30 s: `agent_pane_busy` in the log
+  is retried (D-082); else `herdr pane get <pane id>` (`blocked`: a dialog,
+  the operator's). Never start a lane twice (D-144).
+  The model and effort are the operator's lane defaults,
   full tier included, unless the pick rule moved a lite or chore item or the
   operator named the item for another model (Review depth, below).
   The brief goes in a file: herdr refuses an agent argument holding a
   newline or a backtick (D-082). A lane that may run past the fleet-wide
   handoff size gets its own, `herdr tab create … --env BUDDY_HANDOFF_AT=<n>`,
   which reaches the lane's hooks; without it a lane hears the settings one,
-  or nothing (D-064, D-096). A start refused with `agent_pane_busy` (the pane is not
-  yet at its shell prompt) works when retried seconds later (D-082). A start
-  that answers `timed out waiting for agent startup` has usually started the
-  lane anyway, but herdr then does not know it by label: wait on it by pane
-  id, and check `buddy who <its full session id>` (D-122). On a Claude lane
-  the start runs to its timeout every time: run it in the background, or
-  pass a short timeout (`herdr agent start … --timeout 10000`), rather than
-  wait it out. Never retry a timed-out start: confirm the lane by its first
-  `buddy msg` or by `buddy who <its full session id>`; retry only on
-  `agent_pane_busy` (D-144).
+  or nothing (D-064, D-096).
   Pass the mode the operator decided for lanes, never a more permissive one
   than your own. Without the flag a lane starts in manual mode (D-056), and
   every tool call it makes, each `buddy msg` report included, waits for an
@@ -74,11 +76,8 @@ nobody authorised.
   and heavy jobs (a whole-package or `-race` test run, a done-check, a VM),
   not only your fleet's. A free-memory reading cannot see a lane that has
   started but not yet peaked, so lanes started seconds apart each see
-  headroom and all start: 12 lanes resumed 3 s apart ran tests, swap ran
-  out, and the OS suspended the terminal holding every lane, a hard
-  freeze (#144). Where `buddy mem status` says
-  ON, that is the check (a launch script runs `buddy mem admit lane --wait
-  600` first; init and `BUDDY_MEM_OK` are the operator's); else the gate or
+  headroom and all start: 12 lanes did, and the OS froze (#144). Where `buddy mem status` says
+  ON, that is the check (the start's own admit, above; init and `BUDDY_MEM_OK` are the operator's); else the gate or
   reading your operator names, or free memory (`memory_pressure -Q`) less
   2.3 GB (one cold Go link) per running lane that may start one. The operator's lane cap is a
   ceiling, not a target. After a crash or reboot, read
@@ -124,8 +123,8 @@ nobody authorised.
   brief does not say so refuses your assignments as a peer's instructions,
   and it is right to; so does a lane's permission classifier, for content
   decisions relayed under a brief that relays only assignment (D-083, D-109).
-  `buddy msg` to a lane that has not said `hello` yet is REFUSED, not queued:
-  message it only once `buddy who <its full session id>` knows it (seconds).
+  `buddy msg` to a lane before its `hello` is REFUSED, not queued: send
+  only once `buddy who <its full session id>` knows it.
   The `-n` name is what `SendMessage` and `claude agents --json`
   show; `claude agents --json` lists every session with `sessionId`,
   `status`, and `waitingFor` an approval. A new lane's first request writes
