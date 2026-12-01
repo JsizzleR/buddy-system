@@ -98,7 +98,7 @@ its process GONE, or ended. Choose one:
   declared wait (never a blocking one, which does not return), then
   `&& buddy msg ...`. One request, not two. The wake stays its own call
   (its text names the message's id), in the SAME response as your next
-  call (the wait) or beside your closing text: never a request of its own.
+  call or beside your closing text: never a request of its own.
 - Your own mail arrives by itself (under Codex it does not: run
   `buddy inbox`), on your own tool calls, at a prompt that opens a turn,
   and at your Stop: mail that lands as your turn ends holds the
@@ -224,7 +224,7 @@ it reads it for a fraction. Nothing wakes you on time
 by itself, so decide BEFORE you end a turn that something else will end:
 
 - **Your own long run** (a test tier in the background) that might
-  run past the hour, from about 50 minutes:
+  pass about 50 minutes:
   `buddy wait --until <its length plus slack> --note "<the run>"`,
   then arm `/loop buddy wait check` if its keep-alive line says
   to (not on a 5-minute tier), with NO interval (`50m`, "every 50m": a cron,
@@ -232,17 +232,23 @@ by itself, so decide BEFORE you end a turn that something else will end:
   EXPIRES at its deadline. Whatever the tier, schedule a check of the run
   itself: is its pid still that job? Gone with no final status line is a failed run, not a
   slow one; output growing or flat says neither.
-- **Parked for your orchestrator's message,** or a `msg` or Stop says no
-  wait is declared: send `msg` and `buddy wait --for-mail --until <when>
-  --block` under run_in_background as two tool calls in ONE response (a
-  broadcast or your own send never lands it). Idle on purpose or for the
-  operator: the timer. On a run (`--on <run> --ready`)? KEEP it, with its
-  loop past the hour: a new declaration drops your READY.
-- **Arm nothing** if your wake is due within about 50 minutes (a job's
-  exit, promised mail).
-- **Woken first by something else** (a completion notice, the operator):
-  `buddy wait clear`, then stop the loop (ScheduleWakeup `stop: true`); a
-  mail wait only if you no longer want the message.
+- **Resting for a reply** (your orchestrator's message), nothing of yours
+  running: `buddy wait --for-mail --until <when> --block` under
+  run_in_background, in the response that ENDS the turn, beside its `msg`
+  if any (a broadcast or your own send never lands it). Idle on purpose or
+  for the operator: the timer. On a run (`--on <run> --ready`)? KEEP it,
+  with its loop past the hour: a new declaration drops your READY.
+- **No mail wait** while you work, or a job or subagent of yours runs,
+  whatever a `msg` or the Stop says: your calls and its notice bring your
+  mail. And arm nothing for a wake due within about 50 minutes.
+- **One wait at a time.** A second declaration (a timer over a mail wait)
+  or `buddy wait clear` exits a pending block 4, a notice that wakes you
+  for nothing: clear one only to say DONE, declare over one only to change
+  it (a READY at a new commit), re-arm a mail wait only once it has exited,
+  in that turn's last call. A pending mail wait serves
+  `/loop buddy wait check` too.
+- **Woken first by something else,** a timer and its loop standing:
+  `buddy wait clear`, then stop the loop (ScheduleWakeup `stop: true`).
 - **Not for a park with no known end** (overnight, "until the operator is
   back"): a check is a turn of about three requests, each reading your
   prompt.

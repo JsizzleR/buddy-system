@@ -59,6 +59,16 @@
 #      wake turn and a wait's landing turn back to back
 #   U  after the first handoff notice, by phase (to the state note, the
 #      note, after it), U2 by phase and act, U3 by trigger
+#   #185 (docs/decisions.md D-262; definitions role, wake turn, turn class,
+#   wait kind, wait end):
+#   V  wake turns (a peer's wake or message, a background wait's notice, a
+#      scheduled fire) by role, trigger and what the turn's calls did
+#   V2 the turns a background wait's notice opened, by role, wait kind and
+#      how the wait ended (landed, expired, replaced ...), with the quiet ones
+#   V3 coordination-only requests (D) by role, first item and trigger, and
+#      those straight after the Stop's owed-wait line
+#   V4 Stops held for the owed-wait line, by role, what the held step did and
+#      what opened the next turn (the session's own job, or mail)
 #   CAVEATS  counts of what was dropped, skipped or not counted
 #
 # WHAT IT MISSES (the CAVEATS lines count each):
@@ -75,6 +85,12 @@
 #     trigger that its turn's requests answer it; a coordinator is a sender
 #     label beginning `orc-`, a convention, not a check;
 #   - a state note written by `cp`, an editor or a script is not seen;
+#   - a role is read off a label or a skill load, so a coordinator wearing
+#     another label that never loaded the fleet skill counts as `other`, which
+#     also holds every session in no fleet; a wait's end is its CALL's exit
+#     status, so `buddy wait --block; <more>` reports the later segment's;
+#     turn class `work` holds a wake turn that only looked around with git
+#     or a Read before re-arming;
 #   - edge weeks are partial; transcripts older than Claude Code keeps
 #     (about 30 days) are gone.
 #

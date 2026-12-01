@@ -14,6 +14,27 @@ import (
 // is on the send's line if and only if the Stop holds for owedHint. The first
 // case is the positive control for every silence after it.
 
+// D-262 (#185): the clause is conditional. It said "in this same response run
+// ... --for-mail --block" outright; a lane reads it on its STARTED, and a mail
+// wait armed under work is cleared at DONE, exiting its running block 4: a
+// wake for nothing. So the wait is for a response that ENDS the turn, and a
+// session that works on is told to arm nothing. Short still (D-244): 169
+// bytes with `buddy wait`, 107 before.
+func TestOwedSendNoteArmsNothingUnderWork(t *testing.T) {
+	for verb, size := range map[string]int{"buddy wait": 169, "buddy fleet wait": 175} {
+		note := fmt.Sprintf(owedSendNote, verb)
+		ends := strings.Index(note, "if this response ends your turn")
+		wait := strings.Index(note, "`"+verb+" --for-mail --block` under run_in_background")
+		work := strings.Index(note, "working on, arm nothing")
+		if !strings.HasPrefix(note, "no wait declared: ") || ends < 0 || wait < ends || work < wait {
+			t.Fatalf("want the turn-ending condition, the mail wait, then \"working on, arm nothing\" (%d %d %d):\n%s", ends, wait, work, note)
+		}
+		if len(note) != size || strings.Contains(note, "\n") || !strings.HasSuffix(note, "(D-247)") {
+			t.Fatalf("one clause of %d bytes ending in its decision, got %d:\n%q", size, len(note), note)
+		}
+	}
+}
+
 func TestMsgNamesTheOwedWaitExactlyWhenTheStopWouldHold(t *testing.T) {
 	note := "; " + fmt.Sprintf(owedSendNote, "buddy wait")
 	hint := fmt.Sprintf(owedHint, "buddy wait")

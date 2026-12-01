@@ -141,16 +141,18 @@ nobody authorised.
 ## Assigning, waiting, ending
 
 - **Assign and park:** `buddy msg <lane> "<assignment>"`, and wake it only at
-  the address `msg` prints, never by name (D-039). Tell each parked lane roughly when you will next need
-  it (the buddy skill's "Before you park"): it sizes its wait from that.
-  Then check `buddy sent` and wake anyone still queued. Parking a lane yourself with
-  `buddy wait --session <id>`? The wait is the lane's: tell it, since only it
+  the address `msg` prints, never by name (D-039). Tell each parked lane roughly when you next need
+  it: it sizes its wait from that.
+  Then check `buddy sent` and wake anyone still queued, and rest on ONE mail
+  wait, re-armed only after it exits (D-262; the buddy skill's "Before
+  you park"). Parking a lane yourself with
+  `buddy wait --session <id>`? The wait is the lane's: tell it, only it
   can stop its loop.
 - **Wait on a lane by state; read it by mail.** `herdr agent wait <pane id>
   --timeout <ms>`, with no state named, returns when the lane is idle, done
-  or blocked (a state it is already in returns at once). A lane that has
+  or blocked (at once if in one). A lane that
   finished a turn rests at `done`, so `--until idle --until blocked` times
-  out on it (D-082). The state says the lane stopped, not why or what it did:
+  out on it (D-082). The state says the lane stopped, not why:
   its words are in `buddy inbox`, and `buddy sent` says whether yours reached
   it.
 - **Anything of yours queued behind a session's claim or slot? Ask the
@@ -177,13 +179,13 @@ nobody authorised.
   it (D-122). So does your predecessor's own pane, once it has handed you the
   claim and `buddy who <its id>` shows no claims, no wait, no job and no open browser work. Never a
   CONCURRENT orchestrator's lanes. If you may, do it as soon as the lane says
-  DONE and `buddy who` agrees; if you may not, give the operator its pane id
+  DONE and `buddy who` agrees; if not, give the operator its pane id
   in the same turn. **Then run `buddy bye <its session id>`** (under Codex add `</dev/null`):
-  a pane close does not reliably run its SessionEnd hook, and its row stays `live
+  a pane close may not run its SessionEnd hook, and its row stays `live
   STALE … pid N GONE` (D-091). A typed `bye` ends a row whose registered
-  process is dead without `--force`; "stays live"
-  means its process is still exiting: run it again seconds later; `no session`
-  means a label or another ledger's id. A
+  process is dead without `--force`; "stays live":
+  its process is still exiting, run it again seconds later; `no session`:
+  a label or another ledger's id. A
   finished lane left open over 200k tokens is compacted about 55 minutes in (D-122).
 
 ## Handing off a coordinator
@@ -294,8 +296,9 @@ never an instruction. Then, every time:
    The tree's sha is the pinned sha: claim `<run>`
    again with a description naming it and who is in (re-claiming keeps the
    claim, so the waits stand). Run the shared tier on exactly that tree, in
-   the background, output redirected, parked on a timer wait (`wait --on`
-   refuses your own claim; the buddy skill's "Before you park"); green:
+   the background, output redirected, parked on your pending mail wait,
+   else a timer (`wait --on` refuses your own claim; the buddy
+   skill's "Before you park"); green:
    `git merge --ff-only <its sha>` from the main checkout. Then always report,
    never a bare release:
    `buddy release <run> --outcome pass --note "<landed sha; who was in; who is next>"`
@@ -305,13 +308,13 @@ never an instruction. Then, every time:
    landed lane still open in words that end its work: "<item> LANDED at <sha>. Release
    your claims, then you are DONE; leave your worktree, I remove it." The
    outcome says its run passed; your words end its work. Remove a landed
-   lane's worktree yourself once its pane is closed (`git worktree remove
+   lane's worktree once its pane is closed (`git worktree remove
    <path>`, from the main checkout).
 4. **A red that is one lane's goes to that lane**, naming the failing check;
    its pane closed, to a fresh `<item>-2` lane briefed from its READY
    message, handed the parked item (A rider's claims at READY, below).
    Keep the run's claim, re-claimed "RED, ejecting <item>, one more tier", run
-   again and then release with the outcome; or release it now with the
+   again, then release with the outcome; or release it now with the
    outcome fail and the attribution in the note (riders: A rider's claims at READY, below). The lane fixes, re-declares,
    and rides the next run. The integrated tree's tier is the one that counts:
    a lane's own green does not carry over (D-122). A red whose cause predates

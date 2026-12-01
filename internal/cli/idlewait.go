@@ -258,7 +258,25 @@ func stopTurnOwed(st *store.Store, h hookInput, env Env, since, fence time.Time,
 // turn's reason, or the whole reason of a turn held for it alone. %s is the
 // wait verb: `buddy wait`, or `buddy fleet wait` when only the fleet owes.
 // It names no peer, label or count, so nothing in it is untrusted.
-const owedHint = "BUDDY: you hold a claim and a live peer has exchanged mail with you this session, but no wait is declared, so a reply sent while you rest wakes nothing. Arm `%[1]s --for-mail --block` under run_in_background (`%[1]s --until 2h` if idle on purpose; nothing if a background job will wake you), then end the turn (D-242).\n"
+//
+// THE ORDER OF ITS SENTENCES IS MEASURED (D-262, #185). The line used to name
+// the mail wait first and the session's own running job last, in a
+// parenthesis. In the week of 2026-11-30, 151 of 175 holds went to sessions
+// that coordinate nobody, and after 141 of those (93%) the next turn was
+// opened by the session's OWN background job or subagent: the case the
+// parenthesis covered. 53 of the 151 armed a wait anyway, and a wait armed
+// under work is later cleared or replaced under its running block, whose exit
+// 4 the harness reports like any other: 60 turns opened that way, 47 of them
+// did nothing. So the job comes first and outright, then ONE wait. Mail sent
+// to a session resting on its job still reaches it: `msg` names the wake to
+// its sender (D-039), and the job's notice opens a turn whose calls, or whose
+// Stop (D-099), drain it.
+//
+// Its first sentence, through "wakes nothing", is kept to the byte:
+// scripts/overhead-report.py counts the hold by it (HOOK_KINDS, wait-owed),
+// and a reworded one would empty F and V4 for every week after, reading as
+// the change having worked (TestOwedHintFitsTheStopBudget holds it).
+const owedHint = "BUDDY: you hold a claim and a live peer has exchanged mail with you this session, but no wait is declared, so a reply sent while you rest wakes nothing. A background job or subagent of yours still running will wake you, and that turn takes your mail: arm nothing, end the turn. Otherwise arm ONE wait, then end the turn: `%[1]s --for-mail --block` under run_in_background, or `%[1]s --until 2h` if idle on purpose (D-242).\n"
 
 // owedLine is owedHint for a session on st alone, or "" when it is not owed
 // mail or a wait can still wake it. Its Stop's fence is StopTurn's: the line
@@ -347,7 +365,15 @@ func (o owedState) verb(homeAdmitted, fleetAdmitted bool) string {
 // owedSendNote is msg's clause when the Stop would hold for owedHint (D-247).
 // %s is owedState.verb's. Short on purpose: D-244 had just cut this line's
 // bytes, and the Stop's full line stays the backstop with its alternatives.
-const owedSendNote = "no wait declared: in this same response run `%s --for-mail --block` under run_in_background (D-247)"
+//
+// "ends your turn" and "working on, arm nothing" are D-262's (#185). The
+// clause said "in this same response" outright, and a lane reads it on its
+// STARTED: a mail wait armed there runs under the lane's work and has to be
+// cleared to say DONE, which exits the running block 4 and wakes the lane it
+// just finished (17 turns opened on a mail block's exit 4 in the week of
+// 2026-11-30, in sessions that coordinate nobody). A session that works on
+// needs no wait: its own tool calls drain its mail.
+const owedSendNote = "no wait declared: if this response ends your turn to rest for a reply, run `%s --for-mail --block` under run_in_background in it; working on, arm nothing (D-247)"
 
 // owedAtSend is the owed-mail line's condition judged as a send returns
 // (D-247, amending D-242): the verb the Stop would name if the session ended

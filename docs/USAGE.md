@@ -1268,7 +1268,8 @@ claim, has exchanged a direct message with a live peer since it started, and
 has no wait open and pending (none, cleared, LANDED or past its deadline
 all count as none) is told so by the same Stop: one line, "BUDDY: you hold a claim and
 a live peer has exchanged mail with you this session, but no wait is
-declared…", naming `buddy wait --for-mail --block` and `buddy wait --until
+declared…", saying first that a job or subagent of its own still running needs
+none (D-262), then naming `buddy wait --for-mail --block` and `buddy wait --until
 2h`. With mail queued the line sits between the lead and the inbox block;
 without, the idle mark is written as before and the Stop holds the turn one
 step for the line alone. Never when `stop_hook_active` is true, so never twice
@@ -1277,8 +1278,9 @@ mail and a peer that said bye do not count. On a home and a fleet ledger it
 counts either, and names `buddy fleet wait` when only the fleet owes. A read
 error prints nothing. `msg` says it first (D-247): a send after which this
 Stop would hold for the line, judged over the same ledgers, ends its result
-line with "no wait declared: in this same response run `buddy wait
---for-mail --block` under run_in_background (D-247)" (`buddy fleet wait`
+line with "no wait declared: if this response ends your turn to rest for a
+reply, run `buddy wait --for-mail --block` under run_in_background in it;
+working on, arm nothing (D-247)" (`buddy fleet wait`
 when only the fleet owes; never under Codex, whose Stop holds nothing).
 
 **Mail under Code Mode (D-195).** Claude Code's experimental Code Mode runs

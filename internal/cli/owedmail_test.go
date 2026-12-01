@@ -192,14 +192,44 @@ func TestOwedHintComesOffTheDrainRoom(t *testing.T) {
 	}
 }
 
-// The line's size as the design (#2050) put it.
+// The line's size: 329 bytes as the design (#2050) put it, 433 since D-262
+// put the session's own running job first (#185). Pinned because every held
+// turn carries it and the drain gives up its bytes (reserve).
 func TestOwedHintFitsTheStopBudget(t *testing.T) {
 	hint := fmt.Sprintf(owedHint, "buddy fleet wait")
-	if n := len(hint); n != 341 {
-		t.Fatalf("the fleet's form is %d bytes; it is 329 plus `fleet ` twice (341)", n)
+	if n := len(hint); n != 445 {
+		t.Fatalf("the fleet's form is %d bytes; it is 433 plus `fleet ` twice (445)", n)
 	}
-	if n := len(fmt.Sprintf(owedHint, "buddy wait")); n != 329 {
-		t.Fatalf("the hint is %d bytes, design #2050 says 329", n)
+	if n := len(fmt.Sprintf(owedHint, "buddy wait")); n != 433 {
+		t.Fatalf("the hint is %d bytes, D-262 says 433", n)
+	}
+}
+
+// D-262 (#185): what the line says first. In the week measured, the turn
+// after 141 of 151 holds on sessions that coordinate nobody was opened by the
+// session's own job or subagent, and 53 armed a wait anyway: so "arm
+// nothing" for that case comes BEFORE either wait is named, and the line asks
+// for ONE wait. And its first sentence is the literal the overhead report
+// counts the hold by (scripts/overhead-report.py, HOOK_KINDS wait-owed;
+// check-overhead-report.sh greps it in the source, where a comment would
+// satisfy it): reworded, every later week's F and V4 would read zero holds.
+func TestOwedHintNamesTheRunningJobFirst(t *testing.T) {
+	for _, verb := range []string{"buddy wait", "buddy fleet wait"} {
+		hint := fmt.Sprintf(owedHint, verb)
+		const counted = "no wait is declared, so a reply sent while you rest wakes nothing"
+		c := strings.Index(hint, counted)
+		job := strings.Index(hint, "A background job or subagent of yours still running will wake you")
+		nothing := strings.Index(hint, "arm nothing")
+		one := strings.Index(hint, "arm ONE wait")
+		mail := strings.Index(hint, "`"+verb+" --for-mail --block` under run_in_background")
+		timer := strings.Index(hint, "`"+verb+" --until 2h`")
+		if c < 0 || job < c || nothing < job || one < nothing || mail < one || timer < mail {
+			t.Fatalf("want the counted sentence, the running job and \"arm nothing\", then ONE wait, the mail wait, the timer (%d %d %d %d %d %d):\n%s",
+				c, job, nothing, one, mail, timer, hint)
+		}
+		if strings.Count(hint, "\n") != 1 || !strings.HasSuffix(hint, "(D-242).\n") {
+			t.Fatalf("one line, ending in its decision:\n%q", hint)
+		}
 	}
 }
 

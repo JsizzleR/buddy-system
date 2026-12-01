@@ -113,6 +113,30 @@ USAGE = ("usage: overhead-report.sh [--weeks N] [--repo] [--jobs N]\n"
 #                      tee into, a path ending -state.md or a *handoff*.md
 #                      file name (the fleet skill's note, and the older
 #                      handoff notes), case-insensitive.
+#
+# Added by #185 (wake turns; docs/decisions.md D-262); none moves a number
+# above, each is a new table (V, V2, V3, V4):
+#   role               coordinator: the session's SessionStart digest names
+#                      it by a label beginning `orc-` (this repo's
+#                      convention, as the mail sender's), or it loaded the
+#                      buddy-fleet skill; other: every other main session, a
+#                      lane or a session in no fleet (a transcript cannot
+#                      tell those apart).
+#   wake turn          a turn whose trigger is one of WAKE_TRIGGERS.
+#   turn class         what a turn's tool calls did (TURN_CLASSES): no-call
+#                      (none); rearm-only (only REARM_ACTS: a wait, a
+#                      ScheduleWakeup, `buddy inbox`, a look, job control or
+#                      a Read of a background job's output file); coord-only
+#                      (those and COORD_ACTS); work (anything else).
+#   wait kind          of the Bash call that started a background wait
+#                      (WAIT_KINDS): its first `buddy [fleet] wait` segment
+#                      that declares one, mail (--for-mail), claim (--on) or
+#                      timer (neither), `-noblock` when it has no --block.
+#   wait end           the harness's notice for that job (WAIT_ENDS), by the
+#                      exit status `buddy wait --block` documents: 0 landed,
+#                      3 expired, 4 replaced (cleared or replaced), 5
+#                      session-ended; stopped; other. It is the CALL's exit
+#                      status: a call with a later segment reports that one.
 # ======================================================================
 HANDOFF_AT = 300000
 
@@ -255,6 +279,38 @@ SOURCE_NEEDLES = [WAKE_NEEDLE, "buddy mail #", "  #%d ", "--in-run"]
 # landing of a `buddy wait --block` the recipient had open (#150).
 DOUBLE_WAKE = frozenset([("peer:buddy-wake", "task:wait"), ("task:wait", "peer:buddy-wake")])
 U_PHASES = ["0-no-note", "1-to-note", "2-note", "3-after-note"]
+# #185. ORC_DIGEST is hello's digest line (internal/cli/cli.go) up to a label
+# that begins `orc-`; its fixed part is a HOOK_KINDS needle already. At a
+# LINE START: the digest goes on to claim descriptions and operator mail, and
+# a lane whose digest quoted the words mid-line read as a coordinator in
+# every role table (Codex code pass). A fenced value is one line inside its
+# own row (invariant 9), so it cannot begin one.
+ORC_DIGEST = re.compile(r"(?m)^BUDDY: you are session orc-")
+WAKE_TRIGGERS = ["peer:buddy-wake", "peer:session", "task:wait", "scheduled"]
+TURN_CLASSES = ["no-call", "rearm-only", "coord-only", "work"]
+REARM_ACTS = frozenset(["wait", "schedule-wakeup", "inbox", "look", "job-control"])
+COORD_ACTS = frozenset(["release-park", "release", "msg", "wake-delivery", "claim", "other-buddy",
+                        "mcp-chat", "skill"])
+WAIT_KINDS = ["mail", "claim", "timer", "mail-noblock", "claim-noblock", "timer-noblock", "not-a-wait"]
+WAIT_ENDS = ["landed", "expired", "replaced", "session-ended", "stopped", "other"]
+WAIT_EXITS = {"0": "landed", "3": "expired", "4": "replaced", "5": "session-ended"}
+WAIT_SUBS = frozenset(["check", "clear", "ls"])
+GO_FALSE = frozenset(["0", "f", "F", "false", "FALSE", "False"])  # strconv.ParseBool's
+WAIT_ON = re.compile(r"^--?on(?:=|$)")
+# The harness's own words closing a background job's notice (counted over
+# this machine's transcripts on 2026-12-01: `completed (exit code 0)`,
+# `failed with exit code N`, `was stopped[ because ...]`). Read from the
+# FIRST notification of the record, the one turn_trigger takes the job's id
+# from (1,368 of 1,368 such records in this repository's sessions held
+# exactly one, counted 2026-12-01), and the LAST match in it: the summary
+# quotes the job's description, a model's own words, before them. So each
+# is matched at the summary's END, an exit status before `was stopped`, and
+# `was stopped` only with no quote after it: a job described as "check why
+# worker was stopped" that exited 4 read as stopped while one alternation
+# scanned the summary left to right (Codex code pass).
+TASK_EXIT = re.compile(r"(?:completed \(exit code (-?\d+)[^<)]{0,80}\)|failed with exit code (\d+))\s*$")
+TASK_STOPPED = re.compile(r"was stopped[^<\"]{0,120}$")
+TASK_OUT = re.compile(r"/tasks/[^/]+\.output$")
 TASK_NOTE = re.compile(r"<tool-use-id>([^<\s]{1,128})</tool-use-id>")
 
 
@@ -572,11 +628,55 @@ def verb_act(v, tok):
     return "look" if v in LOOK_VERBS else "other-buddy"
 
 
+def bool_flag(args, name):
+    """A Go boolean flag as `buddy` parses it: `--name`, `-name`, or either
+    with `=<value>`, on unless the value is one strconv.ParseBool reads as
+    false (`--block=true` read as no block, Codex code pass)."""
+    for t in args:
+        f, eq, v = t.partition("=")
+        if f in ("--" + name, "-" + name) and not (eq and v in GO_FALSE):
+            return True
+    return False
+
+
+def wait_kind(tok):
+    """#185: the wait kind of one `buddy [fleet] wait` segment (WAIT_KINDS)."""
+    a = tok[3:] if tok[1] == "fleet" else tok[2:]
+    if a and a[0] in WAIT_SUBS:
+        return "not-a-wait"
+    k = ("mail" if bool_flag(a, "for-mail") else
+         "claim" if any(WAIT_ON.match(t) for t in a) else "timer")
+    return k if bool_flag(a, "block") else k + "-noblock"
+
+
+def task_end(text):
+    """#185: a background job's end from its notice (WAIT_ENDS), never its text."""
+    head = text.split("</task-notification>", 1)[0]
+    if "</summary>" not in head:
+        return "other"
+    summary = head.rsplit("</summary>", 1)[0]
+    m = TASK_EXIT.search(summary)
+    if m:
+        return WAIT_EXITS.get(m.group(1) or m.group(2), "other")
+    return "stopped" if TASK_STOPPED.search(summary) else "other"
+
+
+def turn_class(ncalls, acts):
+    """#185: a turn's class (TURN_CLASSES) from how many of its requests made
+    a tool call and the acts of every call in it."""
+    if not ncalls:
+        return "no-call"
+    if acts <= REARM_ACTS:
+        return "rearm-only"
+    return "coord-only" if acts <= REARM_ACTS | COORD_ACTS else "work"
+
+
 def judge(cmd, depth=0):
     """-> (verbs in order, other segment count, has_commit, test segments,
     non-test segments, buddy segments found inside a substitution, acts: the
-    #150 act of each outer segment)."""
-    verbs, other, commit, ntest, nontest, insub, acts = [], 0, False, 0, 0, 0, set()
+    #150 act of each outer segment, waits: the #185 wait kind of each outer
+    wait segment)."""
+    verbs, other, commit, ntest, nontest, insub, acts, waits = [], 0, False, 0, 0, 0, set(), []
     segs = split_segments(cmd)
     if not depth:
         for i, s in enumerate(segs):
@@ -597,6 +697,8 @@ def judge(cmd, depth=0):
                 nontest += 1
                 if not depth:
                     acts.add(verb_act(v, tok))
+                    if verb_act(v, tok) == "wait":
+                        waits.append(wait_kind(tok))
         elif is_git_commit(tok):
             commit = True
             other += 1
@@ -621,17 +723,17 @@ def judge(cmd, depth=0):
         # move its coordination-only share (1,048 -> 1,034 requests, week of
         # 11-16, measured).
         for body in bodies:
-            sv, _so, _sc, _st, _sn, si, _sa = judge(body, depth + 1)
+            sv, _so, _sc, _st, _sn, si, _sa, _sw = judge(body, depth + 1)
             verbs += sv
             insub += si
-    return verbs, other, commit, ntest, nontest, insub, acts
+    return verbs, other, commit, ntest, nontest, insub, acts, waits
 
 
 def classify_bash(cmd):
     """-> dict(verb=first or None, verbs, coord, commit, testonly, loose, insub,
     acts). A test-only call's acts are test-run alone: a `| tail` or a
     `buddy mem admit` wrapper is the cost of running it."""
-    verbs, other, commit, ntest, nontest, insub, acts = judge(cmd)
+    verbs, other, commit, ntest, nontest, insub, acts, waits = judge(cmd)
     if ntest > 0 and nontest == 0:
         acts = {"test-run"} | (acts & {"state-note"})
     loose = 0
@@ -641,7 +743,7 @@ def classify_bash(cmd):
             loose = max(loose, 2 if w in VERBS else 1)
     return dict(verb=verbs[0] if verbs else None, verbs=verbs, coord=bool(verbs) and other == 0,
                 commit=commit, testonly=ntest > 0 and nontest == 0, loose=loose, insub=insub,
-                acts=acts)
+                acts=acts, waits=waits)
 
 
 # ---------------------------------------------------------------- per file
@@ -734,7 +836,7 @@ def parse_file(job):
     path, project, subfile, session = job
     R = dict(path=path, project=project, sub=subfile, session=session, first_ts=None,
              bad=0, lines=0, reqs={}, tools={}, results={}, metas={}, hooks=[], compacts=[], turns=[],
-             synth=0, nontext_results=0, deny_python_hook=0, deny_unmatched=0)
+             synth=0, nontext_results=0, deny_python_hook=0, deny_unmatched=0, orc=False, ends={})
     reqs, tools, results = R["reqs"], R["tools"], R["results"]
     try:
         fh = open(path, "r", encoding="utf-8", errors="replace")
@@ -799,6 +901,7 @@ def parse_file(job):
                         info["skillfile"] = "/skills/buddy/" in fp or "/skills/buddy-fleet/" in fp
                         # a digest, held in memory to tell a re-read (#150)
                         info["rp"] = hashlib.sha1(fp.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+                        info["taskout"] = bool(TASK_OUT.search(fp))  # #185: a job's output file
                     elif name in EDIT_TOOLS:
                         fp = inp.get("file_path") or inp.get("notebook_path") or ""
                         info["statenote"] = isinstance(fp, str) and bool(STATE_NOTE.search(fp))
@@ -851,6 +954,8 @@ def parse_file(job):
                 trg = turn_trigger(o, m)
                 if trg is not None:
                     R["turns"].append((ordn, trg))
+                    if isinstance(trg, tuple):
+                        R["ends"][ordn] = task_end(text_of(c)[0])
             elif t == "system":
                 if o.get("subtype") == "compact_boundary":
                     R["compacts"].append(ordn)
@@ -869,6 +974,8 @@ def parse_file(job):
                 elif at == "hook_blocking_error" and ev == "Stop":
                     be = a.get("blockingError")
                     txt = be.get("blockingError") if isinstance(be, dict) else be
+                if ev == "SessionStart" and isinstance(txt, str) and not o.get("isSidechain") and ORC_DIGEST.search(txt):
+                    R["orc"] = True
                 if isinstance(txt, str) and txt and any(mk in txt for mk in BUDDY_TEXT_MARKERS):
                     kind = first_kind(txt, HOOK_KINDS) or "other-BUDDY"
                     tu = a.get("toolUseID") or o.get("parentUuid") or uuid
@@ -1038,6 +1145,11 @@ def aggregate(files, repo_prefix):
     U = {s: dd(list) for s in scopes}
     U2 = {s: dd(lambda: [0, 0]) for s in scopes}
     U3 = {s: dd(lambda: [0, 0]) for s in scopes}
+    # #185 (wake turns)
+    V = {s: dd(lambda: [0, 0, 0]) for s in scopes}
+    V2 = {s: dd(lambda: [0, 0, 0, 0]) for s in scopes}
+    V3 = {s: dd(lambda: [0, 0, 0]) for s in scopes}
+    V4 = {s: dd(lambda: [0, 0]) for s in scopes}
     cav = collections.Counter()
     for k in ("files", "lines", "bad_lines", "unreadable_files", "synth", "dup_requests_dropped",
               "requests_no_ts", "compaction_boundaries", "tool_use_no_result", "hook_dup_dropped",
@@ -1108,6 +1220,9 @@ def aggregate(files, repo_prefix):
         last_edit_ord = None
         bucket = {}
         act, coordw, parks, notes, seen_reads = {}, set(), [], [], set()
+        wacts, firstitem = {}, {}  # #185: a request's acts for its turn's class; D2's first item
+        role = "coordinator" if R["orc"] or any(
+            i.get("skill") == "buddy-fleet" and i["mid"] in req_of for i in tools.values()) else "other"
         for (o, mid, r, prompt, wk) in mains:
             for s in sc:
                 w = A[s][wk]
@@ -1126,17 +1241,23 @@ def aggregate(files, repo_prefix):
             if not r[7]:
                 bucket[o] = "3-text-only"
                 act[o] = "text-only"
+                wacts[o] = set()
                 continue
             if not tids:
                 bucket[o] = "5-other"
                 act[o] = "other-tool"
+                wacts[o] = {"other-tool"}
                 continue
             kinds, firsts, alltest = set(), [], True
             wkinds, cacts = set(), set()
             for t in tids:
                 info = tools[t]
                 nm = info["name"]
-                cacts |= call_acts(info, seen_reads)
+                ca = call_acts(info, seen_reads)
+                cacts |= ca
+                # #185: reading a background job's output is job control there
+                wkacts = wacts.setdefault(o, set())
+                wkacts |= {"job-control"} if nm == "Read" and info.get("taskout") else ca
                 if nm == "Bash" and info.get("coord") or nm.startswith(MCP_PREFIX) or (
                         nm == "Skill" and info.get("skill")) or (
                         nm == "SendMessage" and info.get("wake")) or nm == "ScheduleWakeup":
@@ -1179,6 +1300,7 @@ def aggregate(files, repo_prefix):
                     w["coord_prompt"] += prompt
                     w["coord_output"] += r[5]
                     DV[s][(wk, firsts[0])] += 1
+                firstitem[o] = firsts[0]
             elif alltest:
                 bucket[o] = "4-test-run"
             elif kinds & {"coord", "buddy"}:
@@ -1293,6 +1415,7 @@ def aggregate(files, repo_prefix):
         h_ords = [h[0] for h in hook_list]
         trig, first, mcls, hk, tstart = {}, {}, {}, {}, {}
         resolved = {}  # a task notification, resolved once (its caveat counts notifications)
+        tjob = {}  # #185: a task:wait turn's start -> the call that started its job
         prev = -1
         for (o, mid, r, prompt, wk) in mains:
             i = bisect.bisect_left(t_ords, o) - 1
@@ -1311,6 +1434,7 @@ def aggregate(files, repo_prefix):
                     elif ji["name"] == "Bash" and ("wait" in (ji.get("verbs") or ()) or
                                                    "wait" in (ji.get("acts") or ())):
                         tg = "task:wait"  # `buddy fleet wait` too
+                        tjob[ts0] = ji
                     elif ji["name"] == "Bash" and ji.get("testonly"):
                         tg = "task:test"
                     elif ji["name"] in ("Agent", "Task"):
@@ -1333,11 +1457,39 @@ def aggregate(files, repo_prefix):
         for x in mains:
             tsize[tstart[x[0]]] += 1
             tprompt[tstart[x[0]]] += x[3]
+        # #185: each turn's class, from every call its requests made
+        tacts, tcalls = dd(set), collections.Counter()
+        for x in mains:
+            tacts[tstart[x[0]]] |= wacts[x[0]]
+            tcalls[tstart[x[0]]] += 1 if x[2][7] else 0
         ptrig, pturn = None, None
         for (o, mid, r, prompt, wk) in mains:
             for s in sc:
                 Q3[s][(wk, act[o])][0] += 1
                 Q3[s][(wk, act[o])][1] += prompt
+            if bucket.get(o) == "1-coord-only":
+                it = firstitem[o] if firstitem[o] in ("wait", "msg") else "other"
+                for s in sc:
+                    v3 = V3[s][(wk, role, it, trig[o])]
+                    v3[0] += 1
+                    v3[1] += prompt
+                    v3[2] += "wait-owed" in hk[o]
+            if first[o] and trig[o] in WAKE_TRIGGERS:
+                t0 = tstart[o]
+                cls = turn_class(tcalls[t0], tacts[t0])
+                wj = (tjob.get(t0) or {}).get("waits") or []
+                kind = next((k for k in wj if k != "not-a-wait"), "not-a-wait")
+                for s in sc:
+                    v = V[s][(wk, role, trig[o], cls)]
+                    v[0] += 1
+                    v[1] += tsize[t0]
+                    v[2] += tprompt[t0]
+                    if trig[o] == "task:wait":
+                        v2 = V2[s][(wk, role, kind, R["ends"].get(t0, "other"))]
+                        v2[0] += 1
+                        v2[1] += tsize[t0]
+                        v2[2] += tprompt[t0]
+                        v2[3] += cls in ("no-call", "rearm-only")
             if first[o]:
                 for s in sc:
                     TT[s][(wk, trig[o])].append((prompt, tsize[tstart[o]], tprompt[tstart[o]]))
@@ -1382,6 +1534,19 @@ def aggregate(files, repo_prefix):
             minutes = (mains[-1][2][1] - le[2][1]) / 60.0
             for s in sc:
                 MW[s][wk].append((after_inbox, minutes))
+        # V4 (#185): each Stop held for the owed-wait line, by what the request
+        # after it did, keyed by that request's week
+        for (ho, kind, _snd) in hook_list:
+            if kind != "wait-owed":
+                continue
+            nx = bisect.bisect_right(ords, ho)
+            # what opened the turn AFTER the held one: the session's own job, or mail?
+            after = next((trig[x[0]] for x in mains[nx:] if tstart[x[0]] != tstart[mains[nx][0]]), "(none)")
+            key_ = ((mains[nx][4], role, act[mains[nx][0]], after) if nx < len(mains) else
+                    (mains[-1][4], role, "(no request)", "(none)"))
+            for s in sc:
+                V4[s][key_][0] += 1
+                V4[s][key_][1] += mains[nx][3] if nx < len(mains) else 0
         # handoff overrun (N), keyed by the week of the session's last request
         mx = max(x[3] for x in mains)
         over = [x for x in mains if x[3] > HANDOFF_AT]
@@ -1429,7 +1594,7 @@ def aggregate(files, repo_prefix):
     return dict(scopes=scopes, A=A, PROMPTS=PROMPTS, SESS_WEEK=SESS_WEEK, BIG=BIG, PREFIX=PREFIX,
                 C=C, DV=DV, F=F, SS=SS, G=G, GCLAIM=GCLAIM, H=H, I=I, J=J, K=K, L=L, MB=MB,
                 MW=MW, NS=NS, P=P, P2=P2, P3=P3, Q=Q, Q2=Q2, Q3=Q3, RW=RW, SP=SP, SP2=SP2, TT=TT, T2=T2,
-                U=U, U2=U2, U3=U3, cav=cav)
+                U=U, U2=U2, U3=U3, V=V, V2=V2, V3=V3, V4=V4, cav=cav)
 
 
 TAIL_BUCKETS = ["1-coord-only", "2-mixed", "3-text-only", "4-test-run", "5-other"]
@@ -1594,6 +1759,7 @@ def render(X, lastn, out):
         table("L subagent requests (not in any table above) scope=%s" % s,
               ["week", "subagent_requests", "subagent_prompt_tok", "main_share_of_prompt_tok"], rows)
         render_tail_handoff(X, s, weeks, table)
+        render_wakes(X, s, weeks, table)
     out.write("\n## CAVEATS (counts; what each means is in overhead-report.sh's header)\n")
     for k in sorted(X["cav"]):
         out.write("%s\t%d\n" % (k, X["cav"][k]))
@@ -1708,6 +1874,34 @@ def render_tail_handoff(X, s, weeks, table):
     rows = [r + (share(r[3], utok[r[0]]),) for r in keyed(X["U3"][s], TRIGGERS)]
     table("U3 requests after the first handoff notice by trigger scope=%s" % s,
           ["week", "trigger", "requests", "prompt_tok", "share_after_tok"], rows)
+
+
+def render_wakes(X, s, weeks, table):
+    """#185's tables; the definitions are the DEFINITIONS block's role, wake
+    turn, turn class, wait kind and wait end."""
+    def ix(order, v):
+        return order.index(v) if v in order else len(order)
+
+    rows = [k + tuple(v) for k, v in sorted(X["V"][s].items(), key=lambda kv: (
+        kv[0][0], kv[0][1], ix(WAKE_TRIGGERS, kv[0][2]), ix(TURN_CLASSES, kv[0][3]))) if k[0] in weeks]
+    table("V wake turns by role, trigger and turn class (week of the turn's first request) "
+          "scope=%s" % s, ["week", "role", "trigger", "turn_class", "turns", "requests", "prompt_tok"], rows)
+    rows = [k + tuple(v) for k, v in sorted(X["V2"][s].items(), key=lambda kv: (
+        kv[0][0], kv[0][1], ix(WAIT_KINDS, kv[0][2]), ix(WAIT_ENDS, kv[0][3]))) if k[0] in weeks]
+    table("V2 turns a background wait's notice opened (V's task:wait), by role, wait kind and wait "
+          "end; quiet_turns: no-call or rearm-only scope=%s" % s,
+          ["week", "role", "wait_kind", "wait_end", "turns", "requests", "prompt_tok", "quiet_turns"], rows)
+    rows = [k + tuple(v) for k, v in sorted(X["V3"][s].items(), key=lambda kv: (
+        kv[0][0], kv[0][1], ix(["wait", "msg", "other"], kv[0][2]), ix(TRIGGERS, kv[0][3]))) if k[0] in weeks]
+    table("V3 coordination-only requests (D) by role, first item (wait, msg, other) and their turn's "
+          "trigger; after_wait_owed: the Stop's owed-wait line since the previous request scope=%s" % s,
+          ["week", "role", "first_item", "trigger", "requests", "prompt_tok", "after_wait_owed"], rows)
+    rows = [k + tuple(v) for k, v in sorted(X["V4"][s].items(), key=lambda kv: (
+        kv[0][0], kv[0][1], ix(ACT_ORDER, kv[0][2]), ix(TRIGGERS, kv[0][3]))) if k[0] in weeks]
+    table("V4 Stops held for the owed-wait line (F's Stop wait-owed) by role, the act of the "
+          "request after it (week of that request) and the trigger of the turn after that one "
+          "scope=%s" % s,
+          ["week", "role", "next_act", "next_turn_trigger", "holds", "next_request_prompt_tok"], rows)
 
 
 # ---------------------------------------------------------------- main
@@ -1960,6 +2154,52 @@ def _fixture(root):
     res("t52", "sent " + S)
     with open(os.path.join(proj, "s4.jsonl"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
+    # s5, week of 2025-12-15 (#185): a coordinator by its digest's label. A typed turn that sends
+    # a msg and is held for the owed-wait line, its held step arming a mail wait; that wait's
+    # notice (exit 3, expired) opens a turn that only re-arms, on a claim; that one's notice (exit
+    # 0, landed) opens a turn that reads the job's output and does other work; a notice for a
+    # mail wait cleared by its own session (exit 4) opens a turn with no call at all.
+    lines[:] = []
+    clock[0] = 28 * 86400
+
+    def notice(tid, tail):
+        turn("task_notification", "<task-notification><tool-use-id>%s</tool-use-id><status>x</status>"
+             "<summary>Background command \"%s failed with exit code 9\" %s</summary>"
+             "</task-notification>" % (tid, S, tail))
+
+    hook("SessionStart", "hook_success", "BUDDY: you are session orc-7 (%s). Claim " % S, uid="h5-1")
+    turn("human", "go " + S)
+    bash("m60", "t60", "buddy msg lane 'go %s'" % S, "queued " + S)
+    asst("m60b", [], text="resting " + S)
+    hook("Stop", "hook_blocking_error",
+         "BUDDY: you hold a claim, but no wait is declared, so a reply sent while you rest wakes nothing " + S,
+         uid="h5-2")
+    bash("m61", "t61", "buddy wait --for-mail --until 30m --block", "started " + S)
+    notice("t61", "failed with exit code 3")
+    bash("m62", "t62", "buddy wait clear; buddy wait --on=r1 --block || buddy wait --until 5m", "started " + S)
+    notice("t62", "completed (exit code 0)")
+    asst("m63", [("t63", "Read", {"file_path": "/fx/%s/tasks/b1.output" % S})])
+    res("t63", "LANDED " + S)
+    bash("m64", "t64", "git merge --ff-only x && buddy wait --for-mail --block", "started " + S)
+    notice("t64", "failed with exit code 4")
+    asst("m65", [], text="nothing to do " + S)
+    with open(os.path.join(proj, "s5.jsonl"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    # s6, same week: no digest label, a coordinator by its buddy-fleet skill load; a wake turn
+    # that reads a background job's output file (job control there, not a read), then its inbox,
+    # and declares a timer with no block: rearm-only
+    lines[:] = []
+    turn("human", "go " + S)
+    asst("m70", [("t70", "Skill", {"skill": "buddy-fleet"})])
+    res("t70", "Launching skill: buddy-fleet")
+    turn("peer", "<cross-session-message>" + S, meta=True,
+         origin={"kind": "peer", "from": "uds:/" + S,
+                 "body": "buddy mail #11 is queued for you (10:03:00Z): run buddy inbox"})
+    asst("m70b", [("t70b", "Read", {"file_path": "/fx/%s/tasks/b2.output" % S})])
+    res("t70b", "ok " + S)
+    bash("m71", "t71", "buddy inbox && buddy wait --until 2h", "declared " + S)
+    with open(os.path.join(proj, "s6.jsonl"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
     return repo
 
 
@@ -2162,7 +2402,7 @@ def self_test(out, err):
     want(cav.get("bad_lines") == "1", "CAVEATS: the torn line is counted")
     want(cav.get("dup_requests_dropped") == "1", "CAVEATS: the resumed copy is dropped")
     want(cav.get("buddy_segments_inside_command_substitution") == "1", "CAVEATS: one segment inside $( )")
-    want(cav.get("calls_with_more_than_one_buddy_segment") == "1", "CAVEATS: m2 has two segments")
+    want(cav.get("calls_with_more_than_one_buddy_segment") == "3", "CAVEATS: m2, m62 and m71 have two segments or more")
     # #150/#153, over s3 (week of 2025-12-01)
     W3 = "2025-12-01"
 
@@ -2225,6 +2465,89 @@ def self_test(out, err):
     want(col("R@machine", 6, W4) == "0" and col("Q3@machine", 2, W4, "sendmessage-other") == "1",
          "R/Q3: a quoted wake line is another SendMessage: %r" % (row("R@machine", W4),))
     want(col("P@machine", 2, WK, "other") == "5", "P: s1's prompt has no turnOrigin: other")
+    # #185: wake turns. s3 (no digest label, no fleet skill) is `other`: its wake turn (inbox,
+    # text, a fleet mail wait) only re-arms, the wait's notice names no exit status (other) and
+    # opens a coord-only turn (a chat read beside a ScheduleWakeup), the last wake no call
+    want(row("V@machine", W3, "other", "peer:buddy-wake", "rearm-only") == [
+        W3, "other", "peer:buddy-wake", "rearm-only", "1", "3", "3330"]
+         and col("V@machine", 4, W3, "other", "peer:buddy-wake", "no-call") == "1"
+         and col("V@machine", 4, W3, "other", "task:wait", "coord-only") == "1"
+         and row("V@machine", W3, "other", "operator-typed", "work") is None,
+         "V: s3's wake turns by class, and no row for a typed turn: %r" % (T.get("V@machine"),))
+    want(row("V2@machine", W3, "other", "mail", "other") == [W3, "other", "mail", "other", "1", "1", "1110", "0"],
+         "V2: a fleet mail wait whose notice names no exit status: %r" % (T.get("V2@machine"),))
+    W5 = "2025-12-15"
+    for kind, end, quiet in (("mail", "expired", "1"), ("claim", "landed", "0"), ("mail", "replaced", "1")):
+        want(row("V2@machine", W5, "coordinator", kind, end) == [W5, "coordinator", kind, end, "1",
+                                                                 "1" if quiet == "1" else "2",
+                                                                 "1110" if quiet == "1" else "2220", quiet],
+             "V2: the coordinator's %s wait that %s: %r" % (kind, end, T.get("V2@machine")))
+    want(len([r for r in T.get("V2@machine", []) if r[0] == W5]) == 3
+         and not [r for r in T.get("V2@machine", []) if r[2] == "not-a-wait"],
+         "V2: only the turns a wait's notice opened, never a peer's wake: %r" % (T.get("V2@machine"),))
+    want(row("V@machine", W5, "coordinator", "peer:buddy-wake", "rearm-only") == [
+        W5, "coordinator", "peer:buddy-wake", "rearm-only", "1", "2", "2220"],
+         "V: s6's wake turn reads a job's output file and re-arms: rearm-only, two requests: %r"
+         % (T.get("V@machine"),))
+    want(col("V@machine", 4, W5, "coordinator", "task:wait", "rearm-only") == "1"
+         and col("V@machine", 4, W5, "coordinator", "task:wait", "work") == "1"
+         and col("V@machine", 4, W5, "coordinator", "task:wait", "no-call") == "1"
+         and col("V@machine", 4, W5, "coordinator", "peer:buddy-wake", "rearm-only") == "1"
+         and not [r for r in T.get("V@machine", []) if r[0] == W5 and r[1] == "other"],
+         "V: a coordinator by label (s5) and by the fleet skill (s6), each turn's class: %r"
+         % (T.get("V@machine"),))
+    want(row("V3@machine", W5, "coordinator", "msg", "operator-typed") == [
+        W5, "coordinator", "msg", "operator-typed", "1", "1110", "0"]
+         and row("V3@machine", W5, "coordinator", "wait", "operator-typed") == [
+             W5, "coordinator", "wait", "operator-typed", "1", "1110", "1"]
+         and col("V3@machine", 4, W5, "coordinator", "wait", "task:wait") == "1"
+         and col("V3@machine", 4, W5, "coordinator", "other", "operator-typed") == "1"
+         and col("V3@machine", 4, W5, "coordinator", "other", "peer:buddy-wake") == "1",
+         "V3: coordination-only requests by first item and trigger, one after the owed line: %r"
+         % (T.get("V3@machine"),))
+    want(row("V4@machine", W5, "coordinator", "wait") == [W5, "coordinator", "wait", "task:wait", "1", "1110"]
+         and row("V4@machine", WK, "other", "(no request)") == [WK, "other", "(no request)", "(none)", "1", "0"],
+         "V4: a hold answered by a wait whose notice opens the next turn, and s1's hold with no "
+         "request after it: %r" % (T.get("V4@machine"),))
+    for cmd, kinds in (("buddy wait --for-mail --block", ["mail"]), ("buddy wait --on r --ready HEAD", ["claim-noblock"]),
+                       ("buddy fleet wait --until 2h --block", ["timer"]), ("buddy wait check", ["not-a-wait"]),
+                       ("buddy fleet wait check", ["not-a-wait"]), ("buddy fleet wait --for-mail", ["mail-noblock"]),
+                       ("buddy wait --on=r --block || buddy wait --until 5m", ["claim", "timer-noblock"]),
+                       ("buddy wait --for-mail=true -block=1", ["mail"]),
+                       ("buddy wait -for-mail=false --block=false --until 1h", ["timer-noblock"]),
+                       ("buddy wait clear && buddy wait --on=r --block", ["not-a-wait", "claim"]),
+                       ("buddy msg a \"$(buddy wait ls)\"", []), ("buddy who a", [])):
+        want(classify_bash(cmd)["waits"] == kinds, "wait kinds of %r: %r" % (cmd, classify_bash(cmd)["waits"]))
+    for txt, end in (("<summary>x completed (exit code 0)</summary>", "landed"),
+                     ("<summary>x failed with exit code 3</summary>", "expired"),
+                     ("<summary>x failed with exit code 4</summary>", "replaced"),
+                     ("<summary>x failed with exit code 5</summary>", "session-ended"),
+                     ("<summary>x was stopped because the system is running low on memory</summary>", "stopped"),
+                     ("<summary>x failed with exit code 143</summary>", "other"),
+                     ("<summary>\"failed with exit code 3\" completed (exit code 0)</summary>", "landed"),
+                     ("<summary>x completed (exit code 1: No matches found)</summary>", "other"),
+                     ("<summary>x</summary>", "other"),
+                     # a description that quotes a whole ending: the LAST match in the notification
+                     ("<summary>\"x completed (exit code 0)</summary>\" failed with exit code 4</summary>", "replaced"),
+                     # the description's own words: an exit status wins, and a quoted "was stopped" is no stop
+                     ("<summary>Background command \"check why worker was stopped\" failed with exit code 4</summary>",
+                      "replaced"),
+                     ("<summary>Background command \"it was stopped\" ended</summary>", "other"),
+                     ("<summary>Background command \"x\" was stopped</summary>", "stopped"),
+                     ("<summary>x completed (exit code 0)", "other"),
+                     # two notifications in one record: the FIRST, whose job the trigger names
+                     ("<task-notification><summary>x failed with exit code 4</summary></task-notification>"
+                      "<task-notification><summary>y completed (exit code 0)</summary></task-notification>", "replaced")):
+        want(task_end(txt) == end, "task_end %r: %r" % (txt, task_end(txt)))
+    for txt, orc in (("BUDDY: you are session orc-7 (x). Claim", True),
+                     ("BGHOOK state=armed\nBUDDY: you are session orc-7 (x). Claim", True),
+                     ("BUDDY: you are session lane-a (x). Claim\n  #9 [op] Example: BUDDY: you are session orc-7", False),
+                     ("BUDDY: you are session forc-7 (x)", False)):
+        want(bool(ORC_DIGEST.search(txt)) == orc, "ORC_DIGEST on %r" % (txt,))
+    for ncalls, acts, cls in ((0, set(), "no-call"), (1, set(REARM_ACTS), "rearm-only"), (2, {"wait"}, "rearm-only"),
+                              (1, {"wait", "msg"}, "coord-only"), (1, set(REARM_ACTS | COORD_ACTS), "coord-only"),
+                              (1, {"wait", "edit"}, "work"), (1, {"read"}, "work")):
+        want(turn_class(ncalls, acts) == cls, "turn_class(%d, %r): %r" % (ncalls, sorted(acts), turn_class(ncalls, acts)))
     # The positive control for the privacy check: the fixture holds the sentinel.
     with tempfile.TemporaryDirectory() as d:
         _fixture(d)
