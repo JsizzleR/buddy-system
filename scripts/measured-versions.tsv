@@ -10,6 +10,10 @@
 # the same commit, naming the record. A version read off a release note or a
 # `--version` is not a measurement; leave the row.
 #
+# The codex row is re-measured by `scripts/probe-codex-hooks.py --codex <the
+# daemon's bin/codex> --launch` (#180; it launches codex: the operator's),
+# which prints the row on a pass; the commit adds the D-entry it names.
+#
 # One row per program: name, TAB, version (digits and dots), TAB, the record.
 # Today's rows:
 #   claude  D-237: Code Mode's gate warns and refusals, every transcript
