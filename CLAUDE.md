@@ -408,4 +408,4 @@ subject gets a new line. Every number stays on some line (D-165).
 - **Tests** (D-053, D-057, D-061, D-220, D-223): never with git's local env.
 - **Codex, adapter** (D-068, D-070, D-074, D-076, D-077, D-078, D-197, D-198, D-199, D-200, D-202, D-207, D-216, D-227, D-235): "Structured harness adapters"; `buddy-adapter` controls only its own workers.
 - **Admission, qualification** (D-071, D-072, D-075, D-079, D-080, D-081, D-156, D-205): a record is made before a planned adapter run; `diagnose` promotes nothing to readiness.
-- **This file** (D-010, D-112, D-116, D-118, D-122, D-165, D-169, D-255): what loads unasked has byte ceilings in `docs/prose-budget.tsv` (decisions.md, USAGE.md per entry), raised only by the operator, four only to caps a decision entry moves; a gotcha or fleet recipe keeps its rule and a D-number.
+- **This file** (D-010, D-112, D-116, D-118, D-122, D-165, D-169, D-255, D-260): what loads unasked has ceilings in `docs/prose-budget.tsv` (decisions.md, USAGE.md per entry), raised only by the operator, four only to caps a decision entry moves; a gotcha or fleet recipe keeps its rule, a D-number.

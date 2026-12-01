@@ -1030,7 +1030,7 @@ ledger row entered through the CLI (D-006).
     rewording the invariants, a second always-loaded file (it saves nothing), dropping a
     decision's number from the index, one line per decision again, or putting a decision's
     full text back into `CLAUDE.md`.
-    **The always-loaded prose has ceilings (D-116, D-169, D-255).** `docs/prose-budget.tsv` holds bytes per
+    **The always-loaded prose has ceilings (D-116, D-169, D-255, D-260).** `docs/prose-budget.tsv` caps per
     text and load class (every-request, per-session, read-first, codex-pass; class totals
     mandatory); `check-prose-budget.sh` enumerates the texts itself and fails the
     hermetic tier over a ceiling, on a text with no line or a line whose text is gone, and
