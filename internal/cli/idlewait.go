@@ -206,7 +206,7 @@ const stopLead = "BUDDY: mail reached you as this turn ended, so the Stop hook k
 func stopTurn(st *store.Store, h hookInput, env Env, since, fence time.Time) error {
 	owed := ""
 	if !h.StopHookActive {
-		owed = owedLine(h.SessionID, nowOf(env), st)
+		owed = owedLine(env, h.SessionID, st)
 	}
 	return stopTurnOwed(st, h, env, since, fence, owed)
 }
@@ -292,8 +292,8 @@ const owedHint = "BUDDY: you hold a claim and a live peer has exchanged mail wit
 // reaches a resting session), and the line on msg's result alone, which
 // misses a coordinator that reads a READY and sends nothing: the incident's
 // shape.
-func owedLine(id string, now time.Time, st *store.Store) string {
-	return owedOf(id, now, st, nil).line(true, false)
+func owedLine(env Env, id string, st *store.Store) string {
+	return owedOf(env, id, st, nil).line(true, false)
 }
 
 // owedState is what the owed-mail line rests on, read once before a Stop's
@@ -304,9 +304,10 @@ func owedLine(id string, now time.Time, st *store.Store) string {
 // and mail, held a turn the home alone admitted, naming `buddy fleet wait`).
 type owedState struct {
 	home, fleet bool // the ledger owes (OwesMail)
-	// quiet: a read failed or a live wait is declared in EITHER ledger, so
-	// the line never prints. A wait silences whatever the fence: the safe
-	// direction for a view.
+	// quiet: a read failed or a live wait is declared in EITHER ledger, or
+	// the session's own running job will wake it (jobWillWake), so the line
+	// never prints. A wait silences whatever the fence: the safe direction
+	// for a view.
 	quiet bool
 }
 
@@ -314,7 +315,11 @@ type owedState struct {
 // read first; the waits only when something owes. Every read error answers
 // quiet: a hint that cannot be judged is not printed, and the Stop is exactly
 // D-099's (invariant 2's chat-hook register: a view never costs the hook).
-func owedOf(id string, now time.Time, st, fleet *store.Store) owedState {
+// The job sample is read last, only for a session the line would otherwise
+// be printed to, and the other way round: it silences only on a positive
+// reading (jobWillWake).
+func owedOf(env Env, id string, st, fleet *store.Store) owedState {
+	now := nowOf(env)
 	var o owedState
 	var err error
 	if o.home, err = st.OwesMail(id); err != nil {
@@ -336,7 +341,95 @@ func owedOf(id string, now time.Time, st, fleet *store.Store) owedState {
 			return owedState{quiet: true}
 		}
 	}
+	if jobWillWake(env, id, st, fleet) {
+		return owedState{quiet: true}
+	}
 	return o
+}
+
+// jobMinAge is how old a shell must be to count as the session's running job
+// (D-263). The Stop hook's own shell is in the sample's self chain, but the
+// harness runs a Stop's other hooks, an async hook and the status line as
+// shells under the same process, each a few to a hundred milliseconds old
+// (CLAUDE.md's 100 ms hook budget). Every measured job was older: 1.4 s at
+// the least of 124 at their Stops, in the week of 2026-11-30.
+const jobMinAge = time.Second
+
+// jobWillWake reports that the session's own running job will open its next
+// turn, so the owed-wait line would only tell it what its notice will do
+// (D-263, amending D-242). Measured: in the week of 2026-11-30, 141 of the
+// 151 holds that went to sessions coordinating nobody were followed by a
+// turn that session's own job or subagent opened, and a background Bash was
+// running at the Stop in 137 of them; that job's notice opens a turn whose
+// hooks drain the mail, and a msg sent before it names the wake (D-039: the
+// idle mark is written either way).
+//
+// ONLY ON A POSITIVE READING, failing toward telling: true only when the
+// sample of the session's own registered harness process (ownShells, the
+// JOBS line's reading) names a shell at least jobMinAge old. A sample that
+// cannot say (no registered process, a reused pid, an unreadable table or
+// register), a session with only a subagent running (no shell to see), and
+// no shell all answer false, and the line is judged as before.
+//
+// NEVER FOR A COORDINATOR. A session holding the coordination claim (D-101:
+// a scope under .buddy/slot/orc-, in either ledger) keeps the line: that is
+// D-242's incident (a coordinator that reads a READY and sends nothing), and
+// there the line works (22 of 24 coordinators' holds that week armed a mail
+// wait); a coordinator resting on a long tier would otherwise wait out the
+// tier for a message (37.7 min the longest measured). A claim list that
+// cannot be read counts as holding it. The coordinator's call (orc-19,
+// 2026-12-01), not the operator's.
+//
+// OPEN (D-263): a shell that never ends (a server started in the background)
+// reads as a job that will wake the session, and it does not; mail then waits
+// for the wake msg names, or the session's next turn.
+func jobWillWake(env Env, id string, st, fleet *store.Store) bool {
+	for _, s := range []*store.Store{st, fleet} {
+		if s != nil && holdsCoordination(s, id) {
+			return false
+		}
+	}
+	si, known, err := st.SessionByID(id)
+	if err != nil || !known || !si.Live() {
+		return false
+	}
+	shells, _, why := ownShells(env, st, si)
+	if why != "" {
+		return false
+	}
+	now := nowOf(env)
+	for _, sh := range shells {
+		if now.Sub(time.UnixMicro(sh.Born)) >= jobMinAge {
+			return true
+		}
+	}
+	return false
+}
+
+// coordinationSlot is the prefix of the coordination claim's scope (D-101:
+// `.buddy/slot/orc-<project>`).
+const coordinationSlot = ".buddy/slot/orc-"
+
+// holdsCoordination reports that id holds an open claim on a coordination
+// slot, or that st's claims could not be read (the answer that keeps the
+// line). Compared under store.Fold (invariant 13): `.buddy/slot/ORC-x` is the
+// same slot on this case-insensitive volume (Codex code pass).
+func holdsCoordination(st *store.Store, id string) bool {
+	claims, err := st.Claims(false)
+	if err != nil {
+		return true
+	}
+	for _, c := range claims {
+		if c.Owner.SessionID != id {
+			continue
+		}
+		for _, sc := range c.Scopes {
+			if strings.HasPrefix(store.Fold(sc), store.Fold(coordinationSlot)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // line is the owed-mail line over the ledgers whose fence admitted this
@@ -439,7 +532,7 @@ func owedAtSend(st *store.Store, rc repoContext, env Env) string {
 		defer fb.close()
 		fleet = fb.st
 	}
-	return owedOf(id, nowOf(env), home, fleet).verb(true, true)
+	return owedOf(env, id, home, fleet).verb(true, true)
 }
 
 // gitEnvLeft reports a variable scrubHookGitEnv unsets still set in this

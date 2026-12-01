@@ -18612,3 +18612,73 @@ That `cwd` meant the session's directory for a shell call before 0.166.0 is the 
 - USAGE: § Messages — `buddy msg` (owed mail at the end of a turn)
 - amends: D-242 (the line's words after its first sentence; predicate, hold and loop guard carried unchanged), D-247 (the clause's words; when it prints is unchanged)
 - issue: #185
+
+## D-263 — The Stop's owed-wait line is not printed to a session whose own running job will wake it: a shell at least 1 s old under its registered harness process, seen by the JOBS line's sample, silences it, unless the session holds the coordination claim; a sample that cannot say keeps the line (issue #186; amends D-242, D-247; keeps D-016, D-039, D-065, D-099, D-262)
+
+2026-12-01 (UTC) · lane hold-186 (Opus 5.5 at high; run r1201g, class code, tier lite) under orc-19, then orc-20. The item is the operator's (in orc-19's pane at about 19:45Z: "file the jobsLine hold change as its own issue and open lane for it"). Taking it with the coordinator exemption is **orc-19's ruling as coordinator, not the operator's** (#2314: "take your recommendation with the coordinator exemption ... This is my call as coordinator, not the operator's").
+
+**What was wrong.** D-262 measured the hold's predicate, not its words, as the cost: in the week of 2026-11-30, 151 of D-242's 175 holds went to sessions that coordinate nobody, and in 141 of those the next turn was opened by the session's own background job or subagent. D-262 reworded the line, so it now names that case first, and left the predicate for this item.
+
+**Measured** (counts and times only). All of it comes from wake-185's `scripts/overhead-report.py` (31c17e6), extended in a scratchpad copy to log, for each held Stop, the tool that started the job whose notice opened the next turn, that job's start, and the Stop's and the next turn's times. Its first pass reproduced D-262's 151 and 141.
+- **Shell or subagent.** Of the 141:
+  - 122 were woken by a `run_in_background` Bash started before the Stop. That is a direct-child zsh of the harness, which the JOBS sample sees (D-065).
+  - 2 were woken by a Bash started in the held step itself, so nothing was running at the Stop.
+  - 17 were woken by a subagent alone (16 handbacks, 1 Agent task). A subagent is not a shell.
+  - A second pass an hour later, with the week still filling (153 holds), found a background Bash outstanding at the Stop in 137 of 143 job-woken holds, because 13 of the 17 subagent wakes had one running too.
+- **Job age at the Stop:** at least 1.4 s, p10 3.9 s, p50 29 s; 6 of 124 under 2 s.
+- **Latency.** A private build (2b5ca52 plus a timer around `jobsLine` in `stopTurn`) ran against a scratch repository's ledger, anchored on a real harness process, with 764 processes on the machine:
+  - the sample: 486 µs on the first run after the build, then p50 464 µs and max 771 µs (n=30);
+  - the whole `idle`: 15.0 ms p50 (15.9 max) with the sample, 14.6 ms p50 (18.2 max) without (n=40 each), against CLAUDE.md's 100 ms budget;
+  - no purged-cache run (that needs root).
+- **What a skip costs in mail latency** (the Stop to the job's notice, the longest a message waits when its sender does not deliver the wake `msg` names):
+  - sessions that coordinate nobody: p50 1.7 min, p90 9.0, max 24.0 (the week before: max 76.4, 3 over 30 min);
+  - coordinators: p50 12.5 min, max 37.7.
+- **Coordinators.** A shell was running at 16 of the coordinators' 24 holds. There the line works: 22 of the 24 armed a mail wait.
+
+**The decision.** `owedOf` (the one predicate behind the Stop's line, stopBoth's, and `msg`'s clause, D-247) answers quiet when `jobWillWake` holds. It holds only on a POSITIVE reading:
+- `ownShells`, the JOBS line's reading factored out as data, names a shell under one of the session's live registered harness processes, re-identified in the table (D-065), excluding the hook's own ancestor chain;
+- that shell is at least `jobMinAge` (1 s) old;
+- the session holds no open claim with a scope under `.buddy/slot/orc-` in either ledger, compared under `store.Fold` (D-101's coordination claim; a claim list that cannot be read counts as holding one).
+
+Every "cannot say" keeps the line: no registered process (a Codex or adapter session), a reused pid, an unreadable process table or register, or a session not live. So do a session with only a subagent running and a shell younger than 1 s (another Stop hook, an async hook, the status line). The sample is read last, only when the line would otherwise print. The idle mark is written either way, so mail sent to a session resting on its job names the wake to its sender (D-039), and the job's notice opens a turn whose hooks drain it (D-099).
+
+Expected: about 137 of 151 holds a week skipped on sessions that coordinate nobody; none lost on a coordinator.
+
+**Considered and cut.**
+- *No coordinator exemption:* it would skip about 16 of 24 coordinator holds, the case D-242 was made for, and a coordinator resting on a long tier would wait out the tier for a READY.
+- *A role read from the label (`orc-`):* a label is its holder's choice, and the claim is a ledger fact.
+- *Counting a subagent:* a subagent leaves no process to see.
+- *Skipping on any shell, whatever its age:* every Stop's sibling hook shells would silence it.
+- *Skipping the Stop's line but keeping `msg`'s clause:* D-247 requires one predicate.
+
+**Recorded open.** A background shell that never ends (a server, a `tail -f`, a Monitor whose source never fires), or a sibling hook or status line slower than 1 s (far past CLAUDE.md's 100 ms budget; this machine wires one Stop hook, buddy's), reads as a job that will wake the session, and it does not. Mail then waits for the wake `msg` names, or for the session's next turn. The transcripts cannot count it: they record a job's notice only when it opens a turn, so every job whose notice arrived mid-turn reads as never ending. At a send, `msg`'s clause is judged with the call's own shell excluded, but a parallel foreground call of the same session at least 1 s old silences it too; the Stop, judged later, is the backstop.
+
+**Invariants.** 10: the sample is an observation, and it silences a hint; it refuses and grants nothing. 12: the sample is fenced by the registered process and its birth time (D-025, D-065), as the JOBS line is. 2: every read error answers as before or keeps the line, and the hook always exits 0.
+
+**Tests.** `internal/cli/owedmail_test.go`:
+- `TestStopSkipsTheOwedLineOnlyForAJobOfItsOwn`, through the real Stop: its first case (no job: held) the positive control. It covers an own job (5 min; exactly 1 s, at literal ages so a mutated `jobMinAge` cannot move the test with it), a shell of 999 ms, another process's shell, non-shell children and a grandchild shell, a reused anchor pid, a gone harness process, no registered process, and a coordinator (its slot in lower and in upper case).
+- `TestJobWillWakeNeedsAReadTable`, on the predicate: an unread table, an unknown session, a coordination claim only in the other ledger, and an unreadable claim list (`holdsCoordination` on a closed store) each keep the hold, each with its control. A process register that cannot be read is not reached by a test; it returns "cannot say" exactly as the JOBS line does (`ownShells`).
+
+`internal/cli/owedmsg_test.go`: `TestMsgOwedClauseSkipsForAJobOfItsOwn` (msg's clause follows, with its control).
+
+**Mutation check** (a private rsync'd copy, the three tests above; each mutant applied alone): 11 mutants, 11 killed. They are: never skip, no minimum age, `>` for `>=`, no coordinator exemption, no `store.Fold`, the other ledger not scanned for the claim, a claim-read error answering no, cannot-say answering true, an unknown session answering true, no self chain, and no anchor re-identification. Two earlier survivors were the tests' fault and are fixed: the ages were computed from `jobMinAge`, and the unknown-session arm cannot be reached through `owedOf`, so it is asserted on `jobWillWake` directly. An "ignore cannot-say" mutant is equivalent (every cannot-say path returns no shells) and was replaced by cannot-say answering true.
+
+**Re-measure.** `sh scripts/overhead-report.sh --weeks 6` (heavy: behind `buddy mem admit check --wait 900`), table V4, for the first full week after install. Expect the holds to sessions that coordinate nobody to fall from about 150 a week toward the subagent-only and no-job remainder (about 15), and coordinators' holds to stay unchanged.
+
+**Review** (lite):
+- **Self-review** raised 3 cases: a status line slower than 1 s, a Monitor whose source never fires, and a parallel foreground call at a send. All 3 are recorded open above, none fixed in code.
+- **One Codex code pass** (`codex-review.sh`, xhigh, `CODEX_DIFF=38dd0e6..bc46487`) raised 4:
+  - The coordination scope was compared case-sensitively. Fixed: `store.Fold`, with an upper-case arm.
+  - A finite sibling hook older than 1 s silences the line without a notice to wake the session. Answered and recorded open: it is far past the hook budget, and this machine wires one Stop hook.
+  - Two arms were untested: a coordination claim in the other ledger only, and a claim-list read error. Fixed: both tested and mutated, and this entry's coverage sentence corrected.
+  - GIVEN 100 dropped the coordinator exception. Fixed: it now reads "no job or orc- slot".
+- **Codex's residual question:** a predecessor's job surviving a `/clear` under the same harness process would read as this session's. That job runs under the same process, so its notice opens this process's next turn: the session's own, by the sample's definition. Not measured.
+- Codex cannot build or run; none of its findings is test evidence.
+
+### Where it lives
+- code: `internal/cli/idlewait.go` (`owedOf`, `jobWillWake`, `jobMinAge`, `holdsCoordination`), `internal/cli/jobs.go` (`ownShells`, which `jobsLine` now reads), `internal/cli/fleetboth.go` (the call)
+- index: CLAUDE.md § Decisions, the "Parking" line (number added, 8 bytes trimmed from its rule: 1 byte net less)
+- GIVEN: review-charter.md GIVEN 100 "Mail reaches the session it was sent to" (amended at 0 bytes net: its D-242 sentence rewritten with the job and orc- slot exceptions, 4 bytes trimmed from its next sentence)
+- USAGE: § Messages, "Owed mail at the end of a turn" (one sentence; orc-20's call as coordinator, #2331)
+- amends: D-242 (when the line prints: not to a session with its own job seen running), D-247 (the clause follows, by the same predicate)
+- issue: #186

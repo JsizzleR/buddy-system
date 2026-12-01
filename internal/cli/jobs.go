@@ -108,38 +108,11 @@ func jobsLine(env Env, st *store.Store, si store.SessionInfo) (line, exit string
 		return "", ""
 	}
 	const cannot = "its shells: cannot say (JOBS above)"
-	procs, err := st.SessionProcs()
-	if err != nil {
-		return "JOBS         cannot say: the ledger's process register could not be read", cannot
+	shells, pids, why := ownShells(env, st, si)
+	if why != "" {
+		return "JOBS         cannot say: " + why, cannot
 	}
-	var anchors []store.ProcRef
-	for _, p := range procs[si.SessionID] {
-		if env.procAlive(p) {
-			anchors = append(anchors, p)
-		}
-	}
-	if len(anchors) == 0 {
-		return "JOBS         cannot say: no live harness process is registered for it", cannot
-	}
-	table, self, ok := env.procTable()
-	if !ok {
-		return "JOBS         cannot say: this platform's process table is not read", cannot
-	}
-	byPID := make(map[int]procEntry, len(table))
-	for _, p := range table {
-		byPID[p.PID] = p
-	}
-	skip := selfChain(self, table)
 	now := nowOf(env)
-	var shells []procEntry
-	var pids []string
-	for _, a := range anchors {
-		if e, found := byPID[a.PID]; !found || (a.Born != 0 && e.Born != a.Born) {
-			return fmt.Sprintf("JOBS         cannot say: its harness process (pid %d) was not the registered one when the table was sampled", a.PID), cannot
-		}
-		pids = append(pids, fmt.Sprint(a.PID))
-		shells = append(shells, shellsUnder(a.PID, table, skip)...)
-	}
 	under := "its harness process (pid " + strings.Join(pids, ", ") + ")"
 	if len(shells) == 0 {
 		return "JOBS         no shell found directly under " + under + " when sampled, besides this report's own (one under a wrapper, or exec'd into another program, is not seen)",
@@ -152,6 +125,44 @@ func jobsLine(env Env, st *store.Store, si store.SessionInfo) (line, exit string
 	return fmt.Sprintf("JOBS         %d shell(s) running directly under %s when sampled: %s — untracked by the ledger; closing its pane may end them",
 			len(shells), under, joinCapped(items, 256)),
 		fmt.Sprintf("%d shell(s) running under it (JOBS above)", len(shells))
+}
+
+// ownShells is the JOBS line's reading as data, for a reader that acts on it
+// (the Stop's owed-wait line, D-263): the shells under the session's live
+// registered harness processes, and those processes' pids, or why it cannot
+// say. A non-empty why is never "none" (D-016): the caller must treat it as
+// unknown.
+func ownShells(env Env, st *store.Store, si store.SessionInfo) (shells []procEntry, pids []string, why string) {
+	procs, err := st.SessionProcs()
+	if err != nil {
+		return nil, nil, "the ledger's process register could not be read"
+	}
+	var anchors []store.ProcRef
+	for _, p := range procs[si.SessionID] {
+		if env.procAlive(p) {
+			anchors = append(anchors, p)
+		}
+	}
+	if len(anchors) == 0 {
+		return nil, nil, "no live harness process is registered for it"
+	}
+	table, self, ok := env.procTable()
+	if !ok {
+		return nil, nil, "this platform's process table is not read"
+	}
+	byPID := make(map[int]procEntry, len(table))
+	for _, p := range table {
+		byPID[p.PID] = p
+	}
+	skip := selfChain(self, table)
+	for _, a := range anchors {
+		if e, found := byPID[a.PID]; !found || (a.Born != 0 && e.Born != a.Born) {
+			return nil, nil, fmt.Sprintf("its harness process (pid %d) was not the registered one when the table was sampled", a.PID)
+		}
+		pids = append(pids, fmt.Sprint(a.PID))
+		shells = append(shells, shellsUnder(a.PID, table, skip)...)
+	}
+	return shells, pids, ""
 }
 
 // procTable reads the process table and the caller's own pid, or reports

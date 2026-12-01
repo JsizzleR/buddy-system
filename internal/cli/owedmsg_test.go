@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // D-247: msg's result line names the wait the Stop would hold the turn to ask
@@ -253,5 +254,49 @@ func TestMsgOwedWaitJudgesTheStopsRepositoryNotGitDir(t *testing.T) {
 				t.Fatalf("the Stop in A did not hold naming %q:\n%s", want, reason)
 			}
 		})
+	}
+}
+
+// D-263: msg's clause is owedOf's, so a sender whose own job will wake it is
+// not told to arm a wait the Stop would not ask for. Control: the same send
+// with no job running carries the clause.
+func TestMsgOwedClauseSkipsForAJobOfItsOwn(t *testing.T) {
+	note := "; " + fmt.Sprintf(owedSendNote, "buddy wait")
+	for _, job := range []bool{false, true} {
+		f := newFixture(t)
+		if _, errw, code := f.run(t, f.repo, "", "init"); code != 0 {
+			t.Fatal(errw)
+		}
+		if _, errw, code := f.run(t, f.repo, hookJSON("sess-a", f.repo, "", ""), "hello", "--label", "alpha"); code != 0 {
+			t.Fatal(errw)
+		}
+		f.asProcess(500, 1, func() {
+			if _, errw, code := f.run(t, f.wtB, hookJSON("sess-b", f.wtB, "", ""), "hello", "--label", "bravo"); code != 0 {
+				t.Fatal(errw)
+			}
+		})
+		f.procs = []procEntry{
+			{PID: 500, PPID: 1, Comm: "claude", Born: 1},
+			{PID: 30, PPID: 500, Comm: "zsh", Born: f.clock.Add(-time.Minute).UnixMicro()}, // the msg call's own shell
+			{PID: 31, PPID: 30, Comm: "buddy", Born: f.clock.UnixMicro()},
+		}
+		f.self = 31
+		if job {
+			f.procs = append(f.procs, procEntry{PID: 20, PPID: 500, Comm: "zsh", Born: f.clock.Add(-time.Hour).UnixMicro()})
+		}
+		var out, errw string
+		var code int
+		f.asSession("sess-b", func() {
+			if _, errw, code = f.run(t, f.wtB, "", "claim", "item", "--desc", "d", "--scope", "pkg"); code != 0 {
+				t.Fatal(errw)
+			}
+			out, errw, code = f.run(t, f.wtB, "", "msg", "alpha", "READY")
+		})
+		if code != 0 {
+			t.Fatalf("msg: exit %d: %s", code, errw)
+		}
+		if got := strings.Contains(out, note); got == job {
+			t.Fatalf("job running=%v: want the clause %v, got:\n%s", job, !job, out)
+		}
 	}
 }

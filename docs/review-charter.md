@@ -866,9 +866,9 @@ ledger row entered through the CLI (D-006).
     (`store.Drain`), writing first. `idle` reads queued legacy mail and records idle in ONE
     transaction (`store.StopTurn`): mail becomes a Stop `{"decision":"block","reason":…}`
     and no idle mark, never on `stop_hook_active`, a subagent or adapter mail; a failed
-    write rests idle. D-242: owed mail (claim, live mail peer, no live wait) gets a line
-    there or a held Stop, first on `msg` (D-247, D-262). `msg` re-reads idle after its insert
-    for the wake. `inbox <id>` re-reads one message of the caller's in any state, marks
+    write rests idle. Owed mail (claim, live mail peer, no live wait, no job or orc- slot) shows
+    there, `msg` first (D-242, D-247, D-262, D-263). `msg` re-reads idle after insert for
+    the wake. `inbox <id>` re-reads one message of the caller's in any state, marks
     nothing, refuses every other id alike, bodiless. Do not propose marking before writing,
     a lease column, or a wake for every recently seen recipient.
 

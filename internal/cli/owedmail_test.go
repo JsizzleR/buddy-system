@@ -540,3 +540,207 @@ func TestStopBothContendedFleetKeepsTheTwoLedgerLine(t *testing.T) {
 		})
 	}
 }
+
+// D-263 (#186, amending D-242): the owed-wait line is skipped only when the
+// sample of bravo's OWN registered harness process (pid 500) positively names
+// a shell at least jobMinAge old, and never for a holder of the coordination
+// claim. The first case is the positive control for every skip and for every
+// arm that keeps the hold: the same fixture, no job running, holds.
+func TestStopSkipsTheOwedLineOnlyForAJobOfItsOwn(t *testing.T) {
+	hint := fmt.Sprintf(owedHint, "buddy wait")
+	const unbound = "no harness process registered: held" // bravo's hello registers none
+	cases := []struct {
+		name string
+		// table is the process table beyond the anchor and this hook's own
+		// chain (pid 30 a shell five minutes old, pid 31 the hook's buddy),
+		// given the fixture's clock.
+		table func(now time.Time) []procEntry
+		setup func(t *testing.T, f *fixture)
+		held  bool
+	}{
+		{"no job running: held", nil, nil, true},
+		{"its own background job, five minutes old: skipped", func(now time.Time) []procEntry {
+			return []procEntry{{PID: 20, PPID: 500, Comm: "zsh", Born: now.Add(-5 * time.Minute).UnixMicro()}}
+		}, nil, false},
+		// Literal ages, not jobMinAge's: a test computed from the constant
+		// moves with it (a mutant setting it to 0 survived that way).
+		{"its own job exactly 1 s old: skipped", func(now time.Time) []procEntry {
+			return []procEntry{{PID: 20, PPID: 500, Comm: "/bin/bash", Born: now.Add(-time.Second).UnixMicro()}}
+		}, nil, false},
+		// A sibling hook or the status line: a shell under the same process,
+		// milliseconds old.
+		{"a shell 999 ms old: held", func(now time.Time) []procEntry {
+			return []procEntry{{PID: 20, PPID: 500, Comm: "sh", Born: now.Add(-999 * time.Millisecond).UnixMicro()}}
+		}, nil, true},
+		{"another process's old shell: held", func(now time.Time) []procEntry {
+			return []procEntry{{PID: 40, PPID: 999, Comm: "zsh", Born: now.Add(-time.Hour).UnixMicro()}}
+		}, nil, true},
+		// A subagent runs inside the harness; what it leaves under the
+		// process is no shell, and a shell's own child is not a direct one.
+		{"only non-shell children and a grandchild shell: held", func(now time.Time) []procEntry {
+			old := now.Add(-time.Hour).UnixMicro()
+			return []procEntry{{PID: 12, PPID: 500, Comm: "gopls", Born: old}, {PID: 13, PPID: 12, Comm: "zsh", Born: old}}
+		}, nil, true},
+		{"the anchor's pid reused by another process: held", func(now time.Time) []procEntry {
+			return []procEntry{{PID: 20, PPID: 500, Comm: "zsh", Born: now.Add(-time.Hour).UnixMicro()}}
+		}, func(t *testing.T, f *fixture) { f.procs[0].Born = 2 }, true},
+		{"its harness process gone: held", func(now time.Time) []procEntry {
+			return []procEntry{{PID: 20, PPID: 500, Comm: "zsh", Born: now.Add(-time.Hour).UnixMicro()}}
+		}, func(t *testing.T, f *fixture) { f.kill(500) }, true},
+		{unbound, func(now time.Time) []procEntry {
+			return []procEntry{{PID: 20, PPID: 500, Comm: "zsh", Born: now.Add(-time.Hour).UnixMicro()}}
+		}, nil, true},
+		{"a coordinator with its own job: held", func(now time.Time) []procEntry {
+			return []procEntry{{PID: 20, PPID: 500, Comm: "zsh", Born: now.Add(-time.Hour).UnixMicro()}}
+		}, func(t *testing.T, f *fixture) {
+			if _, errw, code := f.run(t, f.wtB, "", "claim", "orc-proj", "--session", "sess-b", "--desc", "d", "--scope", ".buddy/slot/orc-proj"); code != 0 {
+				t.Fatal(errw)
+			}
+		}, true},
+		// The same slot in another case (Codex code pass): store.Fold.
+		{"a coordinator whose slot is spelled in upper case: held", func(now time.Time) []procEntry {
+			return []procEntry{{PID: 20, PPID: 500, Comm: "zsh", Born: now.Add(-time.Hour).UnixMicro()}}
+		}, func(t *testing.T, f *fixture) {
+			if _, errw, code := f.run(t, f.wtB, "", "claim", "orc-proj", "--session", "sess-b", "--desc", "d", "--scope", ".buddy/slot/ORC-proj"); code != 0 {
+				t.Fatal(errw)
+			}
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			boundedParallel(t)
+			f := newFixture(t)
+			if _, errw, code := f.run(t, f.repo, "", "init"); code != 0 {
+				t.Fatal(errw)
+			}
+			if _, errw, code := f.run(t, f.repo, hookJSON("sess-a", f.repo, "", ""), "hello", "--label", "alpha"); code != 0 {
+				t.Fatal(errw)
+			}
+			helloB := func() {
+				if _, errw, code := f.run(t, f.wtB, hookJSON("sess-b", f.wtB, "", ""), "hello", "--label", "bravo"); code != 0 {
+					t.Fatal(errw)
+				}
+			}
+			if tc.name == unbound {
+				helloB()
+			} else {
+				f.asProcess(500, 1, helloB)
+			}
+			if _, errw, code := f.run(t, f.wtB, "", "claim", "item", "--session", "sess-b", "--desc", "d", "--scope", "pkg"); code != 0 {
+				t.Fatal(errw)
+			}
+			f.asSession("sess-b", func() {
+				if _, errw, code := f.run(t, f.wtB, "", "msg", "alpha", "READY"); code != 0 {
+					t.Fatal(errw)
+				}
+			})
+			f.procs = []procEntry{
+				{PID: 500, PPID: 1, Comm: "claude", Born: 1},
+				{PID: 30, PPID: 500, Comm: "zsh", Born: f.clock.Add(-5 * time.Minute).UnixMicro()},
+				{PID: 31, PPID: 30, Comm: "buddy", Born: f.clock.UnixMicro()},
+			}
+			f.self = 31
+			if tc.table != nil {
+				f.procs = append(f.procs, tc.table(f.clock)...)
+			}
+			if tc.setup != nil {
+				tc.setup(t, f)
+			}
+			out, errw, code := f.run(t, f.wtB, stopPayload("sess-b", f.wtB, false, ""), "idle")
+			if code != 0 {
+				t.Fatalf("idle: exit %d: %s", code, errw)
+			}
+			reason, blocked := stopBlock(t, out)
+			if tc.held && reason != hint {
+				t.Fatalf("want the hint alone as the reason, got blocked=%v:\n%q", blocked, reason)
+			}
+			if !tc.held && blocked {
+				t.Fatalf("want no hold, got:\n%s", reason)
+			}
+			// --all: the roster hides a session whose registered processes
+			// are all gone (the "gone" arm).
+			all, _, _ := f.run(t, f.repo, "", "sessions", "--all")
+			var row string
+			for _, ln := range strings.Split(all, "\n") {
+				if fs := strings.Fields(ln); len(fs) > 1 && fs[1] == "bravo" {
+					row = ln
+				}
+			}
+			if !strings.Contains(row, " idle ") {
+				t.Fatalf("the idle mark is written either way:\n%s", all)
+			}
+		})
+	}
+}
+
+// A process table this platform cannot read is "cannot say", never "no job":
+// the hold stays. Control: the same ledger and table, read, skips.
+func TestJobWillWakeNeedsAReadTable(t *testing.T) {
+	f := newFixture(t)
+	f.initAndHello(t)
+	f.asProcess(500, 1, func() {
+		if _, errw, code := f.run(t, f.repo, hookJSON("sess-c", f.repo, "", ""), "hello", "--label", "charlie"); code != 0 {
+			t.Fatal(errw)
+		}
+	})
+	st, err := store.Open(filepath.Join(f.repo, ".git", "buddy.db"), func() time.Time { return f.clock })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	table := []procEntry{{PID: 500, PPID: 1, Comm: "claude", Born: 1}, {PID: 20, PPID: 500, Comm: "zsh", Born: f.clock.Add(-time.Hour).UnixMicro()}}
+	env := func(read bool) Env {
+		return Env{Now: func() time.Time { return f.clock }, ProcAlive: func(store.ProcRef) bool { return true },
+			ProcTable: func() ([]procEntry, int, bool) { return table, 0, read }}
+	}
+	if !jobWillWake(env(true), "sess-c", st, nil) {
+		t.Fatal("control: a read table naming its own old shell must say the job will wake it")
+	}
+	if jobWillWake(env(false), "sess-c", st, nil) {
+		t.Fatal("an unread table must keep the hold")
+	}
+	// A session the ledger does not know is not one whose job was seen,
+	// whatever the table holds (owedOf never asks for one: it owes nothing).
+	if jobWillWake(env(true), "sess-nobody", st, nil) {
+		t.Fatal("an unknown session must keep the hold")
+	}
+
+	// The coordination claim held only in the OTHER ledger (a fleet beside
+	// the home) keeps the hold too (Codex code pass). Control: that ledger
+	// read before the claim exists does not.
+	g := newFixture(t)
+	if _, errw, code := g.run(t, g.repo, "", "init"); code != 0 {
+		t.Fatal(errw)
+	}
+	if _, errw, code := g.run(t, g.repo, hookJSON("sess-c", g.repo, "", ""), "hello", "--label", "charlie"); code != 0 {
+		t.Fatal(errw)
+	}
+	other, err := store.Open(filepath.Join(g.repo, ".git", "buddy.db"), func() time.Time { return g.clock })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if !jobWillWake(env(true), "sess-c", st, other) {
+		t.Fatal("control: no coordination claim in either ledger, so the seen job will wake it")
+	}
+	if _, errw, code := g.run(t, g.repo, "", "claim", "orc-proj", "--session", "sess-c", "--desc", "d", "--scope", ".buddy/slot/orc-proj"); code != 0 {
+		t.Fatal(errw)
+	}
+	if jobWillWake(env(true), "sess-c", st, other) {
+		t.Fatal("a coordination claim in the other ledger must keep the hold")
+	}
+
+	// A claim list that cannot be read counts as holding the claim: the
+	// answer that keeps the line. Control: the same ledger open answers no.
+	if holdsCoordination(st, "sess-c") {
+		t.Fatal("control: charlie holds no coordination claim in the home ledger")
+	}
+	closed, err := store.Open(filepath.Join(f.repo, ".git", "buddy.db"), func() time.Time { return f.clock })
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	if !holdsCoordination(closed, "sess-c") {
+		t.Fatal("an unreadable claim list must count as holding the coordination claim")
+	}
+}

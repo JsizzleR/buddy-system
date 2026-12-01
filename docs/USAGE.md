@@ -1273,7 +1273,9 @@ none (D-262), then naming `buddy wait --for-mail --block` and `buddy wait --unti
 2h`. With mail queued the line sits between the lead and the inbox block;
 without, the idle mark is written as before and the Stop holds the turn one
 step for the line alone. Never when `stop_hook_active` is true, so never twice
-in a row; any pending wait silences it. Broadcasts, operator mail, adapter
+in a row; any pending wait silences it, and so does a shell at least 1 s old under
+the session's own registered harness process, unless it holds a `.buddy/slot/orc-`
+claim; a sample that cannot say keeps the line (D-263). Broadcasts, operator mail, adapter
 mail and a peer that said bye do not count. On a home and a fleet ledger it
 counts either, and names `buddy fleet wait` when only the fleet owes. A read
 error prints nothing. `msg` says it first (D-247): a send after which this
