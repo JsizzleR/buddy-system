@@ -230,14 +230,14 @@ ledger row entered through the CLI (D-006).
     themselves are unchanged (a stable addressing namespace, D-013); presence falls back to the label's project half
     when the client sends no project.
 
-29. **A `bye` is fenced by the registered PROCESS, found by NAME (D-025).** Hook-driven
-    `hello` and `beat` register the `claude` ancestor of the hook (walked up to 16 hops by
-    exec path / argv[0], never by depth, never `p_comm` — which is the version string);
-    `bye` removes its own registration and ends the session only when no other
-    registered process is alive, judged by pid AND start time. Several registrations per
-    session are legal (a second `--resume`), a session with none is UNBOUND and ends on
-    any bye as before, a manual `bye` needs `--force` past a live registration, nothing
-    auto-ends on `GONE`, and non-darwin platforms record no anchor.
+29. **A `bye` is fenced by the registered PROCESS, found by NAME (D-025, D-261).** Hook-run
+    `hello` and `beat` register the hook's `claude` ancestor (up to 16 hops, by exec path
+    or argv[0], never depth or `p_comm`, the version string; `$CLAUDE_PID` names it,
+    D-261); `bye` drops its own registration and ends the session only when no other
+    registered process is alive, by pid AND start time. Several registrations are legal
+    (`--resume`), one with none is UNBOUND and ended by any bye, a manual `bye` needs
+    `--force` past a live one, nothing auto-ends on `GONE` (an idle `--bg` stop sends no
+    bye, D-261), and off darwin no anchor is recorded.
 
 30. **`buddy status` / `buddy who <target>` REPORT and grant nothing (D-027).** One
     renderer, every register the ledger holds about one session (roster row, claims held
