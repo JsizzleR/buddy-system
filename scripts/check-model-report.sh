@@ -791,7 +791,7 @@ want "$WORK/r2.txt" '^Review layers: per tier x layer, over the receipts registe
 want "$WORK/r2.txt" '^full +panel +2 +2 +12 \(n=2\)' "the register read back carries the counts"
 [ "$(head -n 1 "$REXP.receipts")" = "commit	committed	tier	layer	kind	counts	raised	fixed	answered	reproduced" ] ||
 	fail "the receipts register's header is not the columns"
-rrow='^[0-9a-f]{40}	[0-9]+	(lite|full|chore|other)	[0-9]+	(self|panel|design|code|cross-check|reverify|other)	(recorded	([0-9]+|-)	([0-9]+|-)	([0-9]+|-)	([0-9]+|-)|(none|malformed)	-	-	-	-)$'
+rrow='^([0-9a-f]{40}|[0-9a-f]{64})	[0-9]+	(lite|full|chore|other)	[0-9]+	(self|panel|design|code|cross-check|reverify|other)	(recorded	([0-9]+|-)	([0-9]+|-)	([0-9]+|-)	([0-9]+|-)|(none|malformed)	-	-	-	-)$'
 norow='	recorded	-	-	-	-$'
 bad=$(sed 1d "$REXP.receipts" | LC_ALL=C grep -Ev "$rrow" || true)
 [ -z "$bad" ] || fail "a receipts register row is not in the rendered form:

@@ -461,7 +461,7 @@ func TestGateDamagedBareRepositoryDenies(t *testing.T) {
 	}
 	runRows(t, f, []gateRow{
 		{"cwd cache.git", cache, bashHookJSON("sess-b", cache, "touch f"), true, cannotTellText},
-		{"cwd cache.git/refs/heads", filepath.Join(cache, "refs", "heads"), bashHookJSON("sess-b", filepath.Join(cache, "refs", "heads"), "ls"), true, cannotTellText},
+		{"cwd cache.git/objects/info", filepath.Join(cache, "objects", "info"), bashHookJSON("sess-b", filepath.Join(cache, "objects", "info"), "ls"), true, cannotTellText},
 		{"plain cwd's Edit inside it", plain, hookJSON("sess-b", plain, "Edit", hooksX), true, cannotTellText},
 		{"plain cwd's cd into it", plain, bashHookJSON("sess-b", plain, "cd "+cache+" && touch f"), true, cannotTellText},
 		{"X1: cwd P/cache.git", pcache, bashHookJSON("sess-b", pcache, "touch f"), true, cannotTellText},
@@ -792,7 +792,9 @@ func TestGateWedgedGitDiscovery(t *testing.T) {
 		return dir
 	}
 	cache := bare(filepath.Join(plain, "cache.git"))
-	heads := filepath.Join(cache, "refs", "heads")
+	// A directory two levels inside it. Not refs/heads: under reftable,
+	// Git 3.0's planned default, that is a FILE (#162, measured on 2.54).
+	deep := filepath.Join(cache, "objects", "info")
 	// G2: a governed bare repository inside a LEDGERLESS worktree L.
 	l := filepath.Join(plain, "L")
 	nestGit(t, l, "init", "-q")
@@ -810,7 +812,7 @@ func TestGateWedgedGitDiscovery(t *testing.T) {
 	}
 	// a4: a cwd reached through a link into the bare repository.
 	link := filepath.Join(plain, "link")
-	if err := os.Symlink(heads, link); err != nil {
+	if err := os.Symlink(deep, link); err != nil {
 		t.Fatal(err)
 	}
 	// A level with no buddy.db of its own whose commondir names governed
@@ -847,7 +849,7 @@ func TestGateWedgedGitDiscovery(t *testing.T) {
 	touch := func(cwd string) string { return bashHookJSON("sess-b", cwd, "touch f") }
 	runRows(t, f, []gateRow{
 		{"control: G1 cwd cache.git", cache, touch(cache), true, "bare frozen"},
-		{"control: G1 cwd refs/heads", heads, touch(heads), true, "bare frozen"},
+		{"control: G1 cwd objects/info", deep, touch(deep), true, "bare frozen"},
 		{"control: G2 cwd L/cache.git", lcache, touch(lcache), true, "bare frozen"},
 		{"control: X2", x2, touch(x2), true, "bare frozen"},
 		{"control: a3", scratch, touch(scratch), true, "bare frozen"},
@@ -859,7 +861,7 @@ func TestGateWedgedGitDiscovery(t *testing.T) {
 	wedgeGit(t)
 	runRows(t, f, []gateRow{
 		{"G1 cwd cache.git", cache, touch(cache), true, cannotTellText},
-		{"G1 cwd cache.git/refs/heads", heads, touch(heads), true, cannotTellText},
+		{"G1 cwd cache.git/objects/info", deep, touch(deep), true, cannotTellText},
 		{"G2 cwd L/cache.git", lcache, touch(lcache), true, cannotTellText},
 		{"X2 an empty .git in the bare repository", x2, touch(x2), true, cannotTellText},
 		{"a3 an empty .git below it", scratch, touch(scratch), true, cannotTellText},

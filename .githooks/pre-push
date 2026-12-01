@@ -61,13 +61,15 @@ cd "$ROOT"
 # feeds `<local ref> <local sha> <remote ref> <remote sha>` on stdin and uses the
 # all-zero sha for a deletion; if every line is a deletion, allow. The others'
 # shas are the tips to test, peeled below, once the environment is scrubbed.
-ZERO=0000000000000000000000000000000000000000
+# All zeros of ANY length (#162): a SHA-256 repository, Git 3.0's planned
+# default, feeds 64 (measured, git 2.54), and a 40-zero literal read that as a
+# tip, whose peel failed and BLOCKED every branch deletion.
 shas=
 while read -r _lref lsha _rref _rsha; do
 	[ -n "${lsha:-}" ] || continue
 	case "$lsha" in
-	"$ZERO") continue ;;
-	*) shas="$shas $lsha" ;;
+	*[!0]*) shas="$shas $lsha" ;;
+	*) continue ;;
 	esac
 done <<REFS
 $INPUT

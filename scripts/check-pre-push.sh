@@ -66,6 +66,17 @@ $out"
 out=$(runhook 'exit 1' "(delete) $ZERO refs/heads/gone $SHA") && rc=0 || rc=$?
 [ "$rc" -eq 0 ] || fail "QA-3: a branch deletion sends no commits and must not be gated (rc=$rc)
 $out"
+# QA-3b (#162): a SHA-256 repository's deletion is 64 zeros (measured, git
+# 2.54), and is a deletion too. The control: 64 characters that are not all
+# zeros are a tip, which this repository cannot read, so they still block.
+Z64=$ZERO$(printf '%s' "$ZERO" | cut -c1-24)
+[ ${#Z64} -eq 64 ] || fail "QA-3b: the fixture's 64-zero sha is ${#Z64} long"
+out=$(runhook 'exit 1' "(delete) $Z64 refs/heads/gone $Z64") && rc=0 || rc=$?
+[ "$rc" -eq 0 ] || fail "QA-3b: a SHA-256 branch deletion sends no commits and must not be gated (rc=$rc)
+$out"
+out=$(runhook 'exit 0' "refs/heads/main 1${Z64#0} refs/heads/main $Z64") && rc=0 || rc=$?
+[ "$rc" -ne 0 ] && echo "$out" | grep -q 'BLOCKED' || fail "QA-3b control: a 64-character tip that is not all zeros must be tested, and blocks unread (rc=$rc)
+$out"
 
 # QA-4: the kill switch, even against a red check.
 out=$( cd "$REPO" && printf 'refs/heads/main %s refs/heads/main %s\n' "$SHA" "$ZERO" \
