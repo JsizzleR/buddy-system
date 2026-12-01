@@ -86,6 +86,42 @@ $out"
 out=$(runhook 'exit 1' ":/rel 0 $SHA refs/heads/x $ZERO") && rc=0 || rc=$?
 [ "$rc" -ne 0 ] && echo "$out" | grep -q 'BLOCKED' || fail "QA-3c: a field of zeros that is not 40 or 64 long is no deletion and must block (rc=$rc)
 $out"
+# Since #182 the sha is read from the right, so the line above tests $SHA and
+# its lone 0 no longer reaches the zeros test. This one puts it there, under a
+# GREEN stub: a newline in a source expression splits git's line, and a piece
+# like `x 0 refs/heads/x <zeros>` is read as a line of its own (measured, git
+# 2.54: the expression's newline reaches the hook unescaped).
+# Read as a deletion it would pass unseen; it is an unreadable tip and blocks.
+out=$(runhook 'exit 0' "x 0 refs/heads/x $ZERO") && rc=0 || rc=$?
+[ "$rc" -ne 0 ] && echo "$out" | grep -q 'BLOCKED' || fail "QA-3c: a lone 0 in the sha field is no deletion and must block, even under a green tier (rc=$rc)
+$out"
+# QA-3d (#182): the sha is read from the right. A source expression carrying
+# a word of exactly 40 or 64 zeros (`:/z 000…0:refs/heads/x`, a real push in
+# both formats) put it in the sha field read left to right: a deletion, the
+# check skipped on a push that sends $SHA. In the third case a tab separates
+# the word (`read` splits on it too; git keeps it). Each must test $SHA, red.
+TAB=$(printf '\t')
+for zw in "z $ZERO" "z $Z64" "z$TAB$ZERO"; do
+	rm -f "$WORK/q3d"
+	out=$(runhook "git rev-parse HEAD > '$WORK/q3d'; exit 1" ":/$zw $SHA refs/heads/x $ZERO") && rc=0 || rc=$?
+	[ "$rc" -ne 0 ] && [ "$(cat "$WORK/q3d" 2>/dev/null)" = "$SHA" ] || fail "QA-3d: a word of zeros in the source expression ':/$zw' must not read as a deletion; the tier must test $SHA (rc=$rc, tested '$(cat "$WORK/q3d" 2>/dev/null)')
+$out"
+done
+# QA-3e (#182): `git push origin ':/wip main:refs/heads/wrong'` sends
+# `:/wip main <pushed> ...`; read left to right the tier tested main, so a
+# green main let a red pushed commit through. The tier must test the pushed
+# commit, and only it. $SHA is the branch's tip, the pushed commit its child
+# off-branch. One, two and three words, and a remote ref naming the branch:
+# a fix that special-cases a two-word `:/` (taking the remote ref's field)
+# tests the branch on the first and dies (Codex).
+BR=$(git -C "$REPO" symbolic-ref --short HEAD)
+S3E=$(git -C "$REPO" commit-tree -p "$SHA" -m 'wip main x' "$SHA^{tree}")
+for ex in ":/wip" ":/wip $BR" ":/wip $BR x"; do
+	rm -f "$WORK/q3e"
+	out=$(runhook "git rev-parse HEAD >> '$WORK/q3e'" "$ex $S3E refs/heads/$BR $ZERO") || fail "QA-3e: '$ex', a green tier must allow
+$out"
+	[ "$(cat "$WORK/q3e")" = "$S3E" ] || fail "QA-3e: '$ex' had the tier test '$(cat "$WORK/q3e")', not the pushed $S3E alone"
+done
 
 # QA-4: the kill switch, even against a red check.
 out=$( cd "$REPO" && printf 'refs/heads/main %s refs/heads/main %s\n' "$SHA" "$ZERO" \
@@ -478,7 +514,8 @@ wait "$pb" && rc=0 || rc=$?
 $(cat "$WORK/q20-bout")"
 
 echo "check-pre-push: GREEN (QA-1 green allows, QA-2 red blocks + bypass named,"
-echo "  QA-3 deletion-safe, QA-4 kill switch, QA-5 no-repo no-op,"
+echo "  QA-3 deletion-safe, exactly 40 or 64 zeros, the sha read from the right of a spaced expression,"
+echo "  QA-4 kill switch, QA-5 no-repo no-op,"
 echo "  QA-6 a linked-worktree push: the hook saw an absolute GIT_DIR, the tier none of git's local env,"
 echo "  QA-7 sourcing lib.sh clears git's local env, with and without git on PATH,"
 echo "  QA-8..11 the tier runs on each pushed tip, not the working tree: an untracked helper blocks,"

@@ -64,13 +64,25 @@ cd "$ROOT"
 # Exactly 40 or 64 zeros (#162): a SHA-256 repository, Git 3.0's planned
 # default, feeds 64 (measured, git 2.54), and a 40-zero literal alone read that
 # as a tip, whose peel failed and BLOCKED every branch deletion. Not zeros of
-# any length: a source expression with a space (`:/rel 0`) shifts the fields,
-# a lone 0 lands here, and it must block, not skip the check (Fable read).
+# any length: a lone 0 is no sha git sends, and must block (Fable read).
+#
+# THE SHA IS READ FROM THE RIGHT (#182). <local ref> is the pusher's source
+# expression as typed, spaces and all (measured, git 2.54, both formats:
+# `git push origin ':/wip main:refs/heads/x'` sends `:/wip main <sha> ...`).
+# Read left to right, its words shifted into the sha field: `main` had the tier
+# test main, not the pushed commit, and a typed 40- or 64-zero word read as a
+# deletion and skipped the check on a push that sends one. The last three
+# fields hold no space (a sha, a refname git refuses with one, a sha), so the
+# sha is the third from the right. No non-empty line is dropped: its word is a
+# deletion's zeros or a tip, and a tip blocks unless it peels. A newline in the
+# expression splits git's line, and the last piece still ends in the true sha.
 Z40=0000000000000000000000000000000000000000
 Z64=${Z40}000000000000000000000000
 shas=
-while read -r _lref lsha _rref _rsha; do
-	[ -n "${lsha:-}" ] || continue
+while read -r _line; do
+	[ -n "$_line" ] || continue
+	_rest=${_line% * *}
+	lsha=${_rest##* }
 	case "$lsha" in
 	"$Z40" | "$Z64") continue ;;
 	*) shas="$shas $lsha" ;;
