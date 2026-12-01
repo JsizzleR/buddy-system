@@ -6,9 +6,9 @@ D-252 (#178, riding the same run r1201b, not on main at this revision's base) na
 where it bears, and checked point by point against a Fable 5.2 read (the last section
 answers each point). **Ruled by the operator on 2026-12-01** (in orc-16's pane, recorded
 on #173): items 1 (buddy wakes nothing), 2 (the native channel carries the wake only)
-and 6 (Codex: nothing retires), as recommended. Items 3, 4 and 5 are still open,
-restated at the end with revised recommendations and the questions the read found
-missing. Nothing is built.
+and 6 (Codex: nothing retires), as recommended. **Items 3, 4 and 5 and questions A to
+E were ruled the same day** (17:27Z, in orc-18's pane): D-256 records every ruling. The
+sections below read as written before that, "open" included.
 
 **Where the facts come from.** Claude Code facts were read from its docs and CHANGELOG
 on 2026-11-30, installed version 2.1.332: the cross-session messaging page

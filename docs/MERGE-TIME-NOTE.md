@@ -4,9 +4,9 @@ Status: a design note, 2026-11-30, for issue #167 (with #149's numbers). Revised
 2026-12-01 for #177, checked point by point against a Fable 5.2 read (the last section
 answers each point). **Ruled by the operator on 2026-12-01** (in orc-16's pane, recorded
 on #174): items 3 (no CPU slot) and 5 (`git replay` and `git history` ruled out for
-landing; D-122's cherry-pick and commit stand), as recommended. Items 1, 2, 4 and 6 are
-still open, restated at the end with revised recommendations and the questions the read
-found missing. Nothing is built.
+landing; D-122's cherry-pick and commit stand), as recommended. **Items 1, 2, 4 and 6 and
+question A were ruled the same day** (17:27Z, in orc-18's pane): D-257 records every
+ruling. The sections below read as written before that, "open" included.
 
 **Where the facts come from.** Each figure says what it was measured over and how to
 re-run it.

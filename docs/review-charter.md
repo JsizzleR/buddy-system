@@ -370,13 +370,14 @@ ledger row entered through the CLI (D-006).
 42. **`msg` names the harness's wake address for a quiet recipient; buddy still wakes nothing
     (D-039).** Measured: SendMessage wakes an idle session as a
     marked peer message (host-verified pid), never the operator's turn. A body
-    cannot forge the wrapper (the host escapes the tag). For a quiet target (idle, stale, or registered and not
+    cannot forge the wrapper. For a quiet target (idle, stale, or registered and not
     seen since) with exactly one live registered process whose `/tmp/cc-socks/<pid>.sock`
     exists as a socket, `msg` prints `SendMessage to "uds:…"` with a text ending "run buddy
     inbox" that names the message id and the second (D-059, see 61). One observation serves the
     line. A wake names its recipient's prompt size (D-252). No address when the recipient's running mail
-    block exits on the send (its predicate, its flock; D-249). No send from buddy, no pane injection, no broadcast wake, no
-    name mapping. Do not propose buddy calling the harness, carrying the body in the wake, or
+    block exits on the send (its predicate, its flock; D-249). No pane injection, no broadcast wake, no
+    name mapping, no wake by name, none for a recipient seen recently (D-256). Do not propose buddy
+    calling the harness, carrying the body in the wake, or
     deriving the address from anything but a live, birth-time-checked registered pid. The opt-in
     `buddy-adapter` is the one exception (D-074, GIVEN 75); no socket wake is offered an adapter
     recipient (D-076, GIVEN 77).
@@ -561,9 +562,9 @@ ledger row entered through the CLI (D-006).
 65. **Landing through an orchestrator is a recipe in the skill, over existing verbs (D-062).**
     The orchestrator holds a durable coordination claim (`orc-<project>`, D-101; its description
     the published note, D-030) AND a per-run claim on `.buddy/slot/<run>` and `.buddy/slot/main`
-    (D-049), formed again the moment one is released; a lane waits on the RUN, never on the
-    coordination claim. A full-tier lane's READY is `wait --on <run> --ready HEAD` plus a message carrying what the
-    ledger does not hold; LANDED is the release's outcome plus words that end the lane's work. A chore or
+    (D-049); a lane waits on the RUN, never on the
+    coordination claim. A full-tier lane's READY is `wait --on <run> --ready HEAD` plus a message;
+    LANDED is the release's outcome plus words that end the lane's work. A chore or
     lite lane ends at READY: `release <item> --to orc-<project> --in-run <run> && msg` READY+DONE, no wait;
     a red reopens it as `<item>-2` from that message (D-161, amending D-133's park after the pin).
     The orchestrator owes an answer to every READY, every `msg` result's wake line delivered,
@@ -573,6 +574,7 @@ ledger row entered through the CLI (D-006).
     in the brief): the squash takes each lane's own `<base>..<tip>`, so only a code change under
     a lane (an ejection, a fold) forces a restack, and no dependent lands before it re-reports
     on its restacked tip (D-119).
+    Hand merges: two register cases only (D-257).
     Repo-specific parameters (tier, review, own checks, worktree names, id spaces) stay in the
     repo's own skill. Do not propose `buddy task` or any task table (every fact has a row:
     claim, `ready_sha`, `outcome`, inbox), a LANDED that also means "you may exit", or naming

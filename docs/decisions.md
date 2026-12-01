@@ -18347,3 +18347,57 @@ diff until its row is widened, and nothing but review sees that.
 - index: CLAUDE.md "Handoff size" line
 - GIVEN: 114
 - amends: D-055 and D-064 (a lane no longer finishes its round or item past the size); D-224 (its claim-time line points at the same step)
+
+## D-256 — NATIVE-WAKE-NOTE's rulings: buddy wakes nothing; the native channel carries the wake only, to the address `msg` prints and never by name; no wake for a recipient seen recently; `notify_when_idle` is no standing practice; a lane that may park past an hour opens in a herdr pane; a fleet stays in one permission-mode class and sets no `crossSessionInbound` (issue #173; keeps D-039 and D-099's cut; amends D-056's use of `--bg`)
+
+2026-12-01 (UTC) · lane rulings-173-174 (Sonnet 5.5 at high, class docs, tier lite) under orc-19. The operator ruled items 1, 2 and 6 in orc-16's pane (the issue's comment of 03:38Z) and the rest in orc-18's pane at 17:27Z: "recommendations all accepted". The measurements and the rejected readings are `docs/NATIVE-WAKE-NOTE.md` as of 2e13ac1; its numbering is used below.
+
+**Items.**
+1. D-039 stands: buddy wakes nothing, and the sending agent delivers the wake.
+2. The native channel carries the wake only, never the body. The hook drains, the Stop hold, the owed line, the blocking waits and the keep-alive stay.
+3. No wake is named for a recipient seen recently: D-099's cut stands. What it would close is D-099's residual only, at the price of a SendMessage on nearly every send. The note's condition for reopening is section 6's stranded-mail count on post-D-247 data.
+4. `notify_when_idle` is not a standing fleet-skill practice; revisit only on section 6's count. It fires for an idle that is not READY and can add a turn per watched lane.
+5. Lane launches keep `-n <label>`. A wake goes only to the address `buddy msg` prints, never by name (D-039).
+6. Codex: nothing retires, and `turn/steer` stays the adapter's.
+
+**Questions.**
+- A. D-252's sender-side question (a skill line teaching senders to hold or batch a wake by the recipient's size) stays open.
+- B. The launches section 6 would need are NOT authorized.
+- C. A lane that may park past an hour opens in a herdr pane, not `claude --bg`, whose idle process the supervisor stops (the agent view page, read as a fetch summary). What that stop does to the socket, the mail block and the claims is unmeasured; measuring it is a launch, not authorized.
+- D. A fleet's coordinator and lanes stay in one permission-mode class, and `crossSessionInbound` is not set (the note's other option, setting it deliberately, is not taken). The skill line adds that a coordinator whose decided lane mode falls outside its own class asks: a mode is the operator's, and the line must not read as leave to change one.
+- E. No change; D-039's socket address is re-measured at the next env-check row update.
+
+**Open or unauthorized.** Question A; the launches of B (items 3 and 4, and C's measurement).
+
+**Review.** Lite, shared with D-257: one commit, its receipt.
+
+### Where it lives
+- skill: fleet, § Opening lanes (permission-mode class; `--bg`), § Assigning, waiting, ending (never by name)
+- docs: `docs/NATIVE-WAKE-NOTE.md`, status
+- index: CLAUDE.md "Wakes" and "Launching" lines
+- GIVEN: 42
+- amends: D-056 (`--bg` is not for a lane that may park past an hour)
+
+## D-257 — MERGE-TIME-NOTE's rulings: the integrator runs the three document checks before the tier and hand-resolves only two kinds of conflict; no CPU or usage-window slot; `git replay` and `git history` do not land; outside work enters as a branch under a local claim; a run's outcome names its conflicts (issue #174; amends D-122's landing recipe)
+
+2026-12-01 (UTC) · lane rulings-173-174 (Sonnet 5.5 at high, class docs, tier lite) under orc-19. The operator ruled items 3 and 5 in orc-16's pane (the issue's comment of 03:38Z) and the rest in orc-18's pane at 17:27Z: "recommendations all accepted". The measurements are `docs/MERGE-TIME-NOTE.md` as of 2e13ac1; its numbering is used below.
+
+**Items.**
+1. Yes: in the integration worktree, after every pick, the integrator runs `check-prose-budget`, `check-index` and `check-charter` and fixes a red before the tier. A recipe line, not a verb; no pre-squash `merge-tree` forecast. The first would have caught the four recorded budget-sum reds (runs i78, i88, i90, i92). After every pick means each one, resolved or not, and any commit of the integrator's own; a ceiling stays the operator's.
+2. (a): the integrator hand-resolves only two entries meeting at `docs/decisions.md`'s EOF, and two D-numbers on one CLAUDE.md index line or charter GIVEN line (keep both, D-number order). Anything else goes back to the lane to restack: text a lane's review saw is text the integrator does not rewrite. No `merge=union`, which would interleave two entries silently. This removes the recipe's older hand work (carrying a renamed file's hunks, reading both sides of a markerless conflict): those conflicts now go back. Its cost, a restack round trip, has no counted frequency.
+3. No CPU slot.
+4. No usage-window slot: a window is per account and nothing in this repo reads it.
+5. `git replay` and `git history` are ruled out for landing; D-122's cherry-pick and commit stand.
+6. The boundary stays: a Remote Control session on this machine is an ordinary ledger session (an inference from the docs, no launch measured its hooks); cloud or other-machine work enters as a branch adopted under a local claim.
+A. A run's outcome note names each conflicted pick, its paths and its resolution. This is the first count of conflicts; a few runs of it decide whether a forecast earns its place.
+
+**Open or unauthorized.** Measuring whether a Remote Control session's hooks run as an ordinary session's (item 6) is a launch, not authorized. Who fixes a document red no one lane made (a sum over budget), and what reviews that fix, is not ruled: the recipe line gives no leave to trim a lane's reviewed text.
+
+**Review.** Lite, shared with D-256: one commit, its receipt.
+
+### Where it lives
+- skill: fleet, § Landing several lanes through one run (step 3; the paragraph after step 10)
+- docs: `docs/MERGE-TIME-NOTE.md`, status
+- index: CLAUDE.md "Fleet" line
+- GIVEN: 65
+- amends: D-122 (its landing recipe: a conflict is hand-resolved only in item 2's two cases)

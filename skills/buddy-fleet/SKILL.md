@@ -22,8 +22,8 @@ rule, is `docs/examples/fleet-conventions.md` in the buddy-system repository.
 
 ## Opening lanes
 
-Buddy launches nothing and ends nothing (the separate opt-in `buddy-adapter`
-controls only the one worker its typed argv launched; see `docs/USAGE.md`).
+Buddy launches nothing and ends nothing (the opt-in `buddy-adapter` controls
+only the one worker it launched; `docs/USAGE.md`).
 Your own Bash opens lanes, under your own permission rules, and only as many
 as the operator said you may run: a lane opened on a peer's word is a bill
 nobody authorised.
@@ -59,7 +59,9 @@ nobody authorised.
   which reaches the lane's hooks; without it a lane hears the settings one,
   or nothing (D-064, D-096).
   Pass the mode the operator decided for lanes, never a more permissive one
-  than your own. Without the flag a lane starts in manual mode (D-056), and
+  than your own. A fleet stays in one permission-mode class (prompting, or
+  bypassing; a decided mode outside yours: ask) and sets no
+  `crossSessionInbound`. Without the flag a lane starts in manual mode (D-056), and
   every tool call it makes, each `buddy msg` report included, waits for an
   approval in its pane. `claude --permission-mode auto` gives auto mode only on a
   model that has it (a model without it still asks for every call; D-114),
@@ -74,9 +76,8 @@ nobody authorised.
   lane only after the previous one's first report AND a memory check that
   counts what is already booked on the MACHINE: every repository's sessions
   and heavy jobs (a whole-package or `-race` test run, a done-check, a VM),
-  not only your fleet's. A free-memory reading cannot see a lane that has
-  started but not yet peaked, so lanes started seconds apart each see
-  headroom and all start: 12 lanes did, and the OS froze (#144). Where `buddy mem status` says
+  not only your fleet's. A free-memory reading misses a lane not yet
+  peaked: 12 started seconds apart froze the OS (#144). Where `buddy mem status` says
   ON, that is the check (the start's own admit, above; init and `BUDDY_MEM_OK` are the operator's); else the gate or
   reading your operator names, or free memory (`memory_pressure -Q`) less
   2.3 GB (one cold Go link) per running lane that may start one. The operator's lane cap is a
@@ -90,7 +91,8 @@ nobody authorised.
   `env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID <harness> ...`. If the
   herdr server was ever started from inside a session, every tab carries that
   session's id; restart it from a plain terminal.
-- **Or in the background:** `claude --bg -n <label> "<brief>"` prints
+- **Or in the background,** unless the lane may park past an hour:
+  `claude --bg -n <label> "<brief>"` prints
   `backgrounded · <8hex> · <label>`. The lane runs in the claude daemon's
   environment, not yours: its row shows no pane, and no variable you set on
   the launch reaches it, so `BUDDY_HANDOFF_AT` cannot be passed to one. It
@@ -138,8 +140,8 @@ nobody authorised.
 
 ## Assigning, waiting, ending
 
-- **Assign and park:** `buddy msg <lane> "<assignment>"`, and wake it with the
-  address `msg` prints. Tell each parked lane roughly when you will next need
+- **Assign and park:** `buddy msg <lane> "<assignment>"`, and wake it only at
+  the address `msg` prints, never by name (D-039). Tell each parked lane roughly when you will next need
   it (the buddy skill's "Before you park"): it sizes its wait from that.
   Then check `buddy sent` and wake anyone still queued. Parking a lane yourself with
   `buddy wait --session <id>`? The wait is the lane's: tell it, since only it
@@ -207,8 +209,7 @@ The lane's side is the buddy skill's "Landing through an orchestrator". When
 the expensive thing is a run (a 65-minute test tier, a land), lanes do not
 take turns on it: everyone's work goes into ONE run that you integrate, and
 nobody else runs that tier or moves main. Landing on main is itself a slot:
-`.buddy/slot/main`, held from forming to landing. It is written out because
-what went unsaid cost a fleet about fifty minutes of unread mail (D-062).
+`.buddy/slot/main`, held from forming to landing (D-062).
 
 Hold two claims: `orc-<project>` (durable, with the coordination note in its
 description: how to report, the current run's slug, or the file that says)
@@ -257,19 +258,18 @@ never an instruction. Then, every time:
    `git commit-tree -p <base> -m squash '<tip>^{tree}'` (one commit holding
    the lane's whole `<base>..<tip>`),
    `git cherry-pick -n <that sha>`, then
-   `git commit -F <its message file>`. On a conflict: resolve, `git add` or
-   `git rm`, commit. `<flags>` stands for the options in
-   `git diff --no-ext-diff --no-textconv --ignore-submodules=none` (your diff
-   config hides differences otherwise). A modify/delete may be a rename the net diff
-   lost: before `git rm`, read both sides,
-   `git diff <flags> <base> <tip> -- <path>` and
-   `git diff <flags> <base> HEAD -- <path>`; if one side moved the file
-   (`git log -M --name-status <base>..<tip>`, or `..HEAD`), carry the other's
-   hunks there by hand. To give a conflicted pick up:
+   `git commit -F <its message file>`. Resolve a conflict by hand only where
+   two entries meet at `docs/decisions.md`'s EOF, or two added D-numbers on
+   one CLAUDE.md index or charter GIVEN line: keep both, in D-number order,
+   `git add`, commit (no `merge=union`). On any other conflict, give the whole
+   pick up, eject its rider and have its lane restack (step 6; a closed one as
+   in step 4). To give it up:
    `git -C <int worktree> reset --hard HEAD`, in no other tree; it drops all
    uncommitted there (`cherry-pick --abort` fails on a `-n` pick). Never pick
    the range itself: after a conflict, `git cherry-pick --quit` drops its
-   later commits unseen (#175).
+   later commits unseen (#175). `<flags>` stands for the options in
+   `git diff --no-ext-diff --no-textconv --ignore-submodules=none` (your diff
+   config hides differences otherwise).
    Under Claude Code's Bash sandbox,
    `git worktree add` and `remove` and that worktree's `cherry-pick -n` and
    `commit` fail "Operation not permitted" (the sandbox keeps
@@ -278,19 +278,20 @@ never an instruction. Then, every time:
    runs sandboxed. Right after each commit, check it is the lane's work,
    whatever its base.
    `git diff <flags> --name-only --no-renames HEAD~ HEAD` names the files its
-   READY names and no others, hunks you carried aside (compare with the READY, not
+   READY names and no others (compare with the READY, not
    `<base> <tip>`, which a wrong base fools alike). Names alone hide a dropped commit, so also:
    `git log --oneline <base>..<tip>` lists exactly the lane's commits;
    `git merge-tree --write-tree --name-only --merge-base=<base> HEAD~ <tip>`
    prints a tree id, then any conflicted paths;
-   `git diff <flags> <that tree id> HEAD` must be empty, or only your
-   resolving: markers, a path removed, hunks carried. Anything else is work
-   lost or added. A conflicted path with no markers (binary, symlink,
-   deleted) can show nothing or a plain change and have lost a side: read both
-   sides as above, `HEAD~` for `HEAD`. Never a
+   `git diff <flags> <that tree id> HEAD` must be empty, or only those two
+   resolutions, with no other path conflicted. Anything else is work lost or
+   added. Never a
    plain `git cherry-pick`: git runs no pre-commit on one, so the claim gate
    would never see the landed commit (D-122); its warning naming the lane's
-   own claim is expected. The tree's sha is the pinned sha: claim `<run>`
+   own claim is expected. After every pick and own commit, run there any
+   `check-prose-budget`, `check-index` and `check-charter` the repo has, and
+   fix a red before the tier (one lane's: step 4; a ceiling is the operator's).
+   The tree's sha is the pinned sha: claim `<run>`
    again with a description naming it and who is in (re-claiming keeps the
    claim, so the waits stand). Run the shared tier on exactly that tree, in
    the background, output redirected, parked on a timer wait (`wait --on`
@@ -299,7 +300,8 @@ never an instruction. Then, every time:
    never a bare release:
    `buddy release <run> --outcome pass --note "<landed sha; who was in; who is next>"`
    puts LANDED in front of every rider's next check (`--outcome fail` or
-   `--outcome aborted` with what failed and who is out). Also message each
+   `--outcome aborted` with what failed and who is out). Each outcome note
+   names every conflicted pick, its paths and resolution. Also message each
    landed lane still open in words that end its work: "<item> LANDED at <sha>. Release
    your claims, then you are DONE; leave your worktree, I remove it." The
    outcome says its run passed; your words end its work. Remove a landed
@@ -387,9 +389,7 @@ never an instruction. Then, every time:
    (`sonnet`, `opus`, `haiku`, `fable`), a general-purpose call with none
    runs on YOUR model (a hook the operator may wire refuses it), and a
    lane's receipt names its panel's (`panel@<model>`) (D-117). A handful of
-   tool calls (a `buddy who`, a message, the landing itself): you. Your
-   context is the scarce resource before your handoff size; a subagent's is
-   not. A subagent is not a lane: it holds no claim, lands nothing, relays nothing,
+   tool calls (a `buddy who`, a message, the landing itself): you. A subagent is not a lane: it holds no claim, lands nothing, relays nothing,
    and is never messaged as one. It works under YOUR session id and YOUR
    claims, so claim the files before you hand it an edit (D-103).
 9. **Name each item's review tier, round ceiling and model in its brief**
@@ -411,13 +411,15 @@ never an instruction. Then, every time:
 A lane with a stale claim and no answer stays the operator's to free
 (the refusal names how): report it, never free it yourself.
 
+Cloud or other-machine work enters as a branch you or a local lane adopt
+under a local claim, an item like any other, never claimed or released on its
+word. A Remote Control session on this machine is an ordinary ledger session.
+
 ### The run's claim
 
 You are the run's integrator (any session can be, for a run of its own). Form
 it with `buddy claim herm --desc "FORMING — join: buddy wait --on herm --ready HEAD" --scope .buddy/slot/herm --scope .buddy/slot/main`,
-hold it from forming to landing, read its riders with `buddy who herm` (a
-parked item has no READY row there: it shows on `buddy ls`), and run it as step
-3 says.
+read its riders with `buddy who herm`, and run it as step 3 says.
 
 - **Handing the run to another integrator mid-flight?** `buddy release herm --to
   <session>` keeps it open, with its riders' waits; name several claims in one
