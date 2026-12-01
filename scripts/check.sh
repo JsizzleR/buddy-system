@@ -3,7 +3,8 @@
 #
 # Usage: sh scripts/check.sh [all|hermetic|live]      (default: all)
 #
-#   hermetic  gofmt, source-shape gates, vet, tests, -race, the per-feature
+#   hermetic  the docs checks first (#176), then gofmt, source-shape gates,
+#             vet, tests, -race (with a -timeout), the other per-feature
 #             done-checks, and the qualification scripts' hermetic self-tests
 #             and syntax sweep. Needs nothing but the toolchain, git and
 #             python3 (node optional, reported when absent). This is the tier
@@ -76,6 +77,29 @@ run_hermetic=1; run_live=1
 [ "$TIER" = hermetic ] && run_live=0
 
 if [ "$run_hermetic" = 1 ]; then
+  # Per-feature done-checks. A feature whose done-check is not invoked here is
+  # a feature nothing gates, and since D-116 that sentence is a gate (below).
+  # Each runs through done_check, which records the name only AFTER the check
+  # returned 0, so the gate judges what RAN, not what this file spells: a line
+  # commented out, inside a dead branch or a function nobody calls, or
+  # respelled to some other script records nothing. The `|| exit 1` is not
+  # redundant with set -e: a call written `done_check x || …` runs the body
+  # with errexit OFF, and the failed check was then recorded as run (Codex
+  # code pass). What a check does once running (a NOT RUN skip that exits 0)
+  # is its own controls' business: this proves it ran and returned 0.
+  ran=" "
+  done_check() { sh "scripts/check-$1.sh" || exit 1; ran="$ran$1 "; }
+  # THE DOCS CHECKS RUN FIRST (#176). They take about 3 s together and read
+  # only prose; they ran after both test legs, so a docs red (a ceiling, an
+  # index line, a GIVEN) came only after them: on CI (the run of 43c99f1,
+  # 2026-12-01) check-charter reported 14 min into a 23-min job, and later
+  # on a loaded machine. Before anything else, gofmt included, so
+  # the first `go` this script runs comes after them; check-check.sh plants a
+  # red in each beside a control that reaches the first `go test`.
+  done_check prose-budget
+  done_check index
+  done_check charter
+
   fmt=$(gofmt -l cmd internal)
   [ -z "$fmt" ] || { echo "gofmt needed: $fmt"; exit 1; }
   # Source-shape gate for issue #4. fakeConn's events channel is closed by the
@@ -185,6 +209,52 @@ if [ "$run_hermetic" = 1 ]; then
     [ "$shlist" = "$golist" ] || { echo "check.sh: $f's fallback list of git's local env differs from testguard's:" >&2; echo "  $f: $shlist" >&2; echo "  gitenv.go: $golist" >&2; exit 1; }
   done
 
+  # RACE-TIMEOUT GATE, source-shape (#176). Every `go test` run with the
+  # race detector names a non-zero -timeout (the legs below say why and how
+  # long). grep-shaped because nothing else sees the class: a race leg with
+  # no -timeout passes every run until the day a loaded machine pushes one
+  # package past go test's default 10 minutes. The scan reads COMMANDS, not
+  # lines (Codex code pass): a `\` continuation is joined first, then the
+  # line is cut at `;`, `|` and `&&`, so a timeout on the next command cannot
+  # stand in for a missing one, nor a flag on the next physical line hide.
+  # A whole-comment line is none, and a trailing comment is cut, so a
+  # `# -timeout` there counts for nothing. It takes each `go test` with the
+  # race detector ON in any spelling go accepts (-race, --race, -race=true;
+  # not -race=false), and reports each with no -timeout or a zero one
+  # (`-timeout 0` turns the wall off; a quoted value is the same value).
+  # Three clauses: the scan; a planted control it must agree with, line by
+  # line (respelled flags, a zero, a comment, a second command, a continued
+  # line reported; timed lines, quoted or not, a commented-out line, a plain
+  # one and race=false not); and the count of race commands this file
+  # holds, pinned, so a leg respelled out of the scan's sight (a flag held in
+  # a variable) fails instead of leaving it green. The flag reaches the
+  # control through printf's %s, so no line here spells it. awk without
+  # character classes: CI's awk is mawk.
+  racescan() { # <file>...: file:line:command, the line where the command starts
+    awk '
+      FNR == 1 { buf = "" }
+      { line = $0 }
+      buf == "" && line ~ /^[ \t]*#/ { next }
+      { sub(/[ \t]#.*$/, "", line) }
+      line ~ /\\$/ { if (buf == "") at = FNR; buf = buf substr(line, 1, length(line) - 1) " "; next }
+      { if (buf == "") at = FNR; cmd = buf line; buf = ""
+        n = split(cmd, seg, "[;|]|&&")
+        for (i = 1; i <= n; i++)
+          if (seg[i] ~ /(^|[^A-Za-z0-9_])go +test([ \t]|$)/ && (" " seg[i] " ") ~ /[ \t]--?race(=(1|t|T|TRUE|true|True))?[ \t;)]/)
+            print FILENAME ":" at ":" seg[i] }
+    ' "$@"
+  }
+  untimed() { grep -vE "[[:space:]]--?timeout(=|[[:space:]]+)[\"']?[1-9]"; }
+  rtctl=$(mktemp -t race-control.XXXXXX)
+  printf 'go test -%s ./a -count=1\n  out=$(go test -count=1 -%s=true ./b 2>&1)\ngo test --%s -timeout 30m ./c\ngo test -%s -timeout=0 ./d\ngo test -%s ./e   # -timeout 30m\n  # go test -%s ./f\ngo test ./g -count=1\nGOFLAGS=-x go test -%s -timeout 25m ./h\ngo test -%s -timeout 0 ./i; go test -timeout 30m ./j\ngo test \\\n  -%s ./k\ngo test -%s -timeout "30m" ./l\ngo test -%s=false ./m\n' race race race race race race race race race race race > "$rtctl"
+  rtall=$(racescan "$rtctl" | sed 's/^[^:]*:\([0-9][0-9]*\):.*$/\1/' | tr '\n' ' ' || true)
+  rtbare=$(racescan "$rtctl" | untimed | sed 's/^[^:]*:\([0-9][0-9]*\):.*$/\1/' | tr '\n' ' ' || true); rm -f "$rtctl"
+  [ "$rtall" = "1 2 3 4 5 8 9 10 12 " ] && [ "$rtbare" = "1 2 4 5 9 10 " ] || { echo "check.sh: the race-timeout scan read lines '$rtall' and reported '$rtbare' of its control, want '1 2 3 4 5 8 9 10 12 ' and '1 2 4 5 9 10 ' — the gate is broken, not the tree" >&2; exit 1; }
+  rtbare=$(racescan .githooks/* scripts/*.sh | untimed || true)
+  [ -z "$rtbare" ] || { echo "check.sh: a race-detector go test with no non-zero -timeout; name one, sized from measured runs (#176):" >&2; echo "$rtbare" >&2; exit 1; }
+  rtn=$(racescan scripts/check.sh | wc -l | tr -d ' ')
+  [ "$rtn" = 2 ] || { echo "check.sh: the race-timeout scan finds $rtn race command(s) in check.sh, want 2 (hermetic, live): a leg respelled out of its sight, or a new one — re-point the pin in the same commit (#176)" >&2; exit 1; }
+
   # FLEET GATE, source-shape (D-191; docs/NON-GIT-PLAN.md 5.4): nothing a
   # `buddy gate` or `buddy commit-gate` process runs may name the fleet
   # resolver, so BUDDY_FLEET and a fleet ledger's rows can change no verdict.
@@ -255,29 +325,31 @@ if [ "$run_hermetic" = 1 ]; then
   # package twice more buys this leg nothing.
   GOOS=linux go vet ./internal/cli ./cmd/buddy
   GOOS=freebsd go vet ./internal/cli ./cmd/buddy
+  # THE RACE LEGS NAME THEIR -timeout (#176). go test's default is 10 minutes
+  # per package binary, and the race leg's slowest package is near it.
+  # Measured: CI's last five green runs (ubuntu, 2026-11-20 to 2026-12-01)
+  # took 425, 475, 517, 517 and 570 s for -race ./internal/cli, 187 to 216 s
+  # for ./internal/store; on the operator's machine under load (issue172's
+  # lane, #176) one run died at the 10-minute default, one took 810 s
+  # and the one that passed 656 s under -timeout 25m. D-239 gives the memory
+  # slot no CPU dimension, so nothing keeps that load away. 30m is 2.2 times
+  # the slowest run measured. testguard's watchdog (D-053) is unchanged: its
+  # wall is twice -test.timeout, so 60 minutes here. The plain leg keeps the
+  # default: ./internal/cli took 136 to 149 s on the same five CI runs, a
+  # quarter of it, and no run has been measured near it. The live leg's one
+  # package, ./internal/buddylist, took 12 to 15 s under -race on those runs
+  # (without the live tag); it names the same 30m so there is one number to read.
   go test ./... -count=1
-  go test -race ./... -count=1
+  go test -race -timeout 30m ./... -count=1
 
-  # Per-feature done-checks. A feature whose done-check is not invoked here is
-  # a feature nothing gates, and since D-116 that sentence is a gate (below).
-  # Each runs through done_check, which records the name only AFTER the check
-  # returned 0, so the gate judges what RAN, not what this file spells: a line
-  # commented out, inside a dead branch or a function nobody calls, or
-  # respelled to some other script records nothing. The `|| exit 1` is not
-  # redundant with set -e: a call written `done_check x || …` runs the body
-  # with errexit OFF, and the failed check was then recorded as run (Codex
-  # code pass). What a check does once running (a NOT RUN skip that exits 0)
-  # is its own controls' business: this proves it ran and returned 0.
-  ran=" "
-  done_check() { sh "scripts/check-$1.sh" || exit 1; ran="$ran$1 "; }
+  # The rest of the per-feature done-checks (done_check, above the docs
+  # checks at the top of this tier).
   done_check commit-gate
   done_check own-claim
   done_check pre-push
   done_check local-hooks
   done_check fence
-  done_check charter
   done_check codex-review
-  done_check index
   done_check wait
   done_check skill
   done_check install
@@ -290,7 +362,6 @@ if [ "$run_hermetic" = 1 ]; then
   done_check receipt-check
   done_check subagent-report
   done_check libc-pin
-  done_check prose-budget
   done_check cost-report
   done_check env-check
   done_check leftover-report
@@ -502,7 +573,7 @@ if [ "$run_live" = 1 ]; then
   go vet -tags oscarlive ./internal/buddylist
   if [ -x .cache/oscar-server ]; then
     go test -tags oscarlive ./internal/buddylist -count=1
-    go test -race -tags oscarlive ./internal/buddylist -count=1
+    go test -race -timeout 30m -tags oscarlive ./internal/buddylist -count=1
   else
     echo "check.sh: LIVE LEG NOT RUN — no .cache/oscar-server; run scripts/get-oscar.sh first" >&2
     notrun=1; exit 2
