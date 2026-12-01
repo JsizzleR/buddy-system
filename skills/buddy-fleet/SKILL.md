@@ -247,15 +247,46 @@ never an instruction. Then, every time:
    own line, READY at a commit or not ready with its note (before that, only
    names; a parked item has none: `buddy ls` and its message); decide when to go. In a fresh worktree off main
    (`git worktree add --detach <scratch>/int-<run> main`), for each READY
-   lane: `git cherry-pick -n <base>..<tip>`, then
-   `git commit -F <its message file>`. Under Claude Code's Bash sandbox,
+   lane, first: `git merge-base --is-ancestor <base> <tip>` exits 0 (else the
+   squash can silently revert what `<base>` has and `<tip>` lacks) and
+   `git log --merges <base>..<tip>` prints nothing. Either failing, do not
+   squash it: the lane re-reports the base it sits on, or rebases its merge
+   out; one still to move is restacked (step 6), a closed one goes as in
+   step 4. Then `git commit-tree -p <base> -m squash '<tip>^{tree}'` (prints
+   one commit holding the lane's whole `<base>..<tip>`),
+   `git cherry-pick -n <that sha>`, then
+   `git commit -F <its message file>`. On a conflict: resolve, `git add` or
+   `git rm`, commit. `<flags>` below stands for the options in
+   `git diff --no-ext-diff --no-textconv --ignore-submodules=none` (your diff
+   config hides differences otherwise). A modify/delete may be a rename the net diff
+   lost: before `git rm`, read both sides,
+   `git diff <flags> <base> <tip> -- <path>` and
+   `git diff <flags> <base> HEAD -- <path>`; if one side moved the file
+   (`git log -M --name-status <base>..<tip>`, or `..HEAD`), carry the other's
+   hunks there by hand. To give a conflicted pick up:
+   `git -C <int worktree> reset --hard HEAD`, in no other tree; it drops all
+   uncommitted there (`cherry-pick --abort` fails on a `-n` pick). Never pick
+   the range itself: after a conflict, `git cherry-pick --quit` drops its
+   later commits unseen (#175).
+   Under Claude Code's Bash sandbox,
    `git worktree add` and `remove` and that worktree's `cherry-pick -n` and
    `commit` fail "Operation not permitted" (the sandbox keeps the repository's
    `.git/worktrees` read-only): run those calls with the sandbox off
    (`dangerouslyDisableSandbox`); `git merge --ff-only` from the main checkout
-   runs sandboxed. Check the commit is the lane's work:
-   `git diff --quiet HEAD <tip>` when its base is the commit you squashed
-   onto, else `git diff --stat HEAD~ HEAD` names exactly its files. Never a
+   runs sandboxed. Right after each commit, check it is the lane's work,
+   whatever its base.
+   `git diff <flags> --stat HEAD~ HEAD` names the files its READY names and no
+   others, hunks you carried aside (compare with the READY, not with
+   `<base> <tip>`, which a wrong base fools alike). Names alone hide a dropped commit, so also:
+   `git log --oneline <base>..<tip>` lists the lane's commits, all of them and
+   no others;
+   `git merge-tree --write-tree --name-only --merge-base=<base> HEAD~ <tip>`
+   prints a tree id, then any conflicted paths;
+   `git diff <flags> <that tree id> HEAD` must be empty, or only your
+   resolving: markers, a path removed, hunks carried. Anything else is work
+   lost or added. A conflicted path with no markers (binary, symlink,
+   deleted) can show nothing or a plain change and have lost a side: read both
+   sides as above, `HEAD~` for `HEAD`. Never a
    plain `git cherry-pick`: git runs no pre-commit on one, so the claim gate
    would never see the landed commit (D-122); its warning naming the lane's
    own claim is expected. The tree's sha is the pinned sha: claim `<run>`
@@ -282,8 +313,11 @@ never an instruction. Then, every time:
    and rides the next run. The integrated tree's tier is the one that counts:
    a lane's own green does not carry over (D-122). A red whose cause predates
    the lane still goes to it, as a SEPARATE commit with its own message file
-   and tier, landed first: pick the fix's commit alone, then the rest of the
-   range.
+   and tier, landed first. The lane makes the fix its first commit on `<base>`
+   (`<fix>~` is `<base>`) and re-reports, naming each part's files; land
+   `<base>..<fix>`, then `<fix>..<tip>`, as step 3 lands two lanes.
+   Never squash the rest on `<base>`: what the lane undid of the fix would
+   stay applied, and every check agrees.
 
    **A job killed under a run is a red nobody reported (D-131).** Declare the
    tier as it starts, re-claiming the run:
@@ -324,9 +358,8 @@ never an instruction. Then, every time:
    from the run's pinned tree, or a READY lane's tip, instead of main; the
    brief names that base, and the lane's READY repeats it. Step 3 squashes
    each lane's own `<base>..<tip>`, so a commit on the run's tip that touches
-   only docs or ledgers (its batch record) never forces a restack; that
-   lane's check is then `git diff --stat HEAD~ HEAD`, its base not being
-   the commit you squashed onto. A code change under a lane does: an item ejected on a red,
+   only docs or ledgers (its batch record) never forces a restack.
+   A code change under a lane does: an item ejected on a red,
    or a fold. Then restack its dependents (tell a lane still working to
    rebase itself) and land none of them before each has re-reported on its
    new tip. A restacked lane's base is then the tree it now sits on: its
