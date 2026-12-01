@@ -275,7 +275,7 @@ never an instruction. Then, every time:
    (`dangerouslyDisableSandbox`); `git merge --ff-only` from the main checkout
    runs sandboxed. Right after each commit, check it is the lane's work,
    whatever its base.
-   `git diff <flags> --stat HEAD~ HEAD` names the files its READY names and no
+   `git diff <flags> --stat=200 HEAD~ HEAD` names the files its READY names and no
    others, hunks you carried aside (compare with the READY, not with
    `<base> <tip>`, which a wrong base fools alike). Names alone hide a dropped commit, so also:
    `git log --oneline <base>..<tip>` lists the lane's commits, all of them and
@@ -314,7 +314,8 @@ never an instruction. Then, every time:
    a lane's own green does not carry over (D-122). A red whose cause predates
    the lane still goes to it, as a SEPARATE commit with its own message file
    and tier, landed first. The lane makes the fix its first commit on `<base>`
-   (`<fix>~` is `<base>`) and re-reports, naming each part's files; land
+   (check: `git rev-parse <fix>~ <base>` prints one sha twice, else back
+   to the lane) and re-reports, naming each part's files; land
    `<base>..<fix>`, then `<fix>..<tip>`, as step 3 lands two lanes.
    Never squash the rest on `<base>`: what the lane undid of the fix would
    stay applied, and every check agrees.
@@ -361,8 +362,10 @@ never an instruction. Then, every time:
    only docs or ledgers (its batch record) never forces a restack.
    A code change under a lane does: an item ejected on a red,
    or a fold. Then restack its dependents (tell a lane still working to
-   rebase itself) and land none of them before each has re-reported on its
-   new tip. A restacked lane's base is then the tree it now sits on: its
+   rebase itself, `git rebase --no-update-refs --onto <new base> <old base>`:
+   a bare `git rebase main` can replay an old run's squashes into its
+   range) and land none of them before each has re-reported on its new
+   tip. A restacked lane's base is then the tree it now sits on: its
    READY names that, and the next restack or squash starts from it (the
    brief's base would carry the fold's commits along) (D-119). A rider's claim
    on the path must not hold them either: have that lane park it (A rider's
