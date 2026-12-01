@@ -149,18 +149,41 @@ func baseLag(dir, sha, tip string) (ahead, behind int, err error) {
 // never rewritten inside the reflog's window, or when the reflog cannot be
 // read — the caller cannot tell those apart, and does not claim to.
 //
-// Two sources, because each misses what the other holds (Codex, D-048).
+// Three sources, because each misses what another holds (Codex, D-048).
 // `rev-list --walk-reflogs` is plumbing (no user `log.*` config adds lines)
 // and reads any ref backend, but it emits each entry's NEW value only. The
 // OLD value of the oldest retained entry is therefore lost: main at X, every
 // earlier entry expired, then `reset --hard X~1` leaves one entry old=X
 // new=X~1, and the walk says only X~1 — the dropped X is invisible to it
-// while its evidence is still on disk. The files backend's log carries both
-// columns, so it is read too when it exists (never under reftable).
+// while its evidence is still on disk.
+//
+// The files backend's log carries both columns, so it is read when it exists.
+// Under reftable (Git 3.0's planned default) there is no such file, and git
+// 2.54's log format has no placeholder for an entry's old value (#181). What
+// git does give, in every backend, is `<ref>@{<time>}` for a time before every
+// entry: read_ref_at finds no entry that old and answers with the OLDEST
+// entry's old value — exactly the one the walk loses (measured: files and
+// reftable, sha1 and sha256; a creation entry answers its new value, an absent
+// or empty reflog fails and adds nothing). Second 1 of the epoch, not 0: git
+// takes a zero time as the count @{0}, and fails.
+//
+// So under reftable this is a PARTIAL recovery, and the files log still sees
+// more: a value that survives only as an INTERIOR entry's old one (an expiry
+// or `reflog delete` without --rewrite removed the entry below it, leaving a
+// gap) stays unseen, as does the oldest old value when an entry is dated at or
+// before second 1, where the time read stops early (the backends differ at
+// zero: files skips such a record, reftable reads it).
+// Rejected: `rev-list --reflog` gives old values but of EVERY ref's reflog,
+// so a worktree branch's own commits would read as main's drops; `refs
+// migrate --dry-run` refuses a repository with worktrees; parsing reftable's
+// binary blocks here is a second implementation of git's storage.
 func reflogTips(dir, name string) string {
 	var tips []string
 	if out, err := baseGit(dir, "rev-list", "--walk-reflogs", "refs/heads/"+name); err == nil {
 		tips = strings.Fields(out)
+	}
+	if out, err := baseGit(dir, "rev-parse", "--verify", "-q", "refs/heads/"+name+"@{1970-01-01 00:00:01 +0000}"); err == nil {
+		tips = append(tips, out)
 	}
 	if p, err := baseGit(dir, "rev-parse", "--git-path", "logs/refs/heads/"+name); err == nil && p != "" {
 		if !filepath.IsAbs(p) {
@@ -188,11 +211,23 @@ func reflogTips(dir, name string) string {
 
 // droppedFrom walks the former tips (reflogTips' stdin form) back to where
 // they rejoin tip: what is left is what main dropped.
+//
+// A former tip can name an object this repository no longer has (the time
+// read and the files log do not check), or a commit whose PARENT is gone, and
+// rev-list then dies and the WHOLE set is lost (Codex, #181): one unreadable
+// old value hid every drop. --missing=allow-any steps over a missing object,
+// an input line or one met in the walk (measured, git 2.54, both backends:
+// the drop is still listed; --ignore-missing, which skips a missing input
+// line only, was cut as redundant once a mutant without it survived). The
+// cost is in a repo
+// already missing commits of main's OWN history: the walk back may stop short
+// and list too much. baseLag and carried stay strict, so such a repo fails
+// them first in the usual case, and at worst a count is inflated.
 func droppedFrom(dir, tips, tip string) map[string]bool {
 	if tips == "" {
 		return nil
 	}
-	out, err := baseGitIn(dir, tips, "rev-list", "--stdin", "^"+tip)
+	out, err := baseGitIn(dir, tips, "rev-list", "--missing=allow-any", "--stdin", "^"+tip)
 	if err != nil {
 		return nil
 	}

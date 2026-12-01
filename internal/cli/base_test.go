@@ -233,26 +233,107 @@ func TestABaseCarryingACommitMainDroppedSaysSo(t *testing.T) {
 // Codex, D-048: `rev-list --walk-reflogs` emits each entry's NEW value only.
 // With every earlier entry expired, a reset leaves one entry old=X new=A, and
 // the walk alone names only A — the dropped X is invisible to it while the
-// entry recording it is still on disk. The files backend's log is read too.
+// entry recording it is still on disk. Run once per ref backend (#181): the
+// files leg is caught by the files log, the reftable leg, which has no such
+// file, by the oldest entry's old value read through `main@{<time>}`. Before
+// #181 only the files leg ran, under whatever format the machine defaulted to,
+// so the reftable gap showed only in a sweep with GIT_DEFAULT_REF_FORMAT set.
 func TestADropSurvivesTheReflogExpiringBeforeIt(t *testing.T) {
-	boundedParallel(t)
-	f := newFixture(t)
-	f.initAndHello(t)
-	gitIn(t, f.repo, "branch", "-M", "main")
-	commitN(t, f.repo, "landed", 1)
-	x := gitIn(t, f.repo, "rev-parse", "HEAD")
-	gitIn(t, f.wtB, "reset", "-q", "--hard", "main")
-	stopB(t, f)
-	gitIn(t, f.repo, "reflog", "expire", "--expire=now", "--expire-unreachable=now", "refs/heads/main")
-	gitIn(t, f.repo, "reset", "-q", "--hard", "HEAD~1")
-	a := gitIn(t, f.repo, "rev-parse", "HEAD")
-	// Control: the scenario is the one described — the walk names A alone.
-	if walk := gitIn(t, f.repo, "rev-list", "--walk-reflogs", "refs/heads/main"); walk != a {
-		t.Fatalf("the walk should name only the reset's new value %s, got:\n%s", a[:8], walk)
+	for _, rf := range []string{"files", "reftable"} {
+		t.Run(rf, func(t *testing.T) {
+			boundedParallel(t)
+			f := newFixture(t)
+			useRefFormat(t, f, rf)
+			f.initAndHello(t)
+			gitIn(t, f.repo, "branch", "-M", "main")
+			commitN(t, f.repo, "landed", 1)
+			x := gitIn(t, f.repo, "rev-parse", "HEAD")
+			gitIn(t, f.wtB, "reset", "-q", "--hard", "main")
+			stopB(t, f)
+			gitIn(t, f.repo, "reflog", "expire", "--expire=now", "--expire-unreachable=now", "refs/heads/main")
+			gitIn(t, f.repo, "reset", "-q", "--hard", "HEAD~1")
+			a := gitIn(t, f.repo, "rev-parse", "HEAD")
+			// Control: the scenario is the one described — the walk names A alone.
+			if walk := gitIn(t, f.repo, "rev-list", "--walk-reflogs", "refs/heads/main"); walk != a {
+				t.Fatalf("the walk should name only the reset's new value %s, got:\n%s", a[:8], walk)
+			}
+			// Control: the files log exists in the files leg alone, so the
+			// reftable leg is not passing on a file it should not have.
+			logPath := gitIn(t, f.repo, "rev-parse", "--path-format=absolute", "--git-path", "logs/refs/heads/main")
+			if _, err := os.Stat(logPath); (err == nil) != (rf == "files") {
+				t.Fatalf("%s: files log %s present=%v", rf, logPath, err == nil)
+			}
+			if row := rowOf(t, f, "bravo"); !strings.Contains(row, "(1 ahead of main, ") ||
+				!strings.Contains(row, "; carries 1 commit main DROPPED: "+x[:8]+")") {
+				t.Fatalf("the reset's old value is still on disk and names the drop:\n%s", row)
+			}
+		})
 	}
-	if row := rowOf(t, f, "bravo"); !strings.Contains(row, "(1 ahead of main, ") ||
-		!strings.Contains(row, "; carries 1 commit main DROPPED: "+x[:8]+")") {
-		t.Fatalf("the reset's old value is still on disk and names the drop:\n%s", row)
+}
+
+// Codex, #181: a former tip naming an object the repository no longer has,
+// or a commit whose parent is gone, made rev-list die, and the whole dropped
+// set went with it. Here the oldest entry's old value is Z, a commit on a
+// parent P, and then Z's object or P's is deleted (git refuses to write a
+// reflog entry naming a missing object, so Z exists at the write): both the
+// time read and, in the files leg, the files log hand Z to the walk. The drop
+// of X must still be named.
+func TestAMissingFormerTipDoesNotHideADrop(t *testing.T) {
+	for _, rf := range []string{"files", "reftable"} {
+		for _, gone := range []string{"tip", "parent"} {
+			t.Run(rf+"/"+gone, func(t *testing.T) {
+				boundedParallel(t)
+				f := newFixture(t)
+				useRefFormat(t, f, rf)
+				f.initAndHello(t)
+				gitIn(t, f.repo, "branch", "-M", "main")
+				commitN(t, f.repo, "landed", 1)
+				x := gitIn(t, f.repo, "rev-parse", "HEAD")
+				gitIn(t, f.wtB, "reset", "-q", "--hard", "main")
+				stopB(t, f)
+				p := gitIn(t, f.repo, "commit-tree", "-m", "p", "HEAD^{tree}")
+				z := gitIn(t, f.repo, "commit-tree", "-p", p, "-m", "z", "HEAD^{tree}")
+				gitIn(t, f.repo, "reflog", "expire", "--expire=now", "--expire-unreachable=now", "refs/heads/main")
+				gitIn(t, f.repo, "reflog", "write", "refs/heads/main", z, x, "planted")
+				del := map[string]string{"tip": z, "parent": p}[gone]
+				obj := gitIn(t, f.repo, "rev-parse", "--path-format=absolute", "--git-path", "objects/"+del[:2]+"/"+del[2:])
+				if err := os.Remove(obj); err != nil {
+					t.Fatal(err)
+				}
+				gitIn(t, f.repo, "reset", "-q", "--hard", "HEAD~1")
+				// Controls: the object is gone, Z is the oldest entry's old
+				// value, and a plain walk back from it does fail.
+				if exec.Command("git", "-C", f.repo, "cat-file", "-e", del).Run() == nil {
+					t.Fatalf("object %s should be missing", del[:8])
+				}
+				if old := gitIn(t, f.repo, "rev-parse", "--verify", "-q", "refs/heads/main@{1970-01-01 00:00:01 +0000}"); old != z {
+					t.Fatalf("the oldest entry's old value should be %s, got %s", z[:8], old)
+				}
+				if exec.Command("git", "-C", f.repo, "rev-list", z, x, "^main").Run() == nil {
+					t.Fatal("a plain rev-list from the planted tip should fail")
+				}
+				if row := rowOf(t, f, "bravo"); !strings.Contains(row, "; carries 1 commit main DROPPED: "+x[:8]+")") {
+					t.Fatalf("one unreadable former tip must not hide the drop of %s:\n%s", x[:8], row)
+				}
+			})
+		}
+	}
+}
+
+// useRefFormat puts the fixture's repository in ref format rf, whatever
+// GIT_DEFAULT_REF_FORMAT the run inherited, so each leg tests the backend it
+// names (a process-wide t.Setenv would end the package's parallelism). `git
+// refs migrate` refuses a repository with worktrees, so the fixture's one is
+// removed and added back at the same path, on the same branch.
+func useRefFormat(t *testing.T, f *fixture, rf string) {
+	t.Helper()
+	if gitIn(t, f.repo, "rev-parse", "--show-ref-format") != rf {
+		gitIn(t, f.repo, "worktree", "remove", f.wtB)
+		gitIn(t, f.repo, "refs", "migrate", "--ref-format="+rf)
+		gitIn(t, f.repo, "worktree", "add", "-q", f.wtB)
+	}
+	if got := gitIn(t, f.repo, "rev-parse", "--show-ref-format"); got != rf {
+		t.Fatalf("ref format %q, want %q", got, rf)
 	}
 }
 
