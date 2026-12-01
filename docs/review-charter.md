@@ -677,8 +677,8 @@ ledger row entered through the CLI (D-006).
 
 74. **The gate checks every spelling a write can land on, decides jurisdiction before
     identity, and applies every ledger above a path too (D-073, D-212, D-219, D-226, D-245).** Shell-routed
-    `apply_patch`/`applypatch` (command position, Codex's engine), in a Bash or Monitor
-    command, refuses where a ledger governs, naming the tool; unparsed: no workdir. An identity conflict refuses only where a home or target
+    `apply_patch`/`applypatch` (command position, Codex's engine), in Bash or Monitor,
+    refuses where a ledger governs, naming the tool; unparsed, `cwd` or not (D-259). An identity conflict refuses only where a home or target
     ledger governs; read-only tools pass. Lexical and physical spellings, each followed and as
     the link entry, and a dangling link's target are checked; any held refuses. A home
     claim over a path in a nested repo refuses, bar a registered worktree. A target repo's pause applies to
