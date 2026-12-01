@@ -177,7 +177,7 @@ func TestMemGateDetachedAndBackgroundedFade(t *testing.T) {
 	}{
 		{"go test ./x", nil, 0}, // the control: released
 		{"go test ./x", map[string]any{"run_in_background": true}, 3},   // the tool backgrounded it
-		{"go test ./x", map[string]any{"run_in_background": "true"}, 0}, // a string is not the bool: released, and no DENY
+		{"go test ./x", map[string]any{"run_in_background": "true"}, 3}, // the string Claude Code coerces to true (D-251), and no DENY
 		{"go test ./... > /tmp/l 2>&1 &", nil, 6},                       // the shell backgrounded it
 		{"herdr agent start a", nil, 1},                                 // a lane outlives its start
 		{"go test ./x; herdr agent start a", nil, 1},                    // only the foreground part goes
@@ -196,6 +196,206 @@ func TestMemGateDetachedAndBackgroundedFade(t *testing.T) {
 		if kept != tc.wantKept {
 			t.Errorf("%q %v: %v GB kept after PostToolUse, want %v", tc.cmd, tc.extra, kept, tc.wantKept)
 		}
+	}
+}
+
+// A call that MOVES to the background keeps its booking past its PostToolUse
+// (#172, D-251). Claude Code returns a Bash call that hits its timeout, or
+// that the user backgrounds with Ctrl+B, at that moment, and its PostToolUse
+// fires while the work runs: the tool_response names the background task
+// (`backgroundTaskId`, the Bash output schema's field, with `timedOutAfterMs`
+// or `backgroundedByUser`). And `run_in_background` may arrive as the string
+// "true", which the harness coerces and runs in the background. Each such row
+// is kept, marked detached, still fading from its BOOKING time (Codex design
+// pass: a refreshed clock would pass a GB-only check), and a later marker-less
+// beat for the call leaves it. The controls: a foreground result, an
+// interrupted one, a null id, the key in another case, a response that is
+// not an object, and the strings "false", "TRUE" and " true ", each released.
+func TestMemBookingSurvivesAMoveToTheBackground(t *testing.T) {
+	boundedParallel(t)
+	resp := func(extra map[string]any) map[string]any {
+		r := map[string]any{"stdout": "", "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false}
+		for k, v := range extra {
+			r[k] = v
+		}
+		return r
+	}
+	for _, tc := range []struct {
+		name     string
+		input    map[string]any // tool_input beyond command
+		response any            // tool_response; nil: absent
+		kept     bool
+	}{
+		{"foreground (the control)", nil, resp(nil), false},
+		{"foreground, interrupted", nil, resp(map[string]any{"interrupted": true}), false},
+		{"timed out into the background", map[string]any{"timeout": 30000}, resp(map[string]any{"backgroundTaskId": "bx1", "timedOutAfterMs": 30000}), true},
+		{"backgrounded with Ctrl+B", nil, resp(map[string]any{"backgroundTaskId": "bx2", "backgroundedByUser": true}), true},
+		{"an empty task id", nil, resp(map[string]any{"backgroundTaskId": ""}), true},
+		{"an object task id", nil, resp(map[string]any{"backgroundTaskId": map[string]any{}}), true},
+		{"a false task id", nil, resp(map[string]any{"backgroundTaskId": false}), true},
+		{"a zero task id", nil, resp(map[string]any{"backgroundTaskId": 0}), true},
+		{"a null task id", nil, resp(map[string]any{"backgroundTaskId": nil}), false},
+		{"the key in another case", nil, resp(map[string]any{"BackgroundTaskID": "bx5", "backgroundtaskid": "bx6"}), false},
+		{"a string response", nil, "Command running", false},
+		{"an array response", nil, []any{map[string]any{"backgroundTaskId": "bx3"}}, false},
+		{"run_in_background \"true\"", map[string]any{"run_in_background": "true"}, nil, true},
+		{"run_in_background \"true\" and its task id", map[string]any{"run_in_background": "true"}, resp(map[string]any{"backgroundTaskId": "bx4"}), true},
+		{"run_in_background \"false\"", map[string]any{"run_in_background": "false"}, resp(nil), false},
+		{"run_in_background \"TRUE\"", map[string]any{"run_in_background": "TRUE"}, resp(nil), false},
+		{"run_in_background \" true \"", map[string]any{"run_in_background": " true "}, resp(nil), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, m := memSlotFixture(t, 30)
+			dir := t.TempDir()
+			booked := f.clock
+			if reason, denied := gateVerdict(t, f, dir, bashHook("s", dir, "go test ./x", "c1", tc.input)); denied {
+				t.Fatalf("a 3 GB start on 30 free fits: %s", reason)
+			}
+			rows := memRows(t, f)
+			// Booked detached at PreToolUse only when the input says so (the
+			// string arm is memCallOf's, not a repair at PostToolUse: Codex
+			// code pass).
+			if len(rows) != 1 || rows[0].GB != 3 || rows[0].Detached != (tc.input["run_in_background"] == "true") {
+				t.Fatalf("one 3 GB row booked, detached only for the string \"true\": %+v", rows)
+			}
+			before := rows[0]
+			f.clock = booked.Add(30 * time.Second)
+			post := func(event string, response any) {
+				t.Helper()
+				var m map[string]any
+				json.Unmarshal([]byte(postHook(event, "s", dir, "go test ./x", "c1", tc.input)), &m)
+				if response != nil {
+					m["tool_response"] = response
+				}
+				b, _ := json.Marshal(m)
+				if out, errw, code := f.run(t, dir, string(b), "beat"); code != 0 || out != "" || errw != "" {
+					t.Fatalf("beat is silent and exits 0: %d %q %q", code, out, errw)
+				}
+			}
+			post("PostToolUse", tc.response)
+			// The verdict the row is for: on 8 GB free, floor 4, a second 3 GB
+			// start is refused while the kept row weighs 2 (8-2-3 < 4) and
+			// allowed once it is released (8-0-3 >= 4).
+			m.Level = 25
+			reason, denied := gateVerdict(t, f, dir, bashHook("s", dir, "go test ./x", "c2", nil))
+			if denied != tc.kept {
+				t.Fatalf("a second start refused=%v, want %v: %s", denied, tc.kept, reason)
+			}
+			rows = memRows(t, f)
+			if !tc.kept {
+				var mine []memRow
+				for _, r := range rows {
+					if r.Call == "c1" {
+						mine = append(mine, r)
+					}
+				}
+				rows = mine
+				if len(rows) != 0 {
+					t.Fatalf("a call that ended is released at its PostToolUse: %+v", rows)
+				}
+				return
+			}
+			if len(rows) != 1 {
+				t.Fatalf("a call still running in the background keeps its row: %+v", rows)
+			}
+			r := rows[0]
+			if !r.Detached || r.T != before.T || r.Until != before.Until || r.Seq != before.Seq || r.GB != 3 {
+				t.Fatalf("kept detached on its booking clock: before %+v, after %+v", before, r)
+			}
+			if w := memWeight(r, f.clock); math.Abs(w-2) > 1e-9 {
+				t.Fatalf("3 GB booked 30 s ago weighs 2 GB, not %v", w)
+			}
+			// A later beat for the same call, with no marker, leaves it.
+			post("PostToolUse", resp(nil))
+			post("PostToolUseFailure", nil)
+			if rows := memRows(t, f); len(rows) != 1 || rows[0] != r {
+				t.Fatalf("a detached row survives a later beat: %+v", rows)
+			}
+		})
+	}
+}
+
+// Only the call that moved is marked: a sibling foreground call of the same
+// owner keeps its foreground row, and its own PostToolUse releases it (the
+// Fable cross-check: a mark widened to the owner's rows passed every other
+// test).
+func TestMemMoveMarksOnlyItsOwnCall(t *testing.T) {
+	boundedParallel(t)
+	f, _ := memSlotFixture(t, 30)
+	dir := t.TempDir()
+	for _, id := range []string{"c1", "c2"} {
+		if reason, denied := gateVerdict(t, f, dir, bashHook("s", dir, "go test ./x", id, nil)); denied {
+			t.Fatalf("%s fits: %s", id, reason)
+		}
+	}
+	var m map[string]any
+	json.Unmarshal([]byte(postHook("PostToolUse", "s", dir, "go test ./x", "c1", nil)), &m)
+	m["tool_response"] = map[string]any{"stdout": "", "backgroundTaskId": "bx1", "timedOutAfterMs": 30000}
+	b, _ := json.Marshal(m)
+	f.run(t, dir, string(b), "beat")
+	got := map[string]bool{}
+	for _, r := range memRows(t, f) {
+		got[r.Call] = r.Detached
+	}
+	if len(got) != 2 || !got["c1"] || got["c2"] {
+		t.Fatalf("c1 marked detached, c2 still foreground: %v", got)
+	}
+	f.run(t, dir, postHook("PostToolUse", "s", dir, "go test ./x", "c2", nil), "beat")
+	if rows := memRows(t, f); len(rows) != 1 || rows[0].Call != "c1" {
+		t.Fatalf("c2's own PostToolUse releases it, c1 stays: %+v", rows)
+	}
+}
+
+// The old matcher's Monitor route (D-245): the PreToolUse says Bash, so the
+// row is booked foreground; the PostToolUse names Monitor, which marks that
+// row detached on its clock rather than leaving it foreground (D-251; Codex
+// code pass: no other test reaches the mark with a call already read as
+// backgrounded).
+func TestMemMonitorRouteRowIsMarkedDetached(t *testing.T) {
+	boundedParallel(t)
+	f, _ := memSlotFixture(t, 30)
+	dir := t.TempDir()
+	if reason, denied := gateVerdict(t, f, dir, bashHook("s", dir, "go test ./x", "c1", nil)); denied {
+		t.Fatalf("a 3 GB start on 30 free fits: %s", reason)
+	}
+	before := memRows(t, f)
+	if len(before) != 1 || before[0].Detached {
+		t.Fatalf("one foreground row: %+v", before)
+	}
+	var m map[string]any
+	json.Unmarshal([]byte(postHook("PostToolUse", "s", dir, "go test ./x", "c1", nil)), &m)
+	m["tool_name"] = "Monitor"
+	b, _ := json.Marshal(m)
+	f.run(t, dir, string(b), "beat")
+	after := memRows(t, f)
+	want := before[0]
+	want.Detached = true
+	if len(after) != 1 || after[0] != want {
+		t.Fatalf("marked detached, nothing else changed: before %+v, after %+v", before, after)
+	}
+}
+
+// A PreToolUse carries no tool_response; one that does (crafted: no harness
+// sends it) books its row foreground all the same, and that call's
+// foreground PostToolUse releases it. memCallOf reads the input alone
+// (the panel's gate-verdict lens, D-251).
+func TestMemPreToolUseResponseBooksForeground(t *testing.T) {
+	boundedParallel(t)
+	f, _ := memSlotFixture(t, 30)
+	dir := t.TempDir()
+	var m map[string]any
+	json.Unmarshal([]byte(bashHook("s", dir, "go test ./x", "c1", nil)), &m)
+	m["tool_response"] = map[string]any{"backgroundTaskId": "bx1"}
+	b, _ := json.Marshal(m)
+	if reason, denied := gateVerdict(t, f, dir, string(b)); denied {
+		t.Fatalf("a 3 GB start on 30 free fits: %s", reason)
+	}
+	if rows := memRows(t, f); len(rows) != 1 || rows[0].Detached {
+		t.Fatalf("one foreground row: %+v", rows)
+	}
+	f.run(t, dir, postHook("PostToolUse", "s", dir, "go test ./x", "c1", nil), "beat")
+	if rows := memRows(t, f); len(rows) != 0 {
+		t.Fatalf("its foreground PostToolUse releases it: %+v", rows)
 	}
 }
 

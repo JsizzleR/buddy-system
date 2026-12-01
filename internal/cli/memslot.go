@@ -675,8 +675,6 @@ func memCallOf(h hookInput) memHookCall {
 		sum := sha256.Sum256([]byte(h.ToolInput.Command))
 		id = "cmd:" + hex.EncodeToString(sum[:8])
 	}
-	var bg bool
-	_ = json.Unmarshal(h.ToolInput.RunInBackground, &bg) // raw: any other shape is "not backgrounded"
 	// A Monitor call is backgrounded whatever its input says (#157): the
 	// tool returns the moment its script starts ("Monitor started (task
 	// ...)", measured on Claude Code 2.1.332), so its PostToolUse fires then,
@@ -684,8 +682,69 @@ func memCallOf(h hookInput) memHookCall {
 	// through Monitor unbooked for up to its 30 minutes. Its row fades, as a
 	// run_in_background Bash call's does (memTTL), which bounds the booking
 	// to that burst, not to the script's life: recorded in D-245.
-	bg = bg || h.ToolName == "Monitor"
+	bg := runInBackground(h.ToolInput.RunInBackground) || h.ToolName == "Monitor"
 	return memHookCall{owner: owner, call: id, background: bg, codex: h.Harness == "codex"}
+}
+
+// runInBackground reads tool_input.run_in_background as Claude Code itself
+// does (#172, D-251): its Bash schema runs the field through
+// `e==="true"?true:e==="false"?false:e` before the boolean check (read from
+// the 2.1.333 binary), so the JSON string "true" runs the command in the
+// background. Read as a bool alone, that string was "foreground" and its
+// booking was released at PostToolUse while the work ran. Only "true"
+// exactly: "false", "TRUE" or " true " is foreground here, and a value the
+// harness would not coerce fails its validation, so that tool never runs.
+// The hook's tool_input is the validated input (`safeParse`'s data, read
+// from the same binary by the panel's evidence lens), so on 2.1.333's main
+// path the string arrives a bool already and this arm never fires there; it
+// is for a route that passes the raw input (an SDK, another build), and
+// costs nothing.
+// RAW for the decoder's reason (cli.go hookInput).
+func runInBackground(raw json.RawMessage) bool {
+	var b bool
+	if json.Unmarshal(raw, &b) == nil {
+		return b
+	}
+	return rawString(raw) == "true"
+}
+
+// movedToBackground: this PostToolUse's tool_response says the command is
+// still running. Read by releaseMem alone, never by memCallOf: a PreToolUse
+// carries no tool_response, and a crafted one must not book its row
+// detached (the panel's gate-verdict lens). #172, D-251: Claude Code returns a Bash
+// call that hits its timeout ("Command did not complete within its 120s
+// timeout and was moved to the background"), or that the user backgrounds
+// with Ctrl+B, at that moment, so its PostToolUse fires while the work runs,
+// and beat released the booking the work still needed. The signal is the
+// Bash OUTPUT schema's own field, `backgroundTaskId`: "ID of the background
+// task if command is running in background" (2.1.333, read from the
+// binary, beside `timedOutAfterMs` "Set when the command hit its timeout and
+// was auto-backgrounded" and `backgroundedByUser`); the hook's tool_response
+// is that output (the tool result's data, the object the transcript stores
+// as toolUseResult). Counted over every transcript on this machine,
+// subagents' included (keys and types only, by tool_use_id): all 10,838
+// `run_in_background: true` results carry it, all 131 that timed out into
+// the background carry it with timedOutAfterMs, 6 more carry it with
+// backgroundedToDeliverMessage (moved so a queued message could reach the
+// model), and none of the 134,916 others does; Ctrl+B was never observed
+// (the binary alone). Every return of a
+// move to the background sets it, and a foreground completion clears it
+// (the evidence lens). ONE field, not the reason flags, so a reason added
+// later (a plugin, a queued message: internal flags in the same schema) is
+// covered too. Present and not null: an empty or oddly typed id still reads
+// as backgrounded, since keeping a row over-counts at most what is left of
+// its 90 s fade, and dropping it is this bug (Codex design pass). Anything
+// that is not an object, or does not parse, reads as not backgrounded. The
+// key is matched exactly, through a map: a struct tag would also take
+// `BackgroundTaskID` or `backgroundtaskid`, encoding/json matching field
+// names without regard to case (the panel's booking lens).
+func movedToBackground(raw json.RawMessage) bool {
+	var resp map[string]json.RawMessage
+	if json.Unmarshal(raw, &resp) != nil {
+		return false
+	}
+	id, ok := resp["backgroundTaskId"]
+	return ok && string(id) != "null"
 }
 
 // memIsShell: the tool call carries a shell command the slot reads.
@@ -936,6 +995,18 @@ func logMemOverride(dir, owner, reason, cmd string, now time.Time) error {
 // for a shell call, only when the slot is on, and cheaply: an unlocked read
 // first, and the lock only when a row of this call is there, for 50 ms at
 // most. Every failure is silent; the row fades.
+//
+// A call this event reads as backgrounded keeps its row (#172, D-251). One
+// that was booked foreground and has since moved to the background (its
+// tool_response names a background task) has that row marked Detached
+// instead of dropped, as has the old matcher's Monitor route (D-245),
+// whose row was left foreground before: it goes on
+// fading from its BOOKING time, its t, until and seq untouched, so `mem
+// status` says fading and a later beat for the call leaves it. Not a fresh
+// 90 s from the move: the burst was at the start (D-239). Not held until
+// the process ends: the payload names a task id, no process, and every row
+// fades by design (D-238). A row already detached, pending or gone is left
+// as it is; nothing is recreated.
 func releaseMem(h hookInput, env Env) {
 	if !memIsShell(h) {
 		return
@@ -945,9 +1016,7 @@ func releaseMem(h hookInput, env Env) {
 		return
 	}
 	call := memCallOf(h)
-	if call.background {
-		return
-	}
+	call.background = call.background || movedToBackground(h.ToolResponse)
 	match := func(b memBook) bool {
 		for _, r := range b.Rows {
 			if r.Owner == call.owner && r.Call == call.call && !r.Detached && !r.Pending {
@@ -971,7 +1040,10 @@ func releaseMem(h hookInput, env Env) {
 	kept := book.Rows[:0]
 	for _, r := range book.Rows {
 		if r.Owner == call.owner && r.Call == call.call && !r.Detached && !r.Pending {
-			continue
+			if !call.background {
+				continue
+			}
+			r.Detached = true
 		}
 		kept = append(kept, r)
 	}

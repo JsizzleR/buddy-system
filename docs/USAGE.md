@@ -1986,7 +1986,12 @@ worse, or swap is over 8 GB with under 30% free. A booking fades to nothing over
 the reading (on macOS what a start took shows there only as the kernel
 compresses or wires for it; measured, D-239). `buddy beat` drops a
 foreground call's booking when it ends. A `Monitor` call is never foreground:
-the tool returns as its script starts, so its booking fades (D-245). A failed call reaches beat only on
+the tool returns as its script starts, so its booking fades (D-245). Nor is
+a Bash call still running when it returns: one whose result names a
+background task (`backgroundTaskId`: it hit its `timeout`, or was moved with
+Ctrl+B) keeps what is left of its booking's 90 s from its start (at the
+default 120 s timeout, nothing), as does `run_in_background` sent as the
+string `"true"`, which Claude Code runs in the background (D-251). A failed call reaches beat only on
 `PostToolUseFailure`: README's hook block carries that line (matcher `Bash`),
 and `install.sh --wire-hooks` appends it when missing. A lane, a VM and
 `&`-detached work are never released early; they fade.

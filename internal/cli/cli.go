@@ -675,6 +675,8 @@ type hookInput struct {
 	// Source, ToolUseID and ToolResponse are read for ONE question: is this
 	// event Code Mode's code output (codeOutput, pollEvent; D-195)? Source is
 	// also SessionStart's word (startup, resume ...), which nothing here reads.
+	// The memory slot also reads ToolUseID as a call's id, and ToolResponse's
+	// backgroundTaskId alone, as "still running" (memslot.go, D-251).
 	// ALL THREE STAY RAW, because this struct is the gate's decoder too: a
 	// typed field fails the whole decode on a value of another shape, and a
 	// failed decode is a DENY (Codex code pass: `"source":{}` on a Read turned
