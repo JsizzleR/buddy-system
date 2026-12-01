@@ -10,6 +10,15 @@
 # RAISE only on the operator's word: edit the key's line, the date and the reason in `set`/`why`, in
 # the commit that needs the room. A lane never raises one; it names the overage in READY.
 # LOWER freely: a lane that trims a text lowers its line to the new formula value in the same commit.
+# CAP (#168, D-255): a `#cap<TAB>key<TAB>bytes<TAB>D-NNN` line bounds that key's ceiling. A ceiling
+# above its cap FAILS; past the cap a fold (as D-165) is owed before any raise. A cap moves only with
+# a new decision entry saying "cap <key> <bytes>", on the operator's word; the line cites the NEWEST
+# entry naming that key's cap, with its bytes. A lane never edits one. Lowering a ceiling never
+# lowers its cap. The four keys below must each have one.
+#cap	every-request	40960	D-255
+#cap	CLAUDE.md	40960	D-255
+#cap	per-session	81920	D-255
+#cap	codex-pass	131072	D-255
 every-request	40960	2026-11-30 operator (in orc-16's pane: "raise it"; when raising stops is #168)	class total: every CLAUDE.md, rules, @ includes, skill descriptions; rides every request; 33,146 at landing (after D-165); raised from 36,864 at 36,503 (r1130a: the index lines of D-244..D-248 and the overhead-report name)
 CLAUDE.md	40960	2026-11-30 operator (in orc-16's pane: "raise it"; when raising stops is #168)	rules + the index (subject, numbers, must-obey rules); 31,448 at landing (after D-165); raised from 36,864 with the every-request total, 34,410 then
 CLAUDE.md#Decisions	12288	2026-10-28 index-topical (D-118), lowered	the index: a line per subject, its D-numbers and only the rules a session must obey unread (D-165); 7,668 at D-165, the formula still gives 12,288; a new decision adds its number to a line

@@ -18348,6 +18348,38 @@ diff until its row is widened, and nothing but review sees that.
 - GIVEN: 114
 - amends: D-055 and D-064 (a lane no longer finishes its round or item past the size); D-224 (its claim-time line points at the same step)
 
+## D-255 — Four prose totals are capped at today's ceilings: a ceiling above its cap fails the hermetic tier, and a cap moves only with a new decision entry naming it (#168)
+
+2026-12-01 (UTC) · lane issue168-cap (Opus 5.5 at high, class code, tier lite) under orc-19, on the operator's ruling in orc-18's pane at 17:27Z ("recommendations all accepted"), written out as the last comment on #168. The research is `docs/PROSE-CEILING-NOTE.md` (ff133da), section 6, approved as written: rule (a), the caps at today's ceilings, unratcheted, read-first and its files uncapped, the header wording and its three FAIL kinds.
+
+**The caps**, each the key's ceiling on this day:
+- cap every-request 40960
+- cap CLAUDE.md 40960
+- cap per-session 81920
+- cap codex-pass 131072
+
+`read-first` and the files only it carries (`README.md`, `docs/README.md`, `docs/DESIGN.md`) stay uncapped: D-169 measured those reads in 7 sessions of 86, and raising one stays the operator's word on its line. The per-commit rule is unchanged: a lane pays for what it adds and never raises a ceiling; the operator raises a capped key's ceiling by its line as before, now only up to the cap. Past the cap a fold (as D-165) is owed first, or a new entry here moves the cap.
+
+**How a cap moves.** Only with a new decision entry, on the operator's word, whose text says `cap <key> <bytes>`; the key's `#cap` line in `docs/prose-budget.tsv` cites the newest entry naming that key's cap, with its bytes. Lowering a ceiling never lowers its cap. A lane never edits a `#cap` line.
+
+**The check** (`check-prose-budget.sh`, judge). `FAIL cap <key>`: the ceiling is above the cap; it prints both and the D-number, and says to fold first. `FAIL cap-unrecorded <key>`: the cited entry has no `## D-NNN` heading, or does not say `cap <key> <bytes>` with the line's figure, or it or a later entry names that key's cap with other bytes (the newest holds, so a superseded figure cannot be restored by citing its entry again, and an old entry edited to name a second figure is no new entry). `FAIL uncapped <key>`: one of the four keys, a list the check carries and the table cannot shorten, has no `#cap` line, so a line deleted or respelled (`#disabled-cap`) fails. An entry is read with its whitespace folded to one space, backticks off the key and commas between digits out of the figure, so a supersession spelled across a line break, with a key in backticks or as 45,056 is still seen; a `## ` line inside a fence is the entry's text, never a heading. A `#cap` line of the wrong shape fails as `malformed`, a second one for a key as `duplicate`; a ceiling or a cap past 9 digits is malformed (past 2^63 the shell's `-gt` errors, and an `if` read the error as false). The planted tree grew from 18 failures to 30, with its controls asserted: a ceiling equal to its cap passes (a `CAP` line), a cap a later entry moved passes, a later entry restating the same figure with a comma and a `recap` supersede nothing, and each unrecorded case prints its own reason. 18 mutants of the check and 4 planted breaks of the real table each went red (in a private copy). Every other reader of the table (`cost-report.sh`, `--sizes`, `--members`) skips `#` lines, so the cap lines change nothing there.
+
+**Why (a)** (the note, sections 3 to 6). The cost is size times requests, and only a cap bounds size. (b), each raise paired with a give-back within N days, and (c), a growth budget per month, bound the rate of raises, not the size; both need the table's git history, which CI's depth-1 checkout does not have, and (b) goes red on whatever lane runs N days after an unpaid raise. As worded, both also read as room a lane could spend unasked (section 5). Caps at today's ceilings: the operator's own example for every-request, and the next raise of a capped key becomes a fold first or a recorded decision, never a pane remark alone.
+
+**Rejected.** (b) and (c), above. A ratchet, a fold's lower ceiling lowering its cap: 13 of the 13 past raises would have been refused, a ban; spending a fold's give-back again up to the cap keeps the cost under the same bound. The stop rule as prose only, the header with no `#cap` lines: as cooperative as the raise rule it backs.
+
+**Limit** (D-005's register). A `#cap` line and an entry are as editable as a ceiling. The check cannot tell a new entry from an old one rewritten in place: D-255's figure replaced, the line raised to match, stays green (Codex code pass, finding 1), and so does a fabricated `## D-0255` heading (numbers compare as numbers, since D-001 to D-099 are zero-padded). Telling them apart needs the table's and the record's history, which the hermetic tier does not read (CI's clone is depth 1, the note's section 4). What the check adds is that moving a cap takes an entry with matching words, a diff at landing, where an edit to a landed entry is itself the finding (the record is append-only); whether the operator said it stays a landing-review question, as every raise is today.
+
+**Review.** Lite. Self-review: 3 raised, 3 fixed (an old entry edited to carry a second figure passed: the cited entry is now checked for other figures too; two plants passed for the wrong reason, a line break with no whitespace fold needed, no backticked key). Codex@xhigh code, one pass (`CODEX_DIFF=2e13ac1..2b006ec`, 440 s): 5 raised, 4 fixed, 1 answered. Fixed: a `## D-256` inside a fenced example authorized a cap; a comma ending a figure (`45056,cap ...`) hid the next cap's words; no control showed a cap a later entry moved passing, so dropping the order filter survived; a 2^64+1 ceiling passed both comparisons (reproduced: `[ 18446744073709551617 -gt 40960 ]` exits 2). Answered: an entry rewritten in place (Limit, above). No re-verify at lite.
+
+### Where it lives
+- index: CLAUDE.md § Decisions, the "This file" line (amended; number added)
+- GIVEN: review-charter.md GIVEN 113 "the always-loaded prose has ceilings" (amended; number added)
+- code: `scripts/check-prose-budget.sh` (judge's caps block; the planted tree's caps and `docs/decisions.md`); `docs/prose-budget.tsv` (the CAP header paragraph and four `#cap` lines)
+- skill: none
+- USAGE: none
+- amends: D-116 (a raise of a capped key is bounded by its cap; the raise rule is otherwise unchanged)
+
 ## D-256 — NATIVE-WAKE-NOTE's rulings: buddy wakes nothing; the native channel carries the wake only, to the address `msg` prints and never by name; no wake for a recipient seen recently; `notify_when_idle` is no standing practice; a lane that may park past an hour opens in a herdr pane; a fleet stays in one permission-mode class and sets no `crossSessionInbound` (issue #173; keeps D-039 and D-099's cut; amends D-056's use of `--bg`)
 
 2026-12-01 (UTC) · lane rulings-173-174 (Sonnet 5.5 at high, class docs, tier lite) under orc-19. The operator ruled items 1, 2 and 6 in orc-16's pane (the issue's comment of 03:38Z) and the rest in orc-18's pane at 17:27Z: "recommendations all accepted". The measurements and the rejected readings are `docs/NATIVE-WAKE-NOTE.md` as of 2e13ac1; its numbering is used below.

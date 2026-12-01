@@ -100,10 +100,16 @@
 # line and one misplaced directive, three refused `report` ceilings (no entry
 # key; an every-request import; a read-first file that also rides codex-pass,
 # and one that is also a flagged charter part, each clause of the allow-rule
-# alone; the adapter part is therefore budgeted here, the process part not), and one entry over (D-169), and
+# alone; the adapter part is therefore budgeted here, the process part not), and one entry over (D-169),
+# one ceiling over its cap, five caps unrecorded (no entry, another figure, a
+# later entry's figure, a second figure in its own entry, a heading in a fence),
+# two uncapped (deleted, respelled), one duplicate `#cap` line and three
+# malformed (a word, a cap and a ceiling past 9 digits) (D-255), and
 # nothing else: not the file under its ceiling, not the path-less directive,
 # not the second level of closure, not the allowed `report` lines or the
-# entries under (their REPORT and OK lines are asserted too). A judge that stopped measuring, summing, enumerating or parsing
+# entries under, not a ceiling equal to its cap, not a cap a later entry moved,
+# not a later entry restating a figure with a comma or a `recap` (their REPORT,
+# OK and CAP lines and each unrecorded reason are asserted too). A judge that stopped measuring, summing, enumerating or parsing
 # reports a different set, and the real tree is never judged by it.
 #
 # HOW A CEILING MOVES. Raised only by editing its line, `set` and `why` dated
@@ -114,6 +120,23 @@
 # (`--sizes` prints that formula's value), so headroom is not the next lane's
 # room. A raise is a dated diff line in a file whose only purpose is to be read
 # at landing; this does not try to bind the operator, only to make it visible.
+#
+# WHERE RAISING STOPS (#168, D-255). Each raise was reasonable alone, and
+# every-request grew 3,357 bytes in 19 days after D-165 lowered it, so four keys
+# (the three request-riding class totals and CLAUDE.md) carry a cap: a
+# `#cap<TAB>key<TAB>bytes<TAB>D-NNN` line, a ceiling above it FAILS (`cap`), and
+# past it a fold is owed before any raise. A cap moves only with a NEW decision
+# entry whose text says `cap <key> <bytes>`: the line's D-number must have a
+# `## D-NNN` heading that says so, and neither it nor a later entry may name that
+# key's cap with other bytes (`cap-unrecorded`), so a superseded figure cannot
+# come back by citing its old entry, nor an old entry be edited to a new one.
+# A key with a space cannot be capped (an entry's key is one word). The four keys are this script's list (`CAPPED`), not
+# the table's: a cap line deleted or respelled leaves its key `uncapped`, red.
+# Rejected (PROSE-CEILING-NOTE.md section 6): a cap that ratchets down with a
+# fold (13 of 13 past raises refused), and a raise-rate rule, which needs the
+# table's git history CI's depth-1 clone lacks and goes red on an innocent lane.
+# The limit is D-005's: an entry is as editable as a line; what this adds is
+# that moving a cap is a new entry, a diff a landing review reads.
 #
 # Not budgeted, on purpose: the plans when no startup list names them, the
 # whole of docs/decisions.md and docs/USAGE.md beyond a reported line (read by
@@ -129,6 +152,7 @@ LC_ALL=C; export LC_ALL
 
 TABLE=docs/prose-budget.tsv
 CLASSES="every-request per-session read-first codex-pass"
+CAPPED="every-request CLAUDE.md per-session codex-pass"
 RAISE='consolidate or retire before raising; to raise, edit this key'"'"'s line in docs/prose-budget.tsv with the date and the reason, the operator'"'"'s word, in the same commit.'
 
 fail() { echo "check-prose-budget: FAIL — $*" >&2; exit 1; }
@@ -333,14 +357,22 @@ judge() {
 	members "$R" "$W"
 	bad=0
 	[ -f "$T" ] || { echo "FAIL missing-table $T"; rm -rf "$W"; return 1; }
-	# The table: key<TAB>ceiling<TAB>set<TAB>why; `#` comments and blank lines.
-	awk -F '\t' '/^#/ || /^[[:space:]]*$/ { next }
-		NF != 4 || $2 !~ /^([1-9][0-9]*|report)$/ || $1 == "" { print "BAD\t" NR; next }
+	# The table: key<TAB>ceiling<TAB>set<TAB>why; `#` comments and blank lines;
+	# `#cap<TAB>key<TAB>bytes<TAB>D-NNN` lines (D-255), comments to every other
+	# reader of the table (cost-report.sh, --sizes, --members skip `#` lines).
+	awk -F '\t' '/^#cap\t/ {
+			if (NF != 4 || $2 == "" || $3 !~ /^[1-9][0-9]*$/ || length($3) > 9 || $4 !~ /^D-[1-9][0-9]*$/) { print "BAD\t" NR; next }
+			if (capseen[$2]++) { print "DUP\t#cap " $2; next }
+			print "CAP\t" $2 "\t" $3 "\t" substr($4, 3); next }
+		/^#/ || /^[[:space:]]*$/ { next }
+		# At most 9 digits: past 2^63 `[ -gt ]` errors, the `if` reads that as false
+		# and a ceiling of 18446744073709551617 passed both comparisons (Codex code pass).
+		NF != 4 || $2 !~ /^([1-9][0-9]*|report)$/ || length($2) > 9 || $1 == "" { print "BAD\t" NR; next }
 		seen[$1]++ { print "DUP\t" $1; next }
 		{ print "KEY\t" $1 "\t" $2 }' "$T" > "$W/table"
 	while IFS="	" read -r kind a b; do
 		case $kind in
-		BAD) echo "FAIL malformed $T:$a"; echo "  want 4 tab-separated fields: key, ceiling_bytes (a positive integer, or \`report\`), set, why"; bad=1 ;;
+		BAD) echo "FAIL malformed $T:$a"; echo "  want 4 tab-separated fields: key, ceiling_bytes (a positive integer of at most 9 digits, or \`report\`), set, why; or #cap, key, bytes, D-NNN"; bad=1 ;;
 		DUP) echo "FAIL duplicate $a"; echo "  one line per key"; bad=1 ;;
 		esac
 	done < "$W/table"
@@ -388,6 +420,62 @@ judge() {
 			echo "OK $key $n/$ceil $pct%"
 		fi
 	done < "$W/table"
+
+	# The caps (#168, D-255): a ceiling above its cap fails, and a cap must say what
+	# the NEWEST decision entry naming it says. An entry's words `cap <key> <bytes>`
+	# are read with its whitespace folded to one space (a line break between the
+	# words), backticks off the key and commas out of the bytes, so a later entry
+	# cannot supersede a cap unseen by spelling the figure 45,056. A comma joins
+	# digits only: one ending the figure (`45056,cap ...`) hid the next cap's
+	# words (Codex code pass). A `## ` line inside a fence is the entry's text,
+	# never a heading: an example `## D-256` authorized a cap (Codex code pass).
+	awk -v out="$W/dcap" '
+		function flush(   s, t, k, b) {
+			if (num == "") return
+			s = " " txt " "; gsub(/[[:space:]]+/, " ", s)
+			while (match(s, /[^A-Za-z0-9_][Cc][Aa][Pp] [^ ]+ [0-9]+(,[0-9]+)*/)) {
+				t = substr(s, RSTART + 5, RLENGTH - 5); s = substr(s, RSTART + RLENGTH)
+				k = t; sub(/ .*/, "", k); gsub(/`/, "", k)
+				b = t; sub(/^[^ ]* /, "", b); gsub(/,/, "", b)
+				printf "%d\t%s\t%d\n", num, k, b + 0 > out
+			}
+		}
+		/^[[:space:]]*(```|~~~)/ { fence = !fence }
+		!fence && /^## D-[0-9]+([^0-9]|$)/ { flush(); num = substr($0, 6); sub(/[^0-9].*$/, "", num); num += 0; print num; txt = substr($0, 6); next }
+		!fence && /^## / { flush(); num = ""; next }
+		{ txt = txt " " $0 }
+		END { flush(); close(out) }' "$R/docs/decisions.md" > "$W/dheads" 2>/dev/null || : > "$W/dheads"
+	[ -f "$W/dcap" ] || : > "$W/dcap"
+	while IFS="	" read -r kind key cap d; do
+		[ "$kind" = CAP ] || continue
+		why=
+		if ! grep -qx -- "$d" "$W/dheads"; then why="D-$d has no \`## D-$d\` heading in docs/decisions.md"
+		elif ! awk -F '\t' -v d="$d" -v k="$key" -v c="$cap" '$1 == d && $2 == k && $3 == c { f = 1 } END { exit !f }' "$W/dcap"; then
+			why="D-$d does not say \"cap $key $cap\""
+		else
+			# The cited entry too: an old entry edited to name a second figure is no
+			# new entry, and one entry naming two figures says neither.
+			later=$(awk -F '\t' -v d="$d" -v k="$key" -v c="$cap" '$1 >= d + 0 && $2 == k && $3 != c { l = $1 " " $3 } END { print l }' "$W/dcap")
+			[ -z "$later" ] || why="D-${later% *} says \"cap $key ${later#* }\": the newest entry naming a cap holds, and names one figure"
+		fi
+		if [ -n "$why" ]; then echo "FAIL cap-unrecorded $key"; echo "  $why"; bad=1; continue; fi
+		ceil=$(awk -F '\t' -v k="$key" '$1 == "KEY" && $2 == k { print $3 }' "$W/table")
+		case $ceil in
+		''|report) ;;
+		*) if [ "$ceil" -gt "$cap" ]; then
+			echo "FAIL cap $key"
+			echo "  ceiling $ceil, cap $cap (D-$d): fold first, as D-165; a cap moves only with a decision entry naming it"
+			bad=1; continue
+		fi ;;
+		esac
+		echo "CAP $key ${ceil:-none}/$cap D-$d"
+	done < "$W/table"
+	# The list is the check's, not the table's: a cap line deleted or respelled
+	# (`#disabled-cap`) leaves its key uncapped, and that fails.
+	for k in $CAPPED; do
+		awk -F '\t' -v k="$k" '$1 == "CAP" && $2 == k { f = 1 } END { exit !f }' "$W/table" ||
+			{ echo "FAIL uncapped $k"; echo "  every one of $CAPPED needs a #cap line (D-255)"; bad=1; }
+	done
 	rm -rf "$W"
 	return "$bad"
 }
@@ -500,11 +588,42 @@ printf 'a new always-loaded rules file nobody budgeted\n' > "$FX/.claude/rules/n
 	printf 'skills/s/SKILL.md\t1000\tfixture\tunder\n'
 	printf 'skills/s/SKILL.md:description\t60\tfixture\tover only past its blank line\n'
 	printf 'docs/gone.md\t1000\tfixture\tvanished\n'
+	# The caps (D-255): every-request at its cap (passes; a later entry restating
+	# its figure as 100,000 and a `recap` are no supersession); codex-pass one over
+	# its cap, the cap's words wrapped across a line and spelled 99,999; CLAUDE.md's
+	# cap respelled and per-session's deleted (uncapped); a cap citing no entry, one
+	# whose entry names another figure, one a later entry supersedes (the key in
+	# backticks), one whose own entry names a second figure; a duplicate; a
+	# malformed one. D-11's words are split by a line break, a tab and two spaces;
+	# D-12's second AGENTS.md#* figure follows the first after a bare comma. A cap
+	# a later entry moved legitimately passes (review-charter, D-10 then D-12); a
+	# cap citing a `## D-13` inside a fence has no entry; a cap and a ceiling past
+	# 9 digits are malformed.
+	printf '#cap\tevery-request\t100000\tD-10\n'
+	printf '#cap\tcodex-pass\t99999\tD-11\n'
+	printf '#disabled-cap\tCLAUDE.md\t20\tD-10\n'
+	printf '#cap\tAGENTS.md\t1000\tD-99\n'
+	printf '#cap\tdocs/i1.md#*\t1000\tD-10\n'
+	printf '#cap\tdocs/i1.md#*\t1000\tD-10\n'
+	printf '#cap\tskills/s/SKILL.md\t1000\tD-11\n'
+	printf '#cap\tdocs/b.md#*\tmany\tD-10\n'
+	printf '#cap\tAGENTS.md#*\t1000\tD-12\n'
+	printf '#cap\tdocs/review-charter.md#*\t1000\tD-12\n'
+	printf '#cap\tskills/s/SKILL.md:description\t60\tD-13\n'
+	printf '#cap\tdocs/i2.md\t18446744073709551617\tD-10\n'
+	printf 'docs/huge.md\t18446744073709551617\tfixture\toverflow\n'
 } > "$FX/table.tsv"
-jx=$(judge "$FX" "$FX/table.tsv" || true)
+printf '# record\n\n## D-10 caps\n\ncap every-request 100000 and `cap docs/i1.md#* 900`; cap docs/review-charter.md#* 500.\n\n## D-11 a wrapped figure\n\nthe cap\n\tcodex-pass  99,999 and cap skills/s/SKILL.md 1000.\n\n## D-12 a later entry\n\ncap `skills/s/SKILL.md` 2000; cap every-request 100,000 again; a recap every-request 5 is no cap; cap AGENTS.md#* 1000,cap AGENTS.md#* 1200; cap docs/review-charter.md#* 1000.\n\n```\n## D-13 an example in a fence, no entry\ncap skills/s/SKILL.md:description 60\n```\n' > "$FX/docs/decisions.md"
+# The table by its relative name, so a `malformed` line names no temporary path.
+jx=$(cd "$FX" && judge "$FX" table.tsv || true)
 got=$(printf '%s\n' "$jx" | sed -n 's/^FAIL //p' | sort | tr '\n' ';')
-want='directive CLAUDE.md:12;over CLAUDE.md;over docs/b.md#*;over per-session;over skills/s/SKILL.md:description;report-only docs/a.md;report-only docs/i1.md;report-only docs/review-charter-adapter.md;report-only docs/review-charter.md;unbudgeted .claude/rules/new.md;unbudgeted docs/c.md;unbudgeted docs/e.md;unbudgeted docs/f.md;unbudgeted docs/i2.md;unbudgeted docs/review-charter-install.md;unbudgeted docs/review-charter-process.md;unbudgeted docs/review-charter-testinfra.md;vanished docs/gone.md;'
+want='cap codex-pass;cap-unrecorded AGENTS.md;cap-unrecorded AGENTS.md#*;cap-unrecorded docs/i1.md#*;cap-unrecorded skills/s/SKILL.md;cap-unrecorded skills/s/SKILL.md:description;directive CLAUDE.md:12;duplicate #cap docs/i1.md#*;malformed table.tsv:29;malformed table.tsv:33;malformed table.tsv:34;over CLAUDE.md;over docs/b.md#*;over per-session;over skills/s/SKILL.md:description;report-only docs/a.md;report-only docs/i1.md;report-only docs/review-charter-adapter.md;report-only docs/review-charter.md;unbudgeted .claude/rules/new.md;unbudgeted docs/c.md;unbudgeted docs/e.md;unbudgeted docs/f.md;unbudgeted docs/i2.md;unbudgeted docs/review-charter-install.md;unbudgeted docs/review-charter-process.md;unbudgeted docs/review-charter-testinfra.md;uncapped CLAUDE.md;uncapped per-session;vanished docs/gone.md;'
 [ "$got" = "$want" ] || fail "the judge reported '$got' on its planted tree, want '$want' — the gate is broken, not the tree"
+# Each cap-unrecorded for its own reason: the planted set alone cannot tell a
+# missing heading from a missing figure (either clause off, the other still fires).
+for l in 'D-99 has no `## D-99` heading' 'D-10 does not say "cap docs/i1.md#\* 1000"' 'D-12 says "cap skills/s/SKILL.md 2000"' 'D-12 says "cap AGENTS.md#\* 1200"' 'ceiling 100000, cap 99999 (D-11)' 'CAP every-request 100000/100000 D-10$' 'D-13 has no `## D-13` heading' 'CAP docs/review-charter.md#\* 1000/1000 D-12$'; do
+	printf '%s\n' "$jx" | grep -q -- "$l" || fail "the judge printed no '$l' line on its planted tree — the gate is broken, not the tree"
+done
 # The report-only and entry arms' positive controls (D-169): `report` reports the
 # total and the read-first-only file, an entry key under its ceiling is OK, and
 # the one over names its over entry ALONE (the sub-heading inside it, the entry
@@ -529,8 +648,8 @@ rm -rf "$MW"
 [ "$(formula 3723)" = 4096 ] && [ "$(formula 3724)" = 8192 ] || fail "the formula gave $(formula 3723) and $(formula 3724) for 3,723 and 3,724 bytes, want 4096 and 8192"
 
 if out=$(judge . "$TABLE"); then
-	echo "$out" | sed -e 's/^OK /  /' -e 's/^REPORT \(.*\)$/  \1 (report-only)/'
-	echo "check-prose-budget: GREEN (planted tree: 18 failures found, 4 part classes, 0 false; $(echo "$out" | grep -c '^OK ') keys under their ceilings, $(echo "$out" | grep -c '^REPORT ') report-only)"
+	echo "$out" | sed -e 's/^OK /  /' -e 's/^REPORT \(.*\)$/  \1 (report-only)/' -e 's/^CAP \(.*\)$/  \1 (cap)/'
+	echo "check-prose-budget: GREEN (planted tree: $(printf '%s' "$want" | tr -cd ';' | wc -c | tr -d ' ') failures found, 4 part classes, 0 false; $(echo "$out" | grep -c '^OK ') keys under their ceilings, $(echo "$out" | grep -c '^REPORT ') report-only, $(echo "$out" | grep -c '^CAP ') capped)"
 else
 	echo "$out" | grep -v '^OK ' >&2
 	echo "check-prose-budget: FAIL — $(echo "$out" | grep -c '^FAIL ') line(s) above; nothing here is a warning" >&2
