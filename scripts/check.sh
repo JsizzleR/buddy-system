@@ -533,6 +533,9 @@ print(" ".join(sorted(hits)))
   python3 -I -B scripts/check-claude-mods.py --self-test
   python3 -I -B scripts/check-claude-own-claim.py --self-test
   python3 -I -B scripts/check-codex-gate.py --self-test
+  # The Codex hook-wiring probe (#180) against its fake codex only; it
+  # launches nothing real (the --launch run is the operator's).
+  python3 -I -B scripts/probe-codex-hooks.py --self-test
   python3 -I -B scripts/check-adapters.py --self-test
   python3 -I -B scripts/check-claude-jobs.py --self-test
   # Admission (D-081): which versions the committed records admit and what a
