@@ -8,7 +8,7 @@ and the install report's reading of a settings file against it (D-107).
     python3 -I scripts/gate-hook.py check-readme <README.md> [<USAGE.md>]
     python3 -I scripts/gate-hook.py report <settings.json>
     python3 -I scripts/gate-hook.py action <settings.json>   # install's ACTION NEEDED text, or nothing (#158)
-    python3 -I scripts/gate-hook.py browser-report <settings.json>   # also the failure beat (D-238)
+    python3 -I scripts/gate-hook.py browser-report <settings.json>   # also the failure beat (D-238), a custom PostToolUse beat (D-258)
     python3 -I scripts/gate-hook.py tokens                # install.sh's `wanted`, one line
     python3 -I scripts/gate-hook.py matcher-action <settings.json>  # ACTION NEEDED text for a tool no gate selects, or nothing (#157)
 
@@ -603,16 +603,63 @@ def browser_report(settings):
     # before a shape the second cannot read ("PreToolUse": 1) ended it, and
     # one catch around both lost it (Codex code pass).
     out = []
+    # #164 ruling 3 (D-258): a PostToolUse beat that can skip a call (a matcher
+    # other than "*", an if rule) or run it in the background (async,
+    # asyncRewake) reads as wired to install.sh's grep, which finds the token
+    # in any entry; each is named custom, not verified, by its key. A call it
+    # skips holds its memory-slot booking until the fade (D-238) and leaves
+    # the operator's mail for a later call; async, beat marks mail delivered
+    # that reaches the model a turn late, after a lane's Stop (D-099). One
+    # line, so the D-134 browser reading is a clause of it, never a second line
+    # about the same matcher. Keys read as the Agent-model report reads them:
+    # `if` present, async or asyncRewake true. Named on every such entry, a
+    # plain "*" one beside it too: an async twin can drain the mail first.
+    # Its own recognizer, whitespace-tolerant, read for the clause too: one
+    # spelled `buddy"  beat` hid an async beat, and a "*" one so spelled drew
+    # a false browser clause beside a narrow twin (Codex code pass); the
+    # grep names buddy beat NOT wired only when no other spelling is there.
+    # OverflowError: a matcher x{4294967296} escaped every catch (pre-existing).
+    caught = UNREADABLE + (OverflowError,)
     try:
-        post = list(beat_matchers(settings.get("hooks") or {}, "PostToolUse"))
-        if post and not any(selects_browser(m) for m in post):
-            out.append('hooks: PostToolUse runs buddy beat on matcher %s, which selects no browser tool it was tried on, so '
-                       '`who` reports no browser tool call; README "Hook wiring" uses "*" (D-134)' % ", ".join(json.dumps(m) for m in post))
-    except UNREADABLE:
+        hooks = settings.get("hooks") or {}
+        post, skips, late = [], [], []
+        for e in hooks.get("PostToolUse") or []:
+            if not isinstance(e, dict):
+                continue
+            beats = [h for h in e.get("hooks") or [] if isinstance(h, dict) and isinstance(h.get("command"), str)
+                     and re.search(r'buddy\\?"?\s+beat', h["command"])]
+            if not beats:
+                continue
+            post.append(e.get("matcher"))
+            if matcher_names(e.get("matcher")) != "*":
+                skips.append('matcher %s, not "*"' % json.dumps(e.get("matcher")))
+            for h in beats:
+                if "if" in h:
+                    skips.append("an if rule %s" % json.dumps(h["if"]))
+                late += ["%s true" % k for k in ("async", "asyncRewake") if h.get(k) is True]
+        why = []
+        if skips:
+            why.append("%s: a call it skips holds its memory-slot booking until the fade and leaves the operator's mail "
+                       "for a later call (D-238, D-099)" % "; ".join(skips))
+            # Its own catch: a regex past re's recursion limit (the 600-group
+            # case) loses the clause, never the line.
+            try:
+                narrow = post and not any(selects_browser(m) for m in post)
+            except caught:
+                narrow = False
+            if narrow:
+                why.append("no matcher selects a browser tool it was tried on, so `who` reports no browser tool call (D-134)")
+        if late:
+            why.append("%s: it runs in the background, so mail it marks delivered reaches the model a turn late (D-099)"
+                       % "; ".join(late))
+        if why:
+            out.append('hooks: PostToolUse buddy beat is custom, not verified: %s; README "Hook wiring" runs it on "*", '
+                       'synchronous, no if (#164)' % "; ".join(why))
+    except caught:
         pass
     try:
         gone = browser_gone(settings)
-    except UNREADABLE:
+    except caught:
         gone = []
     if gone:
         out.append('hooks: no buddy beat on %s for browser tools, so `who` misses a browser call %s; docs/USAGE.md "The browser '
@@ -620,7 +667,7 @@ def browser_report(settings):
                        {"PreToolUse": "in flight", "PostToolUseFailure": "that failed"}[ev] for ev in gone)))
     try:
         failed = failure_gone(settings)
-    except UNREADABLE:
+    except caught:
         failed = False
     if failed:
         out.append('hooks: no buddy beat on PostToolUseFailure for Bash, so a failed heavy shell call keeps its memory-slot '

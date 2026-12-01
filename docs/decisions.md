@@ -18434,6 +18434,29 @@ A. A run's outcome note names each conflicted pick, its paths and its resolution
 - GIVEN: 65
 - amends: D-122 (its landing recipe: a conflict is hand-resolved only in item 2's two cases)
 
+## D-258 — PostToolUse keeps `beat` synchronous on `*` and `alert` unchanged; install.sh's report names a PostToolUse beat entry carrying `async`, `asyncRewake`, `if` or a matcher other than `*` as custom, not verified (#164)
+
+2026-12-01 (UTC) · lane issue164-3 (Opus 5.5 at high, run r1201f, class code, tier lite) under orc-19, on the operator's ruling in orc-18's pane at 17:27Z on `docs/POSTTOOL-HOOK-NOTE.md`'s recommendation: "recommendations all accepted", written out as #164's last comment. Fixes #164.
+
+**Measured** (the note, at 2e13ac1; installed 2.1.333; throwaway ledger for `beat`). One tool call's two PostToolUse lines start 6 processes and cost about 25.5 ms of wall time (warm medians: `beat` 22.7, `alert` 25.0, run in parallel) and 40.3 ms of CPU; about 35 ms, 52 ms and 7 processes on a path call whose dirty-path scan runs. In place, the 791 `beat` calls that printed ran median 24 ms, p90 51, p99 208, 13 over the 100 ms budget. Calls: 27,660 main-thread (262 sessions) and 12,026 subagent, 1.11 calls per batch. The levers: `if` saves at most the ~10% of starts on tools `beat` has least to do for, and leaves their mail for a later call; `PostToolBatch` saves 10.0% of main-thread starts and loses a successful heavy shell call's release (no top-level `tool_input`), D-251's read and dirty paths, with mail delivery under it unmeasured; `async` on `beat` saves about 0.5 ms and marks mail delivered that reaches the model a turn late, past a lane's Stop (D-099 finding B reopened); `async` on `alert` saves about 2.8 ms, the alert a turn late.
+
+**The decision.**
+1. `beat` stays as README wires it: synchronous, PostToolUse matcher `*`, no `if`, plus PostToolUseFailure `Bash` (D-238).
+2. `alert` is unchanged; the async-alert trial (the note's section 6) is not run.
+3. `install.sh`'s report (`scripts/gate-hook.py` `browser_report`, which `install.sh` runs) names every PostToolUse entry that runs `buddy beat` with a matcher other than `*` (absent and `""` read as `*`), an `if` key on the beat's hook, or `async` or `asyncRewake` true, as `hooks: PostToolUse buddy beat is custom, not verified: …`, naming each by its key with what it costs: a skipped call holds its memory-slot booking until the fade and leaves the operator's mail for a later call; a background one delivers marked mail a turn late. Keys are read as the Agent-model report reads them (`if` present; `async`/`asyncRewake` `is True`). It is named beside a plain `*` entry too: an async twin can drain the mail first. One line: D-134's narrow-matcher reading ("selects no browser tool it was tried on") is a clause of it, never a second line about the same matcher, with its own catch so a regex past `re`'s recursion limit loses the clause, not the line. A report line: it edits nothing and refuses nothing (D-135), and `--wire-hooks` still finds the token present. An async `alert` is not the beat's, and draws no line.
+
+**Considered and cut.** A second reader inline in `install.sh` beside the Agent-model one: it would name a narrow matcher twice. Reading `async` as any non-false value: the Agent-model report's `is True` is the one spelling. Judging the PostToolUseFailure beat the same way: the ruling names PostToolUse; that beat's matcher is `failure_gone`'s already.
+
+**Tests.** `scripts/check-install.sh`: README's own PostToolUse entry (gate-hook.py's `README_HOOKS`, held to README) alone draws no custom line (the control), and so does an async `alert` on it; `async`, `asyncRewake`, `if` and matcher `Bash` each planted beside it are named on exactly one line, without the browser clause; QA-3's `Edit|Write` matcher on one line with the clause; the 600-group regex row prints the custom line and no clause; browser-report rows for a beat spelled `buddy"  beat` (async named; its `*` counted, so no false clause beside a narrow twin) and a matcher `x{4294967296}` (no traceback; the failure beat's line kept). Mutated in a private copy, the four keys off: each planted row, QA-3's narrow row and the browser-report rows fail; the unmutated copy passes.
+
+**Review.** Lite. Self-review: 2 raised, 2 fixed (a regex past `re`'s recursion limit lost the whole line, so the browser clause has its own catch; the line gave both consequences whatever was found). Codex@xhigh code, one pass (`CODEX_DIFF=2e13ac1..dd9ed51`, 191 s): 2 raised, 2 fixed (the recognizer needed exactly one space before `beat`, hiding an async beat and drawing a false browser clause: it now takes any whitespace and the clause reads the same matchers; an `OverflowError` from `x{4294967296}` escaped every catch in `browser_report`, pre-existing: caught there). No re-verify at lite.
+
+### Where it lives
+- code: `scripts/gate-hook.py` `browser_report`; `scripts/install.sh` 6a' (comment)
+- tests: `scripts/check-install.sh` (#164 rows after QA-3; the browser-report rows)
+- index: CLAUDE.md "Install" line
+- amends: D-134 (its narrow-matcher line is now a clause of the custom line)
+
 ## D-259 — Codex 0.172.0's PreToolUse payload names a shell call's workdir as `cwd`, as it was before the command's own `cd`; `Edit` and `Write` select `apply_patch`, `mcp__<server>__<tool>` an MCP tool; recommended: shell-routed patches stay refused and the gate's matcher stays `^(apply_patch|Bash)$` (part of #160)
 
 2026-12-01 (UTC) · lane codex-cwd-160 (Opus 5.5 at high, class research, tier lite) under orc-19, run r1201f, on the operator's "open any additional lanes that were waiting on me to be interactive, im available now" (in orc-19's pane, 17:31Z). Issue #160, from the 0.166.0 release note "Report the local command working directory in PreToolUse hooks". No code changed; what the gate refuses is a later full-tier item, if the operator wants one.

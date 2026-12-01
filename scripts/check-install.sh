@@ -685,7 +685,11 @@ cp "$WORK/settings.json" "$WORK/settings.keep"
 sed 's/"PostToolUse": \[{"hooks"/"PostToolUse": [{"matcher": "Edit|Write", "hooks"/' "$WORK/settings.keep" > "$WORK/settings.json"
 out=$(inst 2>&1) || fail "QA-3: install on a narrow matcher failed:
 $out"
-echo "$out" | grep -qF 'matcher "Edit|Write", which selects no browser tool' || fail "QA-3: a narrow beat matcher was not named:
+# One line names the matcher, the browser reading a clause of it (#164, D-258):
+# never the old D-134 line beside the custom one.
+[ "$(echo "$out" | grep -c 'matcher "Edit|Write"')" = 1 ] && echo "$out" | grep -qF 'custom, not verified: matcher "Edit|Write", not "*"' &&
+	echo "$out" | grep -qF 'no matcher selects a browser tool it was tried on, so `who` reports no browser tool call (D-134)' ||
+	fail "QA-3: a narrow beat matcher was not named on one line, with its browser clause:
 $out"
 # Matchers that do select one: unanchored, one server only, an exact name, and a
 # regex Python cannot read, which is not judged.
@@ -696,6 +700,44 @@ for m in '^mcp__' 'mcp__claude-in-chrome__.*' 'mcp__playwright__browser_navigate
 $out"
 	echo "$out" | grep -qF 'reports no browser tool call' && fail "QA-3: matcher $m selects a browser tool and was called narrow:
 $out"
+done
+# #164 ruling 3 (D-258): a PostToolUse beat that can skip a call or run late is
+# custom, not verified, by its key; each shape is planted beside README's own
+# entry (gate-hook.py's README_HOOKS, held to README by check-gate-line.sh).
+# README's entry alone is the positive control: no custom line, so a planted
+# row's line is the reading's, never the fixture's. An async alert beside a
+# synchronous beat is not the beat's (ruling 2: the alert is unchanged): no line.
+for c in 'none|' 'async|async true: it runs in the background' 'asyncRewake|asyncRewake true: it runs in the background' \
+	'if|an if rule "Bash(git *)": a call it skips' 'matcher|matcher "Bash", not "*": a call it skips' 'alert|'; do
+	python3 -I -B -c 'import importlib.util as u, copy, json, sys
+p, shape = sys.argv[1], sys.argv[2]
+sp = u.spec_from_file_location("g", sys.argv[3]); g = u.module_from_spec(sp); sp.loader.exec_module(g)
+readme = copy.deepcopy(g.README_HOOKS["PostToolUse"][0])
+beat = copy.deepcopy(readme["hooks"][0])
+assert readme["matcher"] == "*" and "buddy\" beat" in beat["command"] and "buddylist\" alert" in readme["hooks"][1]["command"]
+planted = {"async": {"matcher": "*", "hooks": [dict(beat, **{"async": True})]},
+           "asyncRewake": {"matcher": "*", "hooks": [dict(beat, asyncRewake=True)]},
+           "if": {"matcher": "*", "hooks": [dict(beat, **{"if": "Bash(git *)"})]},
+           "matcher": {"matcher": "Bash", "hooks": [beat]}}.get(shape)
+if shape == "alert":
+    readme["hooks"][1]["async"] = True
+s = json.load(open(p))
+s["hooks"]["PostToolUse"] = [readme] + ([planted] if planted else [])
+json.dump(s, open(p, "w"))' "$WORK/settings.json" "${c%%|*}" scripts/gate-hook.py || fail "#164: the fixture for ${c%%|*} was not written"
+	out=$(inst 2>&1) || fail "#164: install on ${c%%|*} failed:
+$out"
+	want=${c#*|}
+	if [ -z "$want" ]; then
+		echo "$out" | grep -qF 'custom, not verified' && fail "#164: README's beat entry (${c%%|*}) was called custom:
+$out"
+	else
+		[ "$(echo "$out" | grep -c 'PostToolUse buddy beat is custom, not verified: ')" = 1 ] && echo "$out" | grep -qF "$want" ||
+			fail "#164: a planted ${c%%|*} beside README's beat was not named custom on one line:
+$out"
+		echo "$out" | grep -qF 'reports no browser tool call' && fail "#164: ${c%%|*} beside README's \"*\" beat drew the browser clause:
+$out"
+	fi
+	cp "$WORK/settings.keep" "$WORK/settings.json"
 done
 # #71: the optional beats on PreToolUse and PostToolUseFailure. Absent, one line
 # names both (the file above lacks them); on mcp__.* they are not named; on the
@@ -1971,13 +2013,13 @@ def bl(out):
 q = os.path.join(w, "odd-beat.json")
 open(q, "w").write('{"hooks": {"PostToolUse": [{"matcher": "Edit", "hooks": [{"command": "\\"$HOME/bin/buddy\\" beat"}]}], "PreToolUse": [1]}}')
 r = subprocess.run([sys.executable, "-I", "-B", os.path.join(os.path.dirname(tool), "gate-hook.py"), "browser-report", q], capture_output=True, text=True)
-if 'runs buddy beat on matcher "Edit"' not in r.stdout:
+if 'custom, not verified: matcher "Edit", not "*"' not in r.stdout:
     bad.append("browser-report beside an unreadable entry: %r" % r.stdout)
 # ...and keeps its first line when a later event cannot be read at all, as the
 # heredoc it replaced printed it before failing (Codex code pass).
 open(q, "w").write('{"hooks": {"PostToolUse": [{"matcher": "Edit", "hooks": [{"command": "buddy beat"}]}], "PreToolUse": 1}}')
 r = subprocess.run([sys.executable, "-I", "-B", os.path.join(os.path.dirname(tool), "gate-hook.py"), "browser-report", q], capture_output=True, text=True)
-if bl(r.stdout).count('runs buddy beat on matcher "Edit"') != 1 or bl(r.stdout).count("\n") != 1:
+if bl(r.stdout).count('matcher "Edit", not "*"') != 1 or bl(r.stdout).count("\n") != 1:
     bad.append("browser-report beside an unreadable event: %r" % r.stdout)
 # Deep nesting (#95, #96): advisory, never a traceback. Past the depth cap
 # (D-182) the file is one it cannot read, so it prints nothing, on every
@@ -1999,19 +2041,37 @@ for body, lines in (('[' * 100000, 0),
         bad.append("browser-report over a deep nest: rc=%d out=%r err=%r" % (r.returncode, r.stdout[:200], r.stderr[-200:]))
 # The RecursionError catches the cap leaves reachable (the Fable cross-check):
 # a regex matcher's own nesting, 600 groups in a 6-deep file, recurses in re,
-# not in json. browser-report skips that beat and prints its other line;
+# not in json. browser-report names that beat custom without its browser
+# clause (#164: the clause has its own catch) and prints its other line;
 # the writer refuses on one line. Without the catch, a traceback either way.
 rx = "(" * 600 + "a" + ")" * 600
 for ev in ("PostToolUse", "PreToolUse"):
     open(q, "w").write(json.dumps({"hooks": {ev: [{"matcher": rx, "hooks": [{"type": "command", "command": "buddy beat"}]}]}}))
     if ev == "PostToolUse":
         r = subprocess.run([sys.executable, "-I", "-B", os.path.join(os.path.dirname(tool), "gate-hook.py"), "browser-report", q], capture_output=True, text=True)
-        ok = r.returncode == 0 and not r.stderr and bl(r.stdout).count("\n") == 1 and "no buddy beat on PreToolUse" in r.stdout
+        ok = (r.returncode == 0 and not r.stderr and bl(r.stdout).count("\n") == 2 and "no buddy beat on PreToolUse" in r.stdout
+              and 'custom, not verified: matcher "((' in r.stdout and "reports no browser tool call" not in r.stdout)
     else:
         r = subprocess.run([sys.executable, "-I", "-B", tool, "check", q], capture_output=True, text=True)
         ok = r.returncode == 1 and not r.stderr and r.stdout.count("\n") == 1 and "a shape it cannot read (RecursionError)" in r.stdout
     if not ok:
         bad.append("a 600-group regex matcher on %s: rc=%d out=%r err=%r" % (ev, r.returncode, r.stdout[:200], r.stderr[-200:]))
+# #164 (the Codex code pass): a beat spelled with two spaces is read, async
+# named and its "*" counted for the browser clause; a repeat count past
+# Python's limit (x{4294967296}) loses the clause, never the line or a later one.
+gh = os.path.join(os.path.dirname(tool), "gate-hook.py")
+two = {"type": "command", "command": '"$HOME/bin/buddy"  beat'}
+for doc, want, unwanted in (
+        ({"PostToolUse": [{"matcher": "*", "hooks": [dict(two, **{"async": True})]}]}, "async true: it runs", None),
+        ({"PostToolUse": [{"matcher": "*", "hooks": [two]}, {"matcher": "Edit", "hooks": [{"command": "buddy beat"}]}]},
+         'matcher "Edit", not "*"', "reports no browser tool call"),
+        ({"PostToolUse": [{"matcher": "x{4294967296}", "hooks": [{"command": "buddy beat"}]}],
+          "PreToolUse": [{"matcher": "x{4294967296}", "hooks": [{"command": "buddy beat"}]}]},
+         'matcher "x{4294967296}", not "*"', "reports no browser tool call")):
+    open(q, "w").write(json.dumps({"hooks": doc}))
+    r = subprocess.run([sys.executable, "-I", "-B", gh, "browser-report", q], capture_output=True, text=True)
+    if r.returncode != 0 or r.stderr or want not in r.stdout or (unwanted and unwanted in r.stdout) or "for Bash, so a failed" not in r.stdout:
+        bad.append("#164 browser-report on %s: rc=%d out=%r err=%r" % (json.dumps(doc)[:120], r.returncode, r.stdout[:300], r.stderr[-200:]))
 # The report's snapshot must be the file's bytes now, absent included.
 d = os.path.join(w, "moved")
 os.mkdir(d)
@@ -2257,7 +2317,7 @@ $out"
 pyc_after=$([ -e scripts/__pycache__ ] && echo yes || echo no)
 [ "$pyc_before" = yes ] || [ "$pyc_after" = no ] || fail "QA-14: the report wrote scripts/__pycache__ into the checkout"
 
-echo "check-install: GREEN (QA-1 fresh install + exact hook report, QA-1c a shadowing buddy on PATH WARNed and left alone, QA-2 idempotent, QA-3 all tokens found, the file's loading never claimed (D-184), QA-3b handoff size report,"
+echo "check-install: GREEN (QA-1 fresh install + exact hook report, QA-1c a shadowing buddy on PATH WARNed and left alone, QA-2 idempotent, QA-3 all tokens found, the file's loading never claimed (D-184), #164 a PostToolUse beat with async, asyncRewake, if or a non-* matcher named custom on one line beside README's entry (alone, the control: none), QA-3b handoff size report,"
 echo "  QA-17 an older ledger elsewhere migrates only under the hooks' binary (\$HOME/bin/buddy) or BUDDY_MIGRATE=1, backed up first;"
 echo "  QA-13 the installed buddy's update names this checkout's install.sh, a dry run runs nothing, and the real run installs,"
 echo "  QA-4 unbuildable target fails loud, QA-5 a sub-step's failure is the install's,"

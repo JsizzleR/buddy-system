@@ -628,7 +628,9 @@ else
 	# until wired, never as a fault. The reading is gate-hook.py's
 	# (browser_report), the one --wire-hooks acts on (D-135). Advisory. It
 	# also names the memory slot's failure beat (PostToolUseFailure on Bash,
-	# D-238) until wired: `buddy beat` is wired on any event to the grep above.
+	# D-238) until wired: `buddy beat` is wired on any event to the grep above;
+	# and a PostToolUse beat that can skip or delay a call (a matcher other
+	# than "*", if, async, asyncRewake) as custom, not verified (#164, D-258).
 	if command -v "$py" >/dev/null 2>&1; then
 		beat=$("$py" -I -B "$ROOT/scripts/gate-hook.py" browser-report "$SETTINGS" 2>/dev/null || true)
 		[ -z "$beat" ] || printf '%s\n' "$beat" | while IFS= read -r l; do say "$l"; done
