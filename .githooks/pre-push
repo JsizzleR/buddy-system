@@ -74,8 +74,13 @@ cd "$ROOT"
 # deletion and skipped the check on a push that sends one. The last three
 # fields hold no space (a sha, a refname git refuses with one, a sha), so the
 # sha is the third from the right. No non-empty line is dropped: its word is a
-# deletion's zeros or a tip, and a tip blocks unless it peels. A newline in the
-# expression splits git's line, and the last piece still ends in the true sha.
+# deletion's zeros or a tip, and a tip blocks unless it peels; an EMPTY word
+# (two spaces where the sha goes, which git does not send) becomes `.`, a tip
+# that never peels, so it blocks rather than vanishing (Fable read). A newline
+# in the expression splits git's line, and the last piece still ends in the
+# true sha; the pieces before it are read as tips too, so such a push is
+# BLOCKED unless each piece happens to peel: fail-closed, kept on purpose
+# (push with an expression that holds no newline).
 Z40=0000000000000000000000000000000000000000
 Z64=${Z40}000000000000000000000000
 shas=
@@ -85,7 +90,7 @@ while read -r _line; do
 	lsha=${_rest##* }
 	case "$lsha" in
 	"$Z40" | "$Z64") continue ;;
-	*) shas="$shas $lsha" ;;
+	*) shas="$shas ${lsha:-.}" ;;
 	esac
 done <<REFS
 $INPUT

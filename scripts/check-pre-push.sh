@@ -99,14 +99,40 @@ $out"
 # a word of exactly 40 or 64 zeros (`:/z 000…0:refs/heads/x`, a real push in
 # both formats) put it in the sha field read left to right: a deletion, the
 # check skipped on a push that sends $SHA. In the third case a tab separates
-# the word (`read` splits on it too; git keeps it). Each must test $SHA, red.
+# the word (`read` splits on it too; git keeps it). The fourth starts with no
+# `:/` (`git push origin 'HEAD@{now 000...0 y}:refs/heads/x'`, a real push): a
+# right-read applied only to `:/` expressions passes the first three and skips
+# the check on it (Fable read, a mutant). Each must test $SHA, red.
 TAB=$(printf '\t')
-for zw in "z $ZERO" "z $Z64" "z$TAB$ZERO"; do
+for ex in ":/z $ZERO" ":/z $Z64" ":/z$TAB$ZERO" "HEAD@{now $ZERO y}"; do
 	rm -f "$WORK/q3d"
-	out=$(runhook "git rev-parse HEAD > '$WORK/q3d'; exit 1" ":/$zw $SHA refs/heads/x $ZERO") && rc=0 || rc=$?
-	[ "$rc" -ne 0 ] && [ "$(cat "$WORK/q3d" 2>/dev/null)" = "$SHA" ] || fail "QA-3d: a word of zeros in the source expression ':/$zw' must not read as a deletion; the tier must test $SHA (rc=$rc, tested '$(cat "$WORK/q3d" 2>/dev/null)')
+	out=$(runhook "git rev-parse HEAD > '$WORK/q3d'; exit 1" "$ex $SHA refs/heads/x $ZERO") && rc=0 || rc=$?
+	[ "$rc" -ne 0 ] && [ "$(cat "$WORK/q3d" 2>/dev/null)" = "$SHA" ] || fail "QA-3d: a word of zeros in the source expression '$ex' must not read as a deletion; the tier must test $SHA (rc=$rc, tested '$(cat "$WORK/q3d" 2>/dev/null)')
 $out"
 done
+# A newline in the expression splits git's line in three, one of them blank
+# (Fable read, a real push). The first piece ends in a word of zeros, the last
+# in the true sha: a hook that stops at the blank line, or at the zeros, never
+# reaches it and skips the check. The tier must test $SHA, red.
+rm -f "$WORK/q3d"
+out=$(runhook "git rev-parse HEAD > '$WORK/q3d'; exit 1" ":/z $ZERO a b
+
+c $SHA refs/heads/x $ZERO") && rc=0 || rc=$?
+[ "$rc" -ne 0 ] && [ "$(cat "$WORK/q3d" 2>/dev/null)" = "$SHA" ] || fail "QA-3d: a newline-split expression must still have the tier test $SHA, the sha on its last piece (rc=$rc, tested '$(cat "$WORK/q3d" 2>/dev/null)')
+$out"
+# Pinned, fail-closed: a piece before the last is read as a tip, so a GREEN
+# push of `:/gnl1<newline>gnl2` blocks when `:/gnl1` names no commit (it did
+# not before #182; Fable read). Kept: the hook cannot tell a fragment from a
+# tip, and blocking costs a re-typed push, never an untested one.
+out=$(runhook 'exit 0' ":/gnl1
+gnl2 $SHA refs/heads/x $ZERO") && rc=0 || rc=$?
+[ "$rc" -ne 0 ] && echo "$out" | grep -q 'BLOCKED' || fail "QA-3d: a newline-split expression whose first piece names no commit must block, even under a green tier (rc=$rc)
+$out"
+# An empty sha word (two spaces before the remote ref; git does not send it)
+# was dropped, and the push allowed untested (Fable read). It must block.
+out=$(runhook 'exit 0' "refs/heads/feat $SHA  refs/heads/x $ZERO") && rc=0 || rc=$?
+[ "$rc" -ne 0 ] && echo "$out" | grep -q 'BLOCKED' || fail "QA-3d: an empty sha word must block, never be dropped, even under a green tier (rc=$rc)
+$out"
 # QA-3e (#182): `git push origin ':/wip main:refs/heads/wrong'` sends
 # `:/wip main <pushed> ...`; read left to right the tier tested main, so a
 # green main let a red pushed commit through. The tier must test the pushed
