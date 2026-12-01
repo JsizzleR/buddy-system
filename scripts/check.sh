@@ -247,12 +247,20 @@ if [ "$run_hermetic" = 1 ]; then
   untimed() { grep -vE "[[:space:]]--?timeout(=|[[:space:]]+)[\"']?[1-9]"; }
   rtctl=$(mktemp -t race-control.XXXXXX)
   printf 'go test -%s ./a -count=1\n  out=$(go test -count=1 -%s=true ./b 2>&1)\ngo test --%s -timeout 30m ./c\ngo test -%s -timeout=0 ./d\ngo test -%s ./e   # -timeout 30m\n  # go test -%s ./f\ngo test ./g -count=1\nGOFLAGS=-x go test -%s -timeout 25m ./h\ngo test -%s -timeout 0 ./i; go test -timeout 30m ./j\ngo test \\\n  -%s ./k\ngo test -%s -timeout "30m" ./l\ngo test -%s=false ./m\n' race race race race race race race race race race race > "$rtctl"
-  rtall=$(racescan "$rtctl" | sed 's/^[^:]*:\([0-9][0-9]*\):.*$/\1/' | tr '\n' ' ' || true)
-  rtbare=$(racescan "$rtctl" | untimed | sed 's/^[^:]*:\([0-9][0-9]*\):.*$/\1/' | tr '\n' ' ' || true); rm -f "$rtctl"
+  # Every scan's own status is read before any filter: piped into `untimed
+  # || true` or a count, an awk that fails (mawk on a directory operand: rc
+  # 2, no lines; or one failing after its output) read as no finding, and
+  # the gate green (Fable read of #176; Codex code pass).
+  rtfail() { rm -f "$rtctl"; echo "check.sh: the race-timeout scan itself failed (awk exit $1) — the gate is broken, not the tree" >&2; exit 1; }
+  rtc=$(racescan "$rtctl") || rtfail $?; rm -f "$rtctl"
+  rtall=$(printf '%s\n' "$rtc" | sed 's/^[^:]*:\([0-9][0-9]*\):.*$/\1/' | tr '\n' ' ' || true)
+  rtbare=$(printf '%s\n' "$rtc" | untimed | sed 's/^[^:]*:\([0-9][0-9]*\):.*$/\1/' | tr '\n' ' ' || true)
   [ "$rtall" = "1 2 3 4 5 8 9 10 12 " ] && [ "$rtbare" = "1 2 4 5 9 10 " ] || { echo "check.sh: the race-timeout scan read lines '$rtall' and reported '$rtbare' of its control, want '1 2 3 4 5 8 9 10 12 ' and '1 2 4 5 9 10 ' — the gate is broken, not the tree" >&2; exit 1; }
-  rtbare=$(racescan .githooks/* scripts/*.sh | untimed || true)
+  rtscan=$(racescan .githooks/* scripts/*.sh) || rtfail $?
+  rtbare=$(printf '%s\n' "$rtscan" | untimed || true)
   [ -z "$rtbare" ] || { echo "check.sh: a race-detector go test with no non-zero -timeout; name one, sized from measured runs (#176):" >&2; echo "$rtbare" >&2; exit 1; }
-  rtn=$(racescan scripts/check.sh | wc -l | tr -d ' ')
+  rtscan=$(racescan scripts/check.sh) || rtfail $?
+  rtn=$(printf '%s\n' "$rtscan" | grep -c . || true)
   [ "$rtn" = 2 ] || { echo "check.sh: the race-timeout scan finds $rtn race command(s) in check.sh, want 2 (hermetic, live): a leg respelled out of its sight, or a new one — re-point the pin in the same commit (#176)" >&2; exit 1; }
 
   # FLEET GATE, source-shape (D-191; docs/NON-GIT-PLAN.md 5.4): nothing a

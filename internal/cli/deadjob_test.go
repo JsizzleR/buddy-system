@@ -133,7 +133,7 @@ func TestSkillsTeachTheDeadJobCheck(t *testing.T) {
 	if i < 0 {
 		t.Fatalf("check.sh's final summary is gone or respelled: the skills' final status line rests on it")
 	}
-	if j := strings.LastIndex(script, "go test -race ./... -count=1"); j < 0 || j > i {
+	if j := strings.LastIndex(script, "go test -race -timeout 30m ./... -count=1"); j < 0 || j > i {
 		t.Errorf("the hermetic race leg must run before the summary (leg at %d, summary at %d)", j, i)
 	}
 	// One esac after the summary, and it ends the file: a later case statement
