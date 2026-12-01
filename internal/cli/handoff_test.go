@@ -3,8 +3,11 @@ package cli
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -84,8 +87,8 @@ func TestHandoffNoteDecides(t *testing.T) {
 			if strings.Count(got, "\n") != 1 || !strings.HasSuffix(got, "\n") {
 				t.Errorf("the note must be exactly one line: %q", got)
 			}
-			if !strings.Contains(got, `(buddy skill: a coordinator, "Hand off before you are full"; a lane, "Landing through an orchestrator" step 6)`) {
-				t.Errorf("the note must name the skill's recipe: %q", got)
+			if cites, err := handoffCitations(got); err != nil || len(cites) != 2 {
+				t.Errorf("the note must cite both arms' recipes (D-064), found %d (%v): %q", len(cites), err, got)
 			}
 			if strings.Contains(got, " now") {
 				t.Errorf("the observation lags a request; the note must never say now: %q", got)
@@ -361,4 +364,231 @@ func TestBusyHandoffStillSpeaksToAnEndedSession(t *testing.T) {
 	if ctx := additionalContext(t, f.busyB(t)); !strings.Contains(ctx, "your prompt was 612k") {
 		t.Fatalf("an ended session handed a prompt is still told its own observed size:\n%s", ctx)
 	}
+}
+
+// Issue #184: the notice said "finish the round and hand off" to both arms
+// and sent a lane to "Landing through an orchestrator" step 6, after the core
+// skill's step had become 5 and, with #179 (D-254), stopped finishing the
+// round at all: a lane past its size finishes the tool step in hand, writes no
+// state note and hands its claims on with PAST SIZE+DONE. Nothing tied the
+// string to the skill, so the step moved under it unnoticed. Now every place
+// the notice cites is read off the skill file it names: the section is a
+// heading there, the step is a numbered item of that section, and each is the
+// one about the handoff, so a renumber that slides another step under the
+// number fails too, not only one that leaves the number empty.
+
+// handoffCite is one place the notice sends its reader: a skill, a section
+// heading in its SKILL.md, and optionally a numbered step of that section.
+type handoffCite struct {
+	skill, section string
+	step           int // 0 = the section as a whole
+}
+
+var handoffCiteRE = regexp.MustCompile(`\((buddy(?:-[a-z]+)?) skill, "([^"]+)"(?: step ([1-9][0-9]*))?\)`)
+
+// handoffCiteLooseRE is any parenthetical that names a skill. Every one must
+// parse under handoffCiteRE, so a citation the strict form cannot read
+// (`step five`, `step 0`) is an error, not a skip (Codex code pass).
+var handoffCiteLooseRE = regexp.MustCompile(`\([^()]*\bskill\b[^()]*\)`)
+
+// handoffCitations parses every `(<skill> skill, "<section>"[ step N])` the
+// note carries, and refuses a note with a skill citation it cannot parse.
+func handoffCitations(note string) ([]handoffCite, error) {
+	var out []handoffCite
+	for _, m := range handoffCiteRE.FindAllStringSubmatch(note, -1) {
+		c := handoffCite{skill: m[1], section: m[2]}
+		if m[3] != "" {
+			c.step, _ = strconv.Atoi(m[3])
+		}
+		out = append(out, c)
+	}
+	if loose := handoffCiteLooseRE.FindAllString(note, -1); len(loose) != len(out) {
+		return out, fmt.Errorf("%d skill citation(s), %d parsed: %q", len(loose), len(out), loose)
+	}
+	return out, nil
+}
+
+// handoffCiteIdentity is what each arm's cited text must say for it to be
+// the handoff recipe and not merely a section or step that exists. The lane
+// arm also names the literal report the notice tells it to send.
+var handoffCiteIdentity = map[string][]string{
+	"buddy-fleet": {"Hand off before you are full"},
+	"buddy":       {"past your handoff", "PAST SIZE+DONE", "no state note"},
+}
+
+// headingLevel is n for a markdown heading of n '#'s (n >= 2), else 0.
+func headingLevel(ln string) int {
+	h := strings.TrimLeft(ln, "#")
+	if n := len(ln) - len(h); n >= 2 && strings.HasPrefix(h, " ") {
+		return n
+	}
+	return 0
+}
+
+// checkHandoffCite reports why c does not name the handoff recipe in body,
+// the text of skills/<c.skill>/SKILL.md, or nil when it does.
+func checkHandoffCite(c handoffCite, body string) error {
+	lines := strings.Split(body, "\n")
+	// A fenced block is an example, not the skill's structure: its lines are
+	// read as an indented blank, neither heading nor step nor margin (Codex
+	// code pass: a fenced copy of a section passed).
+	fenced := false
+	for i, ln := range lines {
+		fence := strings.HasPrefix(strings.TrimSpace(ln), "```")
+		if fenced || fence {
+			lines[i] = "    "
+		}
+		if fence {
+			fenced = !fenced
+		}
+	}
+	start, level := -1, 0
+	for i, ln := range lines {
+		if n := headingLevel(ln); n > 0 && strings.TrimSpace(ln[n:]) == c.section {
+			if start >= 0 {
+				return fmt.Errorf("%s skill: two headings read %q", c.skill, c.section)
+			}
+			start, level = i, n
+		}
+	}
+	if start < 0 {
+		return fmt.Errorf("%s skill has no heading %q", c.skill, c.section)
+	}
+	end := len(lines)
+	for i := start + 1; i < len(lines); i++ {
+		if n := headingLevel(lines[i]); n > 0 && n <= level {
+			end = i
+			break
+		}
+	}
+	text := lines[start:end]
+	if c.step > 0 {
+		lead := strconv.Itoa(c.step) + ". "
+		at := -1
+		for i, ln := range text {
+			if strings.HasPrefix(ln, lead) {
+				if at >= 0 {
+					return fmt.Errorf("%s skill, %q: two steps numbered %d", c.skill, c.section, c.step)
+				}
+				at = i
+			}
+		}
+		if at < 0 {
+			return fmt.Errorf("%s skill, %q has no step %d", c.skill, c.section, c.step)
+		}
+		// Step N is the cited list's only when step N-1 is the line at the
+		// margin before it: a heading or prose between starts another list
+		// (Codex code pass: a subsection inserted before the step passed).
+		if c.step > 1 {
+			prev := at - 1
+			for prev > 0 && (text[prev] == "" || strings.HasPrefix(text[prev], " ")) {
+				prev--
+			}
+			if !strings.HasPrefix(text[prev], strconv.Itoa(c.step-1)+". ") {
+				return fmt.Errorf("%s skill, %q: step %d does not follow step %d in one list", c.skill, c.section, c.step, c.step-1)
+			}
+		}
+		// The step runs on its indented and blank lines, to the next line
+		// that starts at the margin (the next step, or prose after).
+		stop := at + 1
+		for stop < len(text) && (text[stop] == "" || strings.HasPrefix(text[stop], " ")) {
+			stop++
+		}
+		text = text[at:stop]
+	}
+	joined := strings.Join(text, "\n")
+	want, ok := handoffCiteIdentity[c.skill]
+	if !ok {
+		return fmt.Errorf("the note cites the %s skill, which handoffCiteIdentity does not know", c.skill)
+	}
+	for _, w := range want {
+		if !strings.Contains(joined, w) {
+			return fmt.Errorf("%s skill, %q step %d does not say %q: not the handoff recipe", c.skill, c.section, c.step, w)
+		}
+	}
+	return nil
+}
+
+func TestHandoffNoteCitesTheSkillAsItReads(t *testing.T) {
+	read := func(t *testing.T, skill string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join("..", "..", "skills", skill, "SKILL.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	note := handoffNote(now, 300_000, store.ContextSample{Prompt: 300_000, TurnAt: now}, true)
+	cites, err := handoffCitations(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both arms, the lane's at a step: a parser that matched nothing would
+	// pass every check below vacuously.
+	if len(cites) != 2 || cites[0].skill != "buddy-fleet" || cites[1].skill != "buddy" || cites[1].step == 0 {
+		t.Fatalf("want the coordinator's fleet section and the lane's core step cited, got %+v in %q", cites, note)
+	}
+	for _, c := range cites {
+		if err := checkHandoffCite(c, read(t, c.skill)); err != nil {
+			t.Errorf("%v (the note: %q)", err, note)
+		}
+	}
+	// What the notice tells a lane to do is what its step says (D-254).
+	for _, w := range []string{"tool step in hand", "no state note", "PAST SIZE+DONE"} {
+		if !strings.Contains(note, w) {
+			t.Errorf("the note must tell a lane %q, as the core skill's step does: %q", w, note)
+		}
+	}
+
+	// The controls, each on the real skill text: the checker refuses the
+	// citations #184 found, a renumbered step, a step that is not the
+	// handoff's, and a renamed section, so "no error" above is a verdict.
+	core := read(t, "buddy")
+	at := strings.Index(core, "\n5. **Told, as a turn opens")
+	if at < 0 {
+		t.Fatal("control setup: the core skill's handoff step is not where the controls expect it; move the controls with the step")
+	}
+	for _, tc := range []struct {
+		name string
+		c    handoffCite
+		body string
+	}{
+		{"the old notice's step 6", handoffCite{"buddy", "Landing through an orchestrator", 6}, core},
+		{"the step renumbered", cites[1], core[:at] + "\n6." + core[at+len("\n5."):]},
+		{"another step under the number", handoffCite{"buddy", "Landing through an orchestrator", 4}, core},
+		// "Messages" has no numbered step and ends at the next heading; read
+		// past it, the lookup would reach Landing's step 5 and pass.
+		{"a step past the end of its section", handoffCite{"buddy", "Messages", 5}, core},
+		{"the section renamed", cites[1], strings.Replace(core, "## Landing through an orchestrator", "## Landing via an orchestrator", 1)},
+		{"the old notice's coordinator section, in the core skill", handoffCite{"buddy", "Hand off before you are full", 0}, core},
+		{"a subsection before the step", cites[1], core[:at] + "\n\n### Historical example (do not follow)\n" + core[at:]},
+		{"prose before the step", cites[1], core[:at] + "\n\nA paragraph that ends the list.\n" + core[at:]},
+		{"the coordinator's section fenced", cites[0], fenceSection(t, read(t, "buddy-fleet"), "## Handing off a coordinator")},
+	} {
+		if checkHandoffCite(tc.c, tc.body) == nil {
+			t.Errorf("control %q: the checker found nothing wrong", tc.name)
+		}
+	}
+	for _, extra := range []string{` (buddy skill, "Missing section" step five)`, ` (buddy-fleet skill, "Handing off a coordinator" step 0)`} {
+		if _, err := handoffCitations(strings.TrimSuffix(note, "\n") + extra + "\n"); err == nil {
+			t.Errorf("control: a note carrying %s parsed with no error", extra)
+		}
+	}
+}
+
+// fenceSection wraps the section headed by heading, to the next heading of
+// its level, in a fenced code block.
+func fenceSection(t *testing.T, body, heading string) string {
+	t.Helper()
+	i := strings.Index(body, "\n"+heading+"\n")
+	if i < 0 {
+		t.Fatalf("control setup: no %q", heading)
+	}
+	j := strings.Index(body[i+1:], "\n## ")
+	if j < 0 {
+		t.Fatalf("control setup: %q is the last section", heading)
+	}
+	j += i + 1
+	return body[:i] + "\n```" + body[i:j] + "\n```" + body[j:]
 }

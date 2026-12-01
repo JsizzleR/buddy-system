@@ -56,15 +56,22 @@ const EnvHandoffAt = "BUDDY_HANDOFF_AT"
 // no slug (D-030), names no role, and schedules nothing: what to do about it
 // is the skill's recipe, which the line only points at. It names BOTH arms
 // (D-064): once the size is declared fleet-wide in settings, a lane hears it
-// too, and a lane must not open its own successor (D-056) — it finishes its
-// item and reports to its orchestrator.
+// too, and a lane must not open its own successor (D-056). Since D-254 the two
+// arms differ in more than who opens the successor: a coordinator still
+// finishes its round and writes its handoff file, while a lane finishes only
+// the tool step in hand, writes no state note, and hands its claims to its
+// coordinator in the one PAST SIZE+DONE report. The line said "finish the
+// round" for both and cited a lane step that had moved (6, then 5; #184), so
+// each place it cites is now pinned to the skill text by
+// TestHandoffNoteCitesTheSkillAsItReads: moving a step fails the tier.
 func handoffNote(now time.Time, at int64, c store.ContextSample, observed bool) string {
 	if at <= 0 || !observed || c.Prompt < at {
 		return ""
 	}
 	return fmt.Sprintf("BUDDY: your prompt was %s at your last observed request (turn %s ago), "+
-		"at or past the %s you hand off at (%s) — finish the round and hand off "+
-		"(buddy skill: a coordinator, \"Hand off before you are full\"; a lane, \"Landing through an orchestrator\" step 6)\n",
+		"at or past the %s you hand off at (%s) — a coordinator finishes its round and hands off "+
+		"(buddy-fleet skill, \"Handing off a coordinator\"); a lane finishes the tool step in hand, writes no state note "+
+		"and hands its claims on with PAST SIZE+DONE (buddy skill, \"Landing through an orchestrator\" step 5)\n",
 		tokens(c.Prompt), age(now, c.TurnAt), tokens(at), EnvHandoffAt)
 }
 

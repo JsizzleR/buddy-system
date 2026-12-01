@@ -1576,18 +1576,18 @@ The annotations after the id are what an orchestrator picks on:
   2026-09-29, a settings `env` entry reaches the `UserPromptSubmit` hook's
   environment. `install.sh` reports whether it is set there (D-064).
 
-  With the `busy` hook wired, a prompt that opens one of its turns then
-  carries one line when its last observed prompt reaches the size, and again
-  at each further 25k past it (D-096: it used to repeat on every turn, 442
-  times in 87 sessions on one fleet), on a turn of any kind:
+  With the `busy` hook wired, a prompt opening a turn of any kind carries one
+  line when its last observed prompt reaches the size, and again at each
+  further 25k past it (D-096):
   `BUDDY: your prompt was 507k at your last observed request (turn 3m ago), at
-  or past the 500k you hand off at (BUDDY_HANDOFF_AT) — finish the round and
-  hand off (buddy skill: a coordinator, "Hand off before you are full"; a lane,
-  "Landing through an orchestrator" step 6)`. It
-  says "last observed" because the number lags one request. Unset, unparseable
-  or under, and `busy` prints exactly what it did before. It never rides
-  `beat`, and it refuses nothing. When compaction is enough, the harness's own
-  `--autocompact <size>` is the tool instead.
+  or past the 500k you hand off at (BUDDY_HANDOFF_AT) — a coordinator finishes
+  its round and hands off (buddy-fleet skill, "Handing off a coordinator"); a
+  lane finishes the tool step in hand, writes no state note and hands its claims
+  on with PAST SIZE+DONE (buddy skill, "Landing through an orchestrator" step
+  5)` (D-254). It says "last observed" because the number lags one
+  request. Unset, unparseable or under, it says nothing. It never rides
+  `beat`, and it refuses nothing. When compaction is enough, the harness's
+  own `--autocompact <size>` is the tool instead.
 
   `buddy claim` prints the same line after its result when the claimer, at or
   past its declared size, takes a NEW item (D-224): a slug it did not hold,
