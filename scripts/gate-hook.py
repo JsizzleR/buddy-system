@@ -524,12 +524,23 @@ def selects_browser(m):
 
 
 def beat_matchers(hooks, ev):
-    # An entry that is not an object, or a command that is not a string, is
-    # skipped: one such entry made the whole reading print nothing (panel).
-    for e in hooks.get(ev) or []:
-        if not isinstance(e, dict):
+    # An entry that is not an object, a "hooks" that is not a list, or a
+    # command that is not a string, is skipped: one such entry made the whole
+    # reading print nothing (panel; #188: {"hooks": 5} beside a wired
+    # PostToolUseFailure beat raised TypeError and lost the browser line). An
+    # event that is present but not a list is not judged: one matcher None,
+    # every tool, so it counts as wired, as an unreadable regex does. Raised,
+    # "PostToolUseFailure": 5 lost the line a PreToolUse beat earned (Codex
+    # code pass, pre-existing); read as empty, "PreToolUse": 1 drew a browser
+    # line about an event it cannot read (QA-16a's unreadable-event row).
+    v = hooks.get(ev)
+    if v is not None and not isinstance(v, list):
+        yield None
+        return
+    for e in v or []:
+        if not isinstance(e, dict) or not isinstance(e.get("hooks"), list):
             continue
-        cmds = [h["command"] for h in e.get("hooks") or [] if isinstance(h, dict) and isinstance(h.get("command"), str)]
+        cmds = [h["command"] for h in e["hooks"] if isinstance(h, dict) and isinstance(h.get("command"), str)]
         if any(re.search(r'buddy\\?"? beat', c) for c in cmds):
             yield e.get("matcher")
 
@@ -622,12 +633,25 @@ def browser_report(settings):
     caught = UNREADABLE + (OverflowError,)
     try:
         hooks = settings.get("hooks") or {}
-        post, skips, late = [], [], []
+        post, skips, late, odd = [], [], [], []
+        beat = re.compile(r'buddy\\?"?\s+beat')
+        # #188: an entry whose "hooks" is not a list is never iterated:
+        # {"hooks": 5} raised TypeError into the catch below and lost the line
+        # for a beat beside it. One that holds a beat itself (a lone hook
+        # object, or a bare command string) is named, its shape the reason,
+        # and read no further: install.sh's grep counts the token wired, and
+        # what the harness makes of such a shape is not measured here, so the
+        # line says so rather than read it as a list of one.
         for e in hooks.get("PostToolUse") or []:
             if not isinstance(e, dict):
                 continue
-            beats = [h for h in e.get("hooks") or [] if isinstance(h, dict) and isinstance(h.get("command"), str)
-                     and re.search(r'buddy\\?"?\s+beat', h["command"])]
+            hv = e.get("hooks")
+            if not isinstance(hv, list):
+                cmd = hv.get("command") if isinstance(hv, dict) else hv
+                if isinstance(cmd, str) and beat.search(cmd):
+                    odd.append('an entry whose "hooks" is %s, not a list' % ("an object" if isinstance(hv, dict) else "a string"))
+                continue
+            beats = [h for h in hv if isinstance(h, dict) and isinstance(h.get("command"), str) and beat.search(h["command"])]
             if not beats:
                 continue
             post.append(e.get("matcher"))
@@ -652,6 +676,9 @@ def browser_report(settings):
         if late:
             why.append("%s: it runs in the background, so mail it marks delivered reaches the model a turn late (D-099)"
                        % "; ".join(late))
+        if odd:
+            # One clause per shape: two object entries said it twice.
+            why.append("%s: whether the harness runs it is not judged" % "; ".join(dict.fromkeys(odd)))
         if why:
             out.append('hooks: PostToolUse buddy beat is custom, not verified: %s; README "Hook wiring" runs it on "*", '
                        'synchronous, no if (#164)' % "; ".join(why))

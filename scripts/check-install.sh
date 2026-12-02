@@ -2072,6 +2072,46 @@ for doc, want, unwanted in (
     r = subprocess.run([sys.executable, "-I", "-B", gh, "browser-report", q], capture_output=True, text=True)
     if r.returncode != 0 or r.stderr or want not in r.stdout or (unwanted and unwanted in r.stdout) or "for Bash, so a failed" not in r.stdout:
         bad.append("#164 browser-report on %s: rc=%d out=%r err=%r" % (json.dumps(doc)[:120], r.returncode, r.stdout[:300], r.stderr[-200:]))
+# #188: an entry whose "hooks" is not a list ({"hooks": 5}), before or after
+# the beat's entry, is skipped and the line the beat earns is kept: iterated,
+# it raised TypeError into the line's catch and lost it. Each row's want is a
+# line the row's beats earn and the bare row (no sibling) is the positive
+# control, so a silent report never passes. A synchronous "*" beat beside the
+# sibling earns no custom line (the negative row's control: a sibling is not
+# itself read as custom). The same sibling on PostToolUseFailure lost the
+# browser line (Bash-only failure beat, no PreToolUse beat) and, before a
+# non-Bash failure beat, the failure-beat line (beat_matchers). A beat in an
+# entry whose "hooks" is an object or a string is named, its shape the reason.
+# fail-scalar (the Codex code pass, pre-existing): an event that is not a list
+# lost the browser line a Bash-only PreToolUse beat earned; it is not judged
+# (counted wired, so neither it nor the failure beat is named), and the
+# PreToolUse half is.
+ab = {"type": "command", "command": '"$HOME/bin/buddy" beat', "async": True}
+sb = {"type": "command", "command": '"$HOME/bin/buddy" beat'}
+sib = {"hooks": 5}
+CUSTOM, BROWSER, FAILED = "PostToolUse buddy beat is custom, not verified: ", "no buddy beat on PreToolUse", "for Bash, so a failed"
+for name, doc, want, unwanted in (
+        ("control", {"PostToolUse": [{"matcher": "*", "hooks": [ab]}]}, [CUSTOM + "async true"], []),
+        ("after", {"PostToolUse": [{"matcher": "*", "hooks": [ab]}, sib]}, [CUSTOM + "async true", BROWSER, FAILED], []),
+        ("before", {"PostToolUse": [sib, {"matcher": "*", "hooks": [ab]}]}, [CUSTOM + "async true", BROWSER, FAILED], []),
+        ("sync", {"PostToolUse": [{"matcher": "*", "hooks": [sb]}, sib]}, [BROWSER, FAILED], [CUSTOM]),
+        ("fail-after", {"PostToolUse": [{"matcher": "*", "hooks": [sb]}],
+                        "PostToolUseFailure": [{"matcher": "Bash", "hooks": [sb]}, sib]}, [BROWSER], [CUSTOM, FAILED]),
+        ("fail-before", {"PostToolUse": [{"matcher": "*", "hooks": [sb]}],
+                         "PostToolUseFailure": [sib, {"matcher": "Bash", "hooks": [sb]}]}, [BROWSER], [CUSTOM, FAILED]),
+        ("fail-other", {"PostToolUse": [{"matcher": "*", "hooks": [sb]}],
+                        "PostToolUseFailure": [sib, {"matcher": "Edit", "hooks": [sb]}]}, [BROWSER, FAILED], [CUSTOM]),
+        ("fail-scalar", {"PostToolUse": [{"matcher": "*", "hooks": [sb]}], "PreToolUse": [{"matcher": "Bash", "hooks": [sb]}],
+                         "PostToolUseFailure": 5}, ["no buddy beat on PreToolUse for browser tools"], [CUSTOM, FAILED]),
+        ("object", {"PostToolUse": [{"matcher": "*", "hooks": ab}]},
+         [CUSTOM + 'an entry whose "hooks" is an object, not a list: whether the harness runs it is not judged'], []),
+        ("string", {"PostToolUse": [{"matcher": "*", "hooks": "buddy beat"}]},
+         [CUSTOM + 'an entry whose "hooks" is a string, not a list: whether the harness runs it is not judged'], [])):
+    open(q, "w").write(json.dumps({"hooks": doc}))
+    r = subprocess.run([sys.executable, "-I", "-B", gh, "browser-report", q], capture_output=True, text=True)
+    if (r.returncode != 0 or r.stderr or r.stdout.count(CUSTOM) > 1 or any(x not in r.stdout for x in want)
+            or any(x in r.stdout for x in unwanted)):
+        bad.append("#188 browser-report %s: rc=%d out=%r err=%r" % (name, r.returncode, r.stdout[:400], r.stderr[-200:]))
 # The report's snapshot must be the file's bytes now, absent included.
 d = os.path.join(w, "moved")
 os.mkdir(d)
