@@ -56,11 +56,15 @@ func TestAGoneHolderIsNamedForByeAndThatFreesIt(t *testing.T) {
 		return v
 	}
 	const bye = "buddy bye sess-a"
+	const resume = "but first, it may be a background lane: if claude agents lists it, claude attach <the first 8 hex of its id> may resume it, claims held"
 	noBye := func(phase string, v map[string]string) {
 		t.Helper()
 		for name, out := range v {
 			if strings.Contains(out, "buddy bye") {
 				t.Fatalf("%s, %s: a holder whose process runs is never named for bye:\n%s", phase, name, out)
+			}
+			if strings.Contains(out, "claude attach") {
+				t.Fatalf("%s, %s: a holder whose process runs is not a stopped lane to resume:\n%s", phase, name, out)
 			}
 		}
 	}
@@ -81,6 +85,11 @@ func TestAGoneHolderIsNamedForByeAndThatFreesIt(t *testing.T) {
 	for _, name := range []string{"gate", "refusal", "dry run", "whose", "who", "commit gate"} {
 		if !strings.Contains(v[name], bye) || !strings.Contains(v[name], "buddy sweep") {
 			t.Fatalf("GONE, %s: want %q and then a sweep in:\n%s", name, bye, v[name])
+		}
+		// D-261 R2(a): the resumable clause rides every GONE view, BEFORE
+		// the bye is acted on ("but first"), whatever the row's pane.
+		if !strings.Contains(v[name], resume) {
+			t.Fatalf("GONE, %s: want the resumable-lane clause %q in:\n%s", name, resume, v[name])
 		}
 		if strings.Contains(v[name], "--force") {
 			t.Fatalf("GONE, %s: the remedy needs no --force, and naming it would teach the form that ends a live session:\n%s", name, v[name])
@@ -104,12 +113,40 @@ func TestAGoneHolderIsNamedForByeAndThatFreesIt(t *testing.T) {
 // a flag (`buddy bye --help` prints the usage and ends nothing). The plain id
 // is the positive control that the command form is still written.
 func TestByeRemedyWritesACommandOnlyWhenItPastesBack(t *testing.T) {
-	if got := byeRemedy("sess-a"); got != "buddy bye sess-a, then a plain buddy sweep" {
+	if got := byeRemedy("sess-a"); !strings.HasPrefix(got, "buddy bye sess-a, then a plain buddy sweep; but first,") {
 		t.Fatalf("control: a plain id is written as the command: %q", got)
 	}
 	for _, id := range []string{"--help", "-x", "a\nb", ""} {
 		if got := byeRemedy(id); !strings.Contains(got, "<the holder's id>") {
 			t.Fatalf("id %q must be named, not written as a command: %q", id, got)
+		}
+	}
+}
+
+// The resume byeRemedy names (D-261 R2(a)) writes `claude attach <8hex>` only
+// from eight lowercase hex characters, the short id `claude --bg` prints: a
+// Claude session id is the control, and every other shape is named, so nothing
+// but [0-9a-f] from the id reaches the line beside the bye (invariant 9).
+func TestByeRemedyNamesTheResumeBeforeTheBye(t *testing.T) {
+	for _, c := range []struct{ id, attach string }{
+		{"861bb621-0c5e-4f7a-9d1b-2b3c4d5e6f70", "claude attach 861bb621 "},
+		{"deadbeef", "claude attach deadbeef "},
+		{"deadbeef\nfake row", "claude attach deadbeef "},
+		{"861BB621-0c5e-4f7a-9d1b-2b3c4d5e6f70", "claude attach <the first 8 hex of its id> "},
+		{"861bb62", "claude attach <the first 8 hex of its id> "},
+		{"861bb62;-rf", "claude attach <the first 8 hex of its id> "},
+		{"sess-a", "claude attach <the first 8 hex of its id> "},
+		{"", "claude attach <the first 8 hex of its id> "},
+	} {
+		got := byeRemedy(c.id)
+		if !strings.Contains(got, c.attach) || !strings.Contains(got, "if claude agents lists it") {
+			t.Errorf("byeRemedy(%q): want %q in %q", c.id, c.attach, got)
+		}
+		if strings.ContainsAny(got, "\n\r") {
+			t.Errorf("byeRemedy(%q) spans lines: %q", c.id, got)
+		}
+		if i, j := strings.Index(got, "but first"), strings.Index(got, "claude attach"); i < 0 || j < i {
+			t.Errorf("byeRemedy(%q): the resume must be said as the step before the bye: %q", c.id, got)
 		}
 	}
 }

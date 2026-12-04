@@ -863,7 +863,8 @@ saying so, by the operator: a holder whose every registered process is `GONE`
 runs, and then `buddy sweep`; any other with `buddy release <slug> --session
 <id>`, or `buddy sweep --force` once it has been silent 24h. The refusal, `who`,
 `whose`, the gate's deny and the commit gate name the bye on the GONE arm only,
-and one more state: a holder whose session row is MISSING (only a hand-edited
+first saying the holder may be a `--bg` lane an idle hour stopped, resumable
+with `claude attach <8hex>` if `claude agents` lists it (D-261), and one more state: a holder whose session row is MISSING (only a hand-edited
 ledger gets there) still refuses at every door, is shown as MISSING, and is
 freed only by `buddy hello --session <id> </dev/null`, then `buddy bye <id>`,
 then a plain `buddy sweep`, the recipe each of them prints (D-211); a `bye`

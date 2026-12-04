@@ -151,7 +151,9 @@ func TestEveryViewAsksTheHolderWhenTheHolderIsLive(t *testing.T) {
 		}
 	}
 	for name, out := range v {
-		if strings.Contains(out, "STALE") || strings.Contains(out, "SILENT") || strings.Contains(out, "ask the operator") {
+		// "claude attach" too (D-261 R2(a), Codex code pass): this is the armed
+		// live arm, where a note IS printed, so its absence here is not "no note".
+		if strings.Contains(out, "STALE") || strings.Contains(out, "SILENT") || strings.Contains(out, "ask the operator") || strings.Contains(out, "claude attach") {
 			t.Fatalf("%s blames a live holder:\n%s", name, out)
 		}
 	}
@@ -162,7 +164,7 @@ func TestEveryViewAsksTheHolderWhenTheHolderIsLive(t *testing.T) {
 		"refusal":     "STALE: claim unrenewed 31m, holder's harness process GONE, last seen 0s ago; it still refuses, so ask the operator",
 		"dry run":     "STALE: claim unrenewed 31m, holder's harness process GONE",
 		"ls":          "open STALE",
-		"whose":       "STALE (claim unrenewed 31m, holder's harness process GONE, last seen 0s ago; still refuses — ask the operator: buddy bye sess-a, then a plain buddy sweep)",
+		"whose":       "STALE (claim unrenewed 31m, holder's harness process GONE, last seen 0s ago; still refuses — ask the operator: buddy bye sess-a, then a plain buddy sweep; but first, it may be a background lane: if claude agents lists it, claude attach <the first 8 hex of its id> may resume it, claims held)",
 		"status":      "STALE (claim unrenewed 31m, holder's harness process GONE",
 		"hello":       "[STALE: holder's harness process GONE, last seen 0s ago]",
 		"commit gate": "live but its harness process is GONE",

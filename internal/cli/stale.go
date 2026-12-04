@@ -39,6 +39,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/JsizzleR/buddy-system/internal/fence"
@@ -206,6 +207,16 @@ func (s staleness) holderPhrase(now time.Time) string {
 // when it starts with "-": shell quoting does not stop `bye` reading
 // it as a flag, and an id `--help` printed `buddy bye --help`, which shows the
 // usage and ends nothing (Codex code pass).
+//
+// RESUMABLE FIRST (D-261 R2(a)). GONE is not always a crash: a `claude --bg`
+// lane idle 60 minutes is stopped with no SessionEnd, its row live, its pid
+// GONE and its claims held, and `claude attach <8hex>` resumed one with its
+// claims as they were (D-261, once). A bye there ends a lane the operator
+// could have brought back, so the words say so before the bye. Generic: every
+// GONE holder gets the clause, a row with no pane included and not singled
+// out (keying it on the pane was NOT RULED). Words only, and no read: the
+// gate's deny prints this, inside its 100 ms budget (invariant 11 stands;
+// nothing here ends or frees anything).
 func byeRemedy(session string) string {
 	bye := "buddy bye <the holder's id> (it cannot be pasted back as printed)"
 	// pasteID (D-201) is this rule and stricter: an admitted id is never
@@ -213,7 +224,20 @@ func byeRemedy(session string) string {
 	if p, ok := pasteID(session); ok {
 		bye = "buddy bye " + p
 	}
-	return bye + ", then a plain buddy sweep"
+	return bye + ", then a plain buddy sweep; but first, it may be a background lane: if claude agents lists it, " +
+		attachCmd(session) + " may resume it, claims held"
+}
+
+// attachCmd is the resume `byeRemedy` names. The argument is the id's first
+// eight characters (the `<8hex>` `claude --bg` prints, its session id's
+// prefix: D-056, D-261's probe 861bb621), written only when all eight are
+// lowercase hex, so nothing a peer wrote reaches the line but [0-9a-f]
+// (invariant 9 needs no fence for it); any other id is named, not written.
+func attachCmd(session string) string {
+	if len(session) >= 8 && strings.Trim(session[:8], "0123456789abcdef") == "" {
+		return "claude attach " + session[:8]
+	}
+	return "claude attach <the first 8 hex of its id>"
 }
 
 // missingRemedy names what frees a claim whose holder has no session row
