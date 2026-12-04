@@ -1530,12 +1530,12 @@ The annotations after the id are what an orchestrator picks on:
   its row names the lane itself, the pid `claude agents --json` shows, and not
   the shared `claude daemon` above it, which outlives every lane (D-058).
 - `pane tmux:%3` — the terminal the harness inherited its environment
-  from (`TMUX_PANE`, or `HERDR_PANE_ID` for the herdr multiplexer, which wins
-  when both are set), reported at registration: which
+  from (`TMUX_PANE`, or herdr's `HERDR_PANE_ID`, which wins when both are
+  set), read at registration: which
   window on the operator's screen this row is. Buddy never acts on it. A
-  `claude --bg` lane has none: it runs in the claude daemon's environment,
-  whose pane is whoever started the daemon (measured: the launcher's), so its
-  row shows no pane rather than a wrong one (D-058).
+  `claude --bg` lane has none: its environment is that of whichever
+  `claude --bg` or `claude attach` started the claude daemon, any terminal's,
+  so its retitled row records none rather than a wrong one (D-058, D-261).
 - `claude-opus-5/xhigh prompt 90k turn 4s` — what the session is running and
   how much context it was last seen carrying. The model and the effort are read
   from the same record as the counts and printed only when it recorded them:
@@ -2252,9 +2252,9 @@ and network volumes (SQLite under a tool that copies a live database is not
 measured).
 
 **How a session finds it.** `BUDDY_FLEET=<name>` in the session's
-environment, set at launch (a herdr tab's `--env`; `claude --bg` carries no
-variable). Discovery from the filesystem runs first, exactly as before. Only
-when it finds no ledger (provably not a repository, or a repository never
+environment, set at launch (a herdr tab's `--env`; a `claude --bg` lane has
+that of whichever command started the claude daemon, D-261). Discovery from
+the filesystem runs first. Only when it finds no ledger (provably not a repository, or a repository never
 `buddy init`ed) does the variable choose the ledger of the five lifecycle
 hooks and the typed verbs below. Beside a home ledger the lifecycle hooks
 keep the session on the fleet too (stage 2, below), the typed verbs act in
