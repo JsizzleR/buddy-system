@@ -242,9 +242,9 @@ directory at or above the path holds one (#147).
 
 **Shell-routed patches are refused, not checked.** Codex also applies
 `apply_patch <<'EOF' … EOF`, `applypatch`, and `cd <dir> && apply_patch …` from
-its SHELL tool, in-process, while the hook reports `tool_name: "Bash"`. The
-hook payload omits that command's working directory, so the gate cannot place
-the patch's paths. Wherever a ledger governs the call, it refuses a shell
+its SHELL tool, in-process, while the hook reports `tool_name: "Bash"`. A
+patch path judged in the wrong directory is a wrong verdict, so the gate judges
+only the tool's paths. Wherever a ledger governs the call, it refuses a shell
 command that runs `apply_patch`/`applypatch`, or (for a Codex call only) that it
 cannot rule out, and says to use the tool. A Claude Code Bash call has neither
 the in-process engine nor the tool, so there only the literal word at a command
@@ -298,7 +298,8 @@ functions defined outside the command, programs that run text in another
 language (`awk` `system()`, `sed e`, `python -c`, make recipes, git aliases and
 config), command names read from stdin (`xargs` with no command), `CDPATH`,
 `OLDPWD`, the `pushd` stack, `~user`, a persistent `exec <<…` redirection
-that a later statement's shell reads, and a workdir passed outside the command.
+a later statement's shell reads, and a workdir passed outside the command that
+the hook's `cwd` does not name.
 Other shell side effects and specialized tool paths keep that same boundary.
 
 **gh stack's rewriting subcommands need the gh-stack slot (D-108).** A Bash

@@ -41,10 +41,13 @@ import (
 // apply_patch alias on the shell's PATH, so the word in any command position
 // reaches the engine, not just the forms it intercepts.
 //
-// The gate does NOT parse such a patch and adjudicate its paths: exec_command's
-// workdir is not in the hook payload, so a relative path cannot be placed, and a
-// wrong placement is a wrong verdict. It refuses instead, wherever a ledger
-// governs, and says to use the tool.
+// The gate does NOT parse such a patch and adjudicate its paths: a relative
+// path judged in the wrong directory is a wrong verdict, and the apply_patch
+// tool's paths are what the gate checks. It refuses instead, wherever a ledger
+// governs, and says to use the tool. D-073 gave a missing workdir in the hook
+// payload as the reason; D-259 measured Codex 0.172.0 and the operator kept the
+// refusal on the reason above, so neither this nor the deny text says anything
+// about what the payload carries.
 //
 // Parse only command structure, never execute or expand it. A regular
 // expression confused quoted search patterns with commands and missed a real
@@ -93,7 +96,7 @@ import (
 // programs that run text in another language (awk system(), sed e, python -c,
 // make recipes, git aliases and config); command names read from stdin (xargs
 // with no command); CDPATH, OLDPWD and the pushd stack; `~user`; and a workdir
-// passed outside the command.
+// passed outside the command that the hook's cwd does not name.
 func shellPatchCommand(h hookInput) bool { return shellPatchRoute(h).refuses() }
 
 // shellRoute is the recognizer's verdict on one shell command.
@@ -1744,9 +1747,9 @@ func shellPatchReason(h hookInput, r shellRoute) string {
 		return fmt.Sprintf("buddy gate: this %s command runs apply_patch (or applypatch) as a command. Under Codex that word is an in-process patch engine whose paths the gate cannot place, so buddy refuses it at a command position under every harness (D-073, D-087); refusing.", fencedTool(h))
 	}
 	if !r.found && r.uncertain != "" {
-		return fmt.Sprintf("buddy gate: this %s command cannot rule out apply_patch through the shell: %s. Codex can apply a patch in-process from its shell, and the hook payload omits the command's working directory, so the gate cannot place such a patch against the claims. Write the command so its script is literal text the gate can read, or use the apply_patch tool, which the gate checks path by path; refusing.", fencedTool(h), fence.Line(r.uncertain, 256))
+		return fmt.Sprintf("buddy gate: this %s command cannot rule out apply_patch through the shell: %s. Codex can apply a patch in-process from its shell, and a patch path judged in the wrong directory is a wrong verdict, so the gate does not judge such a patch against the claims. Write the command so its script is literal text the gate can read, or use the apply_patch tool, which the gate checks path by path; refusing.", fencedTool(h), fence.Line(r.uncertain, 256))
 	}
-	return fmt.Sprintf("buddy gate: this %s command invokes, or cannot safely rule out, apply_patch through the shell. Codex can apply it in-process, but the hook payload omits the command's working directory, so the gate cannot place the patched paths against the claims. Use the apply_patch tool, which the gate checks path by path; refusing.", fencedTool(h))
+	return fmt.Sprintf("buddy gate: this %s command invokes, or cannot safely rule out, apply_patch through the shell. Codex can apply it in-process, and a patched path judged in the wrong directory is a wrong verdict, so the gate does not judge a shell-routed patch's paths against the claims. Use the apply_patch tool, which the gate checks path by path; refusing.", fencedTool(h))
 }
 
 // shellPatchContext records possible literal working directories from the
@@ -1822,8 +1825,8 @@ func (c *shellPatchContext) addBase(candidate string) {
 
 // shellPatchDirs checks literal cd/pushd/env/sudo directories inside every
 // script the recognizer reads, as well as literal embedded patch paths. A
-// workdir outside the hook command remains invisible; dynamic values are not
-// expanded. home is the hook's HOME, the first candidate for `~`.
+// workdir passed outside the command that the hook's cwd does not name stays
+// unseen; dynamic values are not expanded. home is the hook's HOME, the first candidate for `~`.
 func shellPatchDirs(h hookInput, home string) ([]string, error) {
 	context, dirs := shellBases(h, home)
 	for _, script := range context.scripts {
