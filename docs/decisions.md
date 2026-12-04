@@ -18497,6 +18497,8 @@ That `cwd` meant the session's directory for a shell call before 0.166.0 is the 
 - index: CLAUDE.md § Decisions, the "Gate recognition" line
 - GIVEN: 74
 
+*Amended by D-266:* the operator ruled as both a Fable 5.2 and a Codex xhigh read recommended: shell-routed patches stay refused, the matcher stays, and the sites that say the payload omits the workdir are reworded (lane wording-259); the brake on a workdir outside the repository is #189.
+
 ## D-260 — Measured, for the operator to rule: a path-scoped rule loaded on a Read or a Write at a matching path, not on a non-matching Read, a Bash `grep` or no tool; after one compaction it came back at the next matching Read; `omitClaudeMd` dropped the user and project CLAUDE.md while the rule still loaded; a Remote Control session on this machine ran its hooks and the gate denied it (#156 step 1, #174 item 6)
 
 2026-12-01 (UTC) · lane loads-156 (Opus 5.5 at high, class research, tier lite) under orc-19. The launches were the operator's: in orc-19's pane at 17:31Z, "open any additional lanes that were waiting on me to be interactive, im available now", for the launches the lane's brief named (#174's ruling had left the Remote Control measurement "a launch, not authorized"). The Remote Control steps were the operator's own, from their device, in this lane's pane. No rule moves here.
@@ -18525,6 +18527,8 @@ That `cwd` meant the session's directory for a shell call before 0.166.0 is the 
 - issue: #156 step 1 (steps 2 to 4 are later items), #174 item 6
 - index: CLAUDE.md "This file" line
 - GIVEN: review-charter.md GIVEN 113 "the always-loaded prose has ceilings" (number added)
+
+*Amended by D-266:* the operator ruled: no path rule file and no `path-scoped` class; an `omitClaudeMd` agent is for side work only, the operator approving each, and none ships; the Remote Control boundary stands.
 
 ## D-261 — Measured, for the operator to rule: `CLAUDE_PID` is the process buddy's walk registers, for an interactive session, a herdr lane and a `--bg` lane; an idle `--bg` lane is stopped after 60 minutes with no SessionEnd, its row left live with its process GONE and its claim held, while a running `wait --block` keeps it from idling at all; a message cannot wake a stopped one, an attach resumes it under a new pid that registers, and a late `bye` is refused; the Stop input lists a running block wait (part of #159, part of #173)
 
@@ -18561,6 +18565,8 @@ That `cwd` meant the session's directory for a shell call before 0.166.0 is the 
 - GIVEN: 29
 - research: `docs/NATIVE-WAKE-NOTE.md` section 6, Question C (as of 2e13ac1)
 - amends: nothing; informs D-025, D-058, D-085, D-242 (Recorded open 4) and D-256 (C)
+
+*Amended by D-266:* the operator ruled: the process-tree walk stays; a GONE holder's advice says a background lane may be resumable; the fleet skill says what stops a `--bg` lane and how the daemon's environment is set; the Stop item is lite and bounded, choosing between `background_tasks` and D-263's own-shell sample; the persisted-retitle schema item is cut.
 
 ## D-262 — The Stop's owed-wait line names the session's own running job first and asks for ONE wait, `msg`'s clause is for a response that ends the turn, and the skills say one wait at a time and nothing armed under work: 93% of the line's holds on non-coordinators fired while the session's own job was about to wake it, a wait replaced or cleared under its running block wakes its session for nothing, and short deadlines are not the cause (overhead-report tables V to V4; issue #185; keeps D-039, D-099, D-242's predicate, D-247's predicate, D-249, D-252)
 
@@ -18830,3 +18836,43 @@ At the 1h write rate instead ($16) the six cost $53.73. The six re-reads used 36
 - issue: #187 (part of)
 - follows: D-264 (its recommendation's two measurements; amends nothing in it)
 - informs: D-111 (the lane default)
+
+## D-266 — The operator's rulings on D-259, D-260 and D-261, as a Fable 5.2 read and a Codex xhigh read recommended them: shell-routed patches stay refused and the Codex matcher stays; no path rule file, no `path-scoped` budget class, an `omitClaudeMd` agent for side work only and none shipped; the process-tree walk stays, a GONE holder's advice names `claude attach`, and the Stop item, the fleet skill's daemon and `--bg` lines are lanes of run r1204a (parts of #160, #156, #174, #159, #173; amends D-259, D-260, D-261; keeps D-122, D-256)
+
+2026-12-04 (UTC) · lane rulings-266 (Sonnet 5.5 at high, class docs, tier lite) under orc-21, run r1204a. The operator, in orc-21's pane at about 02:03Z on 2026-12-04: "rule as both recommend, open the lanes, and push D-265". "Both" is a Fable 5.2 read and a Codex read (gpt-6-astra, xhigh) of each of D-259, D-260 and D-261, each independent first, then one exchange each way: Fable replied to Codex, and Codex replied to Fable's reply. What follows is what both recommended after that exchange, as orc-21's `RULINGS.md` states it (kept with the reads in orc-21's work directory, not in the repository); where they still differed the point is marked NOT RULED and nothing is built for it. The push of D-265 in the same sentence is not this entry's.
+
+**D-259 (#160), the Codex PreToolUse payload.**
+1. Shell-routed patches stay refused. No full-tier path-adjudication item is opened now.
+2. The gate's Codex matcher stays `^(apply_patch|Bash)$`; no alias (`Edit`, `Write`) is named.
+3. A wording item, lane wording-259: every site that says the Codex payload omits the working directory is corrected, worded to assert nothing about the payload (only that a misplaced path is a wrong verdict and the tool's paths are what is checked). The sites, as of 37b9749: `internal/cli/patch.go` lines 44-47, 95-96, 1747 and 1749, `docs/USAGE.md` lines 246 and 301, and the seventh Codex's closing reply names, `internal/cli/patch.go:1825`. No verdict changes.
+4. A separate native investigation and ruling of the brake when a Codex shell call's workdir leaves the repository is filed as #189. It is not a lane of this run: it launches Codex natively, which is the operator's authorization to give.
+5. If a later item ever path-judges, it owes a trusted-route measurement: D-259's turns 2 to 4 ran only under `--dangerously-bypass-hook-trust`.
+
+**D-260 (#156 step 1, #174 item 6), what loads into a session.**
+A. DECLINED: moving "Structured harness adapters" and the daemon and wire gotchas into `paths:`-scoped `.claude/rules` files. At most about 1.6 KB can move; a path rule attaches only after the first tool result on a matching path, so nothing needed before acting can be path-scoped; linked worktrees and Codex readers are unmeasured. Instead, D-122's trimming where useful, done by this lane (below): explanation those CLAUDE.md lines share with their D-entries goes, each rule and D-number stays.
+B. ADOPTED as the rule: an `omitClaudeMd` agent definition is for side work only, never a lane-like or review subagent, and the operator approves each definition on its actual task. None is shipped now (30 of 271 recent Agent calls were side work; a `.claude/agents` file counts whole in every-request). CLAUDE.md's "This file" line carries the rule.
+C. DECLINED: the `path-scoped` class in `check-prose-budget.sh`.
+D. The Remote Control boundary stands as ruled (D-257 item 6). A `--spawn same-dir` measurement only if the operator later intends to start sessions from a device; not now.
+
+**D-261 (#159, #173), `CLAUDE_PID`, `--bg` lanes, the Stop's `background_tasks`.**
+- R1. The process-tree walk stays; registration does not switch to `CLAUDE_PID`. CLAUDE.md's "Identity" line carries the rule.
+- R2. D-256's C stands (a lane that may park past an hour opens in a herdr pane, not `--bg`), with two additions.
+  - (a) Generic resumability advice, lane resume-261: where a GONE holder is reported, at `buddy who` and at the gate's refusal remedy (`internal/cli/stale.go:209-217`; the deny at `internal/cli/cli.go:5710`), the advice says a background lane may be resumable (`claude attach`) before `buddy bye` ends it. It is generic. NOT RULED: a mandatory filter keyed on a row with no pane. Fable proposed it and Codex rejected it; do not build it.
+  - (b) A fleet-skill line on what stops a `--bg` lane, lane daemon-261: an idle of 60 minutes with no turn stops it with no SessionEnd, its row left live, STALE and GONE, its claim held; a running `wait --block` was shown to keep it past 60 minutes, once. The entry's "or a keep-alive cron keeps it from idling" is REJECTED: no measured gap reached 60 minutes (the turns were 43 and 22 minutes apart).
+- R2x. CUT, not deferred: the persisted-retitle / background-session-identity schema item.
+- R3. The Stop item opens as an explicitly lite, bounded item, lane stop-261, on these conditions, which its brief carries. Choose between `background_tasks` and D-263's own-shell sample (D-263 landed after D-261; `owedOf` returns quiet on `WaitArmed` at `internal/cli/idlewait.go:340`, before the sample at :344). Mail waits only (the `--on` wait with `/loop` past 50 minutes is the core skill's own park). A missing or malformed key (`null`, not a list) answers as today, while a valid empty list `[]` is an observation, no task running; the reads are `codex/reply-codex-D-261.out:17` and `D-261.md:63` in orc-21's directory, corrected at about 02:40Z by orc-21, whose first summary said "empty" wrongly. A task's `command` is tested, never printed. The test spelling also matches `buddy fleet wait --for-mail --block`, which the Stop itself recommends (`idlewait.go:436-453`).
+- R4. Daemon guidance first, lane daemon-261: the fleet skill stops saying no launch variable reaches a `--bg` lane (`skills/buddy-fleet/SKILL.md:96-98` and :614). The lane takes the environment of whichever command STARTED the claude daemon (a `--bg` launch or an attach), so the first one is started with a clean list (`env -i` plus what it needs). That list never carries `BUDDY_LABEL`, and the item decides whether it carries `BUDDY_HANDOFF_AT`, the only measured route by which a handoff size reached a `--bg` lane. Every command that can start the daemon is covered, attach included.
+
+**What each lane of r1204a builds** (base 37b9749): wording-259, D-259 item 3; resume-261, R2(a); daemon-261, R2(b) and R4; stop-261, R3; rulings-266, this entry, D-260 A's trim and the index numbers. Nothing is built for D-259 items 1, 2 and 5, D-260 B (no definition is written) and C, D, R1, R2x, or the NOT RULED point. The fleet skill is 45,051 B of its 45,056 B ceiling: a lane pays for its lines by trimming its own subject's text, and a raise is the operator's, asked through orc-21.
+
+**NOT RULED.** The no-pane filter on the GONE-holder advice (R2(a)): the two reads still differed after the exchange. Everything else above was recommended by both.
+
+**D-260 A, the trim.** CLAUDE.md, 34,348 B before and 34,316 after. "Structured harness adapters": 76 B cut, from 652 B (the sentence naming schema 15's additions, which D-070 carries, leaving "the ledger is at schema 20"). The daemon and wire gotchas: 126 B cut (`ISON`'s two literal reply shapes, which D-014 carries in full; the `KeepAlive` race, D-122's "environment facts"; the first-spawn "launch constraint, not the cp-over-Mach-O kill", D-067's finding). Kept because no entry carries them: the ergo limit and the 16 connections, the journal-table restart, `/usr/bin/log show`'s shadow, each rule and each D-number. The charter, 110,352 B before and 110,344 after: GIVEN 60 now says a `--bg` lane takes the environment of the command that STARTED the claude daemon, a `--bg` launch or an attach, where it said any variable set on `claude --bg` was the daemon's (R4's "every place that says so", relayed by orc-21 after daemon-261's skill text landed at cde9ab9); "(pinned by a test)" is cut there, D-058 carries it; GIVEN 113 takes D-266, loses "(never red)" (`report` is D-169's) and words "a new decision adds its number to the GIVEN it belongs to".
+
+**Review.** Lite, class docs. Self-review and one Codex pass, in the commit's receipt.
+
+### Where it lives
+- index: CLAUDE.md § Decisions, the "Gate recognition" line (D-259's ruling; number added), the "Identity" line (D-261's R1; number and rule added) and the "This file" line (D-260's B; number and rule added); net bytes <= 0 on the file
+- GIVEN: review-charter.md GIVEN 113 (number added) and GIVEN 60 (R4's wording); net bytes <= 0
+- issues: #160, #156, #174, #159, #173 (part of each); #189 is the follow-up the ruling files
+- amends: D-259, D-260 and D-261 (each now carries its ruling); keeps D-122 (its trimming), D-256 (C)

@@ -523,14 +523,14 @@ ledger row entered through the CLI (D-006).
 60. **A `claude --bg` lane anchors at its own process, and its row names no pane (D-058,
     #50).** MEASURED (2.1.283): the lane retitles its argv[0] to the single string
     `claude bg-spare` (exec path is the versioned file), so the walk passed it and anchored at
-    the shared `claude daemon`. The lane is the hook's direct parent, and it runs in the
-    DAEMON's environment, so its pane (and any variable set on `claude --bg`, including
-    BUDDY_HANDOFF_AT) is whoever started the daemon's. The walk also matches an argv[0] whose
+    the shared `claude daemon`. The lane is the hook's direct parent, and it takes the
+    environment of the command that STARTED the daemon (a `--bg` launch or an attach), so
+    its pane and any variable, BUDDY_HANDOFF_AT included, are that command's. The walk also matches an argv[0] whose
     first word is exactly `claude`; an exact name still wins, and the walk stops at the first
     match, so an interactive session in its measured shape (the hook's direct parent) anchors
     where it always did. A retitle-only anchor records no pane. A lane live ACROSS the upgrade
-    keeps its daemon registration and pane until the operator's `bye <id> --force` (pinned by a
-    test; accepted, not fixed). Do not propose anchoring at the daemon with a flag, reading
+    keeps its daemon registration and pane until the operator's `bye <id> --force` (accepted,
+    not fixed). Do not propose anchoring at the daemon with a flag, reading
     CLAUDE_JOB_DIR, or a looser (path or prefix) retitle match.
 
 61. **A wake's text names its message and the second it was named (D-059, #51).** MEASURED:
@@ -1030,15 +1030,15 @@ ledger row entered through the CLI (D-006).
     rewording the invariants, a second always-loaded file (it saves nothing), dropping a
     decision's number from the index, one line per decision again, or putting a decision's
     full text back into `CLAUDE.md`.
-    **The always-loaded prose has ceilings (D-116, D-169, D-255, D-260).** `docs/prose-budget.tsv` caps per
+    **The always-loaded prose has ceilings (D-116, D-169, D-255, D-260, D-266).** `docs/prose-budget.tsv` caps per
     text and load class (every-request, per-session, read-first, codex-pass; class totals
     mandatory); `check-prose-budget.sh` enumerates the texts itself and fails the
     hermetic tier over a ceiling, on a text with no line or a line whose text is gone, and
     `check.sh` fails when a `check-*.sh` did not run. The read-first total, `decisions.md`
-    and `USAGE.md` whole are `report` (never red); each `## ` entry has a ceiling
+    and `USAGE.md` whole are `report`; each `## ` entry has a ceiling
     (`path#*`); `report` is refused on bytes a request carries. Only the operator raises a ceiling, dated
-    in its line; four keys only to a `#cap` a new decision entry moves. GIVENs are topical: a new decision amends the GIVEN it belongs to and adds its
-    number, never a GIVEN. Do not propose a warning, tokens instead of
+    in its line; four keys only to a `#cap` a new decision entry moves. GIVENs are topical: a new decision adds its number to the GIVEN it
+    belongs to, never a GIVEN. Do not propose a warning, tokens instead of
     bytes, per-file ceilings without class totals, or a GIVEN per decision.
 
 114. **The roster says `OVER handoff 300k` beside a live row's prompt at or past the READER's
