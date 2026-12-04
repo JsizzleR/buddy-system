@@ -33,8 +33,8 @@ writing one file outside git are refused by nothing. Say so in every brief.
 - **Each lane is a herdr tab with the variable** (Opening lanes), in its own
   plain directory:
   `herdr tab create --workspace <ws> --cwd <dir> --label <label> --env BUDDY_LABEL=<label> --env BUDDY_FLEET=<name> --no-focus`,
-  then `herdr agent start` as usual. `claude --bg` carries no variable, so a lane
-  started that way is in no fleet.
+  then `herdr agent start` as usual. A `claude --bg` lane has only its daemon starter's
+  variables (`resume.md`, background lane), so one started without `BUDDY_FLEET` there is in no fleet.
 - **The brief's first step is `buddy status`.** In a fleet its first line
   starts `LEDGER`, then `fleet <name>: <path>`. Inside a governed repository it
   names that repository's ledger and adds `the hooks also report to fleet

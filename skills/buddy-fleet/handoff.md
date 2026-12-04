@@ -8,8 +8,8 @@ it.
 - **Hand off before you are full.** Launch coordinators, and their successors,
   in a herdr tab with `herdr tab create … --env BUDDY_HANDOFF_AT=<the operator's size>` (or the
   operator sets it for every session in the settings `env` block, which reaches
-  the first orchestrator too), never with `claude --bg`: a background lane runs in the
-  daemon's environment, and the size never reaches it. A
+  the first orchestrator too), never with `claude --bg`: a background lane's size is the
+  one its claude daemon's starter had (`resume.md`, background lane), not its own. A
   prompt that opens a turn tells you once when your last observed prompt
   reaches it, and again at each 25k past it, not every turn (D-096; the
   optional `busy` hook must be wired, and a size must have been observed); your row in `buddy sessions` shows it any time (`prompt 521k`). Then:

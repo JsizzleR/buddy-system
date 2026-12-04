@@ -34,9 +34,8 @@ nobody authorised.
   prints the new tab's `root_pane` id (`BUDDY_LABEL` makes the lane's `hello`
   wear that label, so `buddy msg <label>` reaches it;
   a label is `a-z 0-9 . _ -`, a letter or digit at each end, not another
-  session's id or open slug: one outside that is refused and the lane wears
-  `<repo>/s-<8hex>`, warned in its digest, which is also the name every lane
-  wears without one; `BUDDY_CHAT=off` drops the
+  session's id or open slug, else the lane wears `<repo>/s-<8hex>`, as every
+  lane does without one, warned in its digest; `BUDDY_CHAT=off` drops the
   digest's chat line, for a lane that never reads chat); then start and
   confirm a Claude lane in ONE foreground Bash call (tool timeout 120000),
   `buddy mem admit lane && { <start> ><log> 2>&1; <poll>; buddy who <uuid>; }`:
@@ -64,7 +63,7 @@ nobody authorised.
   `crossSessionInbound`. Without the flag a lane starts in manual mode (D-056), and
   every tool call it makes, each `buddy msg` report included, waits for an
   approval in its pane. `claude --permission-mode auto` gives auto mode only on a
-  model that has it (a model without it still asks for every call; D-114),
+  model that has it (one without it still asks for every call; D-114),
   so launch auto lanes on such a model. For a manual lane the operator can
   pre-allow `Bash(buddy *)`, or answer the first report "don't ask again
   for: buddy msg *": the operator's setting, never the lane's or yours to
@@ -83,22 +82,22 @@ nobody authorised.
   2.3 GB (one cold Go link) per running lane that may start one. The operator's lane cap is a
   ceiling, not a target. After a crash or reboot, read
   `resume.md` beside this file before you resume anything.
-- **A launch must not hand the lane your identity.** A herdr tab's shell takes
-  the herdr server's environment, and `claude --bg` the claude daemon's, so
-  neither leaks your `CLAUDE_CODE_SESSION_ID` (D-085). A lane started as a
-  child of your own shell inherits your id, and buddy then refuses every call
-  it makes while the two ids disagree: start one only with both unset, as
-  `env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID <harness> ...`. If the
-  herdr server was ever started from inside a session, every tab carries that
-  session's id; restart it from a plain terminal.
-- **Or in the background,** unless the lane may park past an hour:
-  `claude --bg -n <label> "<brief>"` prints
-  `backgrounded · <8hex> · <label>`. The lane runs in the claude daemon's
-  environment, not yours: its row shows no pane, and no variable you set on
-  the launch reaches it, so `BUDDY_HANDOFF_AT` cannot be passed to one. It
-  picks its own session id (a --session-id flag is ignored), its row's pid is
-  its own (the pid `claude agents --json` shows), and the operator opens it
-  with `claude attach <8hex>` (D-056, D-058).
+- **A launch must not hand the lane your identity.** A lane started as a child
+  of your own shell inherits your `CLAUDE_CODE_SESSION_ID`, and buddy then
+  refuses every call it makes while the two ids disagree (D-085): start one
+  only as `env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID <harness> ...`. A
+  herdr tab takes the herdr server's environment, not yours; a herdr server ever started inside a session gives every tab that
+  id: restart it from a plain terminal.
+- **Or in the background,** unless the lane may park past an hour: idle 60
+  minutes with no turn, the lane is stopped with no SessionEnd, its row live
+  then STALE/GONE, its claim held (a running `wait --block` kept one past it,
+  once). `claude --bg -n <label> "<brief>"` prints
+  `backgrounded · <8hex> · <label>`. The lane takes the environment of the
+  command that STARTED the claude daemon (`claude --bg` or `claude attach
+  <8hex>`), not yours: if `claude daemon status` says not running, run that
+  first command as `env -i` with HOME, USER, LOGNAME, PATH, SHELL, TMPDIR,
+  LANG, TERM and `BUDDY_HANDOFF_AT=<size>`, never `BUDDY_LABEL`
+  (`resume.md`, background lane).
 - **Either way, the brief rides the launch**, as the lane's first user
   prompt, so it carries your authority: put in it only what the operator gave
   you. Keep it a pointer. Name yourself by LABEL (the sender on every
@@ -197,7 +196,7 @@ lanes, the close-down claim. Kept here, since each refuses or loses work
 before you would open it:
 
 - **Hand off before you are full**, at the operator's handoff size: a prompt that opens a turn says when you reach it (the optional `busy` hook), and your `buddy sessions` row shows it (`prompt 521k`). A new batch of lanes past the operator's batch-boundary size, if they set one, gets a fresh coordinator too (D-117).
-- Launch a coordinator, and its successor, in a herdr tab, `herdr tab create … --env BUDDY_HANDOFF_AT=<the operator's size>`, never `claude --bg`: the size never reaches a background session.
+- Launch a coordinator, and its successor, in a herdr tab, `herdr tab create … --env BUDDY_HANDOFF_AT=<the operator's size>`, never `claude --bg`: its size is its daemon's, not its own.
 - Start no background job you will not see finish: a job you start is your session's child, and nothing hands it to a successor.
 - Taking over: say what you found in one `buddy msg` to your predecessor and deliver its wake address, never your pane alone; it hands on when that arrives (D-192). One that died cannot: `resume.md`, step 2.
 - Hand every claim on in ONE `buddy release <run> orc-<project> <parked riders> --to <successor>`; never release a run to have it claimed afresh: a new claim id lands every rider's wait with no outcome and loses its READY (D-063).
@@ -611,7 +610,7 @@ When the operator asks you to coordinate lanes in plain directories, outside
 every repository, read `outside-git.md` beside this file: the fleet ledger,
 its launch, its refusals and its loop. Kept here:
 
-- Only on the operator's word, `buddy init --fleet <name>`; you and each lane start with `BUDDY_FLEET=<name>` (on a herdr tab, `herdr tab create ... --env BUDDY_FLEET=<name>`; `claude --bg` carries none), each in a plain directory or a governed repository (below).
+- Only on the operator's word, `buddy init --fleet <name>`; you and each lane start with `BUDDY_FLEET=<name>` (on a herdr tab, `herdr tab create ... --env BUDDY_FLEET=<name>`; `claude --bg`: `resume.md`), each in a plain directory or a governed repository (below).
 - The gate never reads a fleet ledger: it reserves no file and has no brake, so a lane claims only its slot and `buddy pause` is refused; say so in every brief.
 - Started with the variable inside a governed repository, a session is on both rosters; it acts in the fleet with `buddy fleet <verb>`, a bare verb staying the repository's.
 

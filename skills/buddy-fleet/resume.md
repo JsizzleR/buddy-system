@@ -2,7 +2,7 @@
 
 Part of the `buddy-fleet` skill, moved out of its SKILL.md to be read before
 you resume any lane after a crash, a reboot or a forced power-off (D-209), or
-replace a lane at its handoff size (the last section). A section named in
+replace a lane at its handoff size ("Replacing a lane"). A section named in
 parentheses is SKILL.md's unless this file has it.
 
 Why it is written out: one coordinator resumed its 12 lanes 3 s apart after a
@@ -109,3 +109,66 @@ work sits uncommitted.
    `buddy release <slugs> --to <item>-2`. Not an item it handed you parked
    in a run, which stays parked (a red reopens it), and not a slot no work
    needs now: release that.
+
+## A background lane (`claude --bg`)
+
+Read before the first one of a run (Opening lanes). Every figure is D-261's
+measurement, one probe each on Claude Code 2.1.333: an observation, not a rate.
+
+### Whose environment it has
+
+A `claude --bg` lane runs in the claude daemon, and the daemon keeps the environment of
+the command that STARTED it. Two commands start it when it is not running (a
+launch prints `Starting background service…`): `claude --bg …`, and a
+`claude attach <8hex>`, the operator's included. D-261 read the names with
+`ps -E` (values not): the daemon a lane's own launch started, and the session it
+hosted, carried that lane's `BUDDY_LABEL`, `BUDDY_HANDOFF_AT` and every
+`HERDR_*`, so the `claude --bg` probe registered wearing that label; a daemon started by
+an attach carried the attaching pane's `HERDR_PANE_ID`. `CLAUDE_CODE_SESSION_ID`
+did not leak (unset on the launch, D-085). A launch under `env -i` with only
+HOME, USER, LOGNAME, PATH, SHELL, TMPDIR, LANG and TERM made a probe that wore
+`s-<8hex>` and no pane.
+
+So, when `claude daemon status` says not running, start it with a clean list:
+
+    env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" PATH="$PATH" SHELL="$SHELL" \
+      TMPDIR="$TMPDIR" LANG="$LANG" TERM="$TERM" BUDDY_HANDOFF_AT=<the operator's size> \
+      claude --bg -n <label> "<brief>"
+
+- **Never `BUDDY_LABEL`** (the lane would wear the first lane's label, and the
+  daemon's list outlives that lane), and no `HERDR_*`.
+- **`BUDDY_HANDOFF_AT` rides**, because it is the only route measured by which a
+  handoff size reached a `claude --bg` lane: its name was in the daemon's and the
+  session's environment (D-261 read names, not values, and did not run a hook on
+  it, so nothing measured shows the hook reads it). The environment is the
+  daemon's, so by the same mechanism it is one value for every lane the daemon
+  hosts (inferred): carry the operator's fleet-wide size, never a per-lane one. A
+  lane that needs its own is a herdr tab (SKILL.md, Opening lanes).
+- Add `BUDDY_FLEET=<name>` the same way in a fleet (not itself measured: the
+  same mechanism makes it the daemon's, so one fleet per daemon).
+- **A daemon already running keeps its starter's list**: `env -i` on a later
+  launch changes nothing. Read its variable names with `ps -E` on the daemon
+  process before trusting it; `claude daemon stop` ends every session it hosts,
+  so it is the operator's call, never a step of yours.
+- **An attach is the same command:** when the daemon is down, the operator's
+  `claude attach` starts one with their pane's variables. Start the daemon
+  yourself first (the launch above), or ask the operator to `env -i` the attach
+  under the same list.
+
+A `claude --bg` lane's row shows no pane (a retitled anchor records none, D-058); it
+picks its own session id (a session-id flag is ignored), its row's pid is its
+own (the pid `claude agents --json` shows), and the operator opens it with
+`claude attach <8hex>` (D-056).
+
+### What stops it
+
+Idle 60 minutes with no turn, the process stops with no SessionEnd, so no `bye`
+runs: its row stays live, then reads STALE and GONE, and its claim stays held.
+D-261: a lane that parked on `wait --for-mail --until 75m --block` stayed
+`working` for all 75 minutes, took one turn at the wait's notice, and was gone 60
+minutes after that turn. A message does not wake it (the socket is gone: no wake
+address); `claude attach <8hex>` resumes it under a new pid that registers.
+No measurement shows a recurring cron prevents it: one probe with a job armed
+lived 75 minutes, its turns 43 and 22 minutes apart (under the hour), and whether
+the job or its turns kept it alive was not separated; so a lane that may sit idle an hour opens in a
+herdr pane (D-256).
