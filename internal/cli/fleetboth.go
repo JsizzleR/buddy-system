@@ -429,7 +429,7 @@ func stopBoth(home *store.Store, fb *fleetBeside, h hookInput, env Env, since, f
 	// and printed over the ledgers whose fence admits this Stop (line).
 	owed := owedState{quiet: true}
 	if drain {
-		owed = owedOf(env, id, home, fb.st)
+		owed = owedOf(env, id, home, fb.st, mailBlockOf(h.BackgroundTasks))
 	}
 	room := helloBudget - len(stopLead) - owed.reserve() - len(inboxHeader) - fleetLeadMax
 	var ran, wrote bool

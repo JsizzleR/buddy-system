@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -206,7 +207,7 @@ const stopLead = "BUDDY: mail reached you as this turn ended, so the Stop hook k
 func stopTurn(st *store.Store, h hookInput, env Env, since, fence time.Time) error {
 	owed := ""
 	if !h.StopHookActive {
-		owed = owedLine(env, h.SessionID, st)
+		owed = owedLine(env, h.SessionID, st, mailBlockOf(h.BackgroundTasks))
 	}
 	return stopTurnOwed(st, h, env, since, fence, owed)
 }
@@ -292,8 +293,8 @@ const owedHint = "BUDDY: you hold a claim and a live peer has exchanged mail wit
 // reaches a resting session), and the line on msg's result alone, which
 // misses a coordinator that reads a READY and sends nothing: the incident's
 // shape.
-func owedLine(env Env, id string, st *store.Store) string {
-	return owedOf(env, id, st, nil).line(true, false)
+func owedLine(env Env, id string, st *store.Store, tasks taskRead) string {
+	return owedOf(env, id, st, nil, tasks).line(true, false)
 }
 
 // owedState is what the owed-mail line rests on, read once before a Stop's
@@ -304,10 +305,11 @@ func owedLine(env Env, id string, st *store.Store) string {
 // and mail, held a turn the home alone admitted, naming `buddy fleet wait`).
 type owedState struct {
 	home, fleet bool // the ledger owes (OwesMail)
-	// quiet: a read failed or a live wait is declared in EITHER ledger, or
-	// the session's own running job will wake it (jobWillWake), so the line
-	// never prints. A wait silences whatever the fence: the safe direction
-	// for a view.
+	// quiet: a read failed or a live wait is declared in EITHER ledger (a
+	// mail wait only while its block runs, when the Stop's input can say:
+	// waitWillWake), or the session's own running job will wake it
+	// (jobWillWake), so the line never prints. A wait silences whatever the
+	// fence: the safe direction for a view.
 	quiet bool
 }
 
@@ -317,8 +319,9 @@ type owedState struct {
 // D-099's (invariant 2's chat-hook register: a view never costs the hook).
 // The job sample is read last, only for a session the line would otherwise
 // be printed to, and the other way round: it silences only on a positive
-// reading (jobWillWake).
-func owedOf(env Env, id string, st, fleet *store.Store) owedState {
+// reading (jobWillWake). tasks is the Stop input's background_tasks
+// (mailBlockOf); every caller without one passes taskUnknown, today's answer.
+func owedOf(env Env, id string, st, fleet *store.Store, tasks taskRead) owedState {
 	now := nowOf(env)
 	var o owedState
 	var err error
@@ -337,7 +340,7 @@ func owedOf(env Env, id string, st, fleet *store.Store) owedState {
 		if s == nil {
 			continue
 		}
-		if armed, err := s.WaitArmed(id, now); err != nil || armed {
+		if w, armed, err := s.ArmedWait(id, now); err != nil || (armed && waitWillWake(w, tasks)) {
 			return owedState{quiet: true}
 		}
 	}
@@ -345,6 +348,127 @@ func owedOf(env Env, id string, st, fleet *store.Store) owedState {
 		return owedState{quiet: true}
 	}
 	return o
+}
+
+// taskRead is what a Claude Stop's `background_tasks` says about the
+// session's mail wait (mailBlockOf).
+type taskRead int
+
+const (
+	// taskUnknown: no list to read (the key missing or null, a value that is
+	// not a list of objects, a shell entry whose status or command is not a
+	// string; a Codex Stop; msg, which has no Stop input). Today's answer.
+	taskUnknown taskRead = iota
+	// taskNoMailBlock: a list, `[]` included, naming no running mail wait.
+	taskNoMailBlock
+	// taskMailBlock: a running shell task whose command is a mail wait's block.
+	taskMailBlock
+)
+
+// waitWillWake reports that a PENDING wait can still wake the session, so it
+// silences the owed-mail line (D-261 R3, amending D-242 clause 3).
+//
+// WHAT WAS WRONG. D-242's Recorded open 4: a mail wait whose blocking process
+// died, or that was declared without `--block`, stays PENDING in the ledger,
+// and the line stayed silent while nothing would wake the session for a reply
+// until the deadline (up to 12 h). D-261 made it reachable: a `--bg` lane
+// resumed by attach keeps its incarnation and its pending wait row, while the
+// block died with its process. D-261 measured the Stop input (Claude Code
+// 2.1.333): `background_tasks` lists a running run_in_background shell as
+// {type "shell", status "running", command}, the command the call gave; once
+// the wait exited, the next Stop's list was `[]` (a finished task is not
+// listed).
+//
+// MAIL WAITS ONLY. A claim wait (`--on`) declared with no block and kept by
+// `/loop buddy wait check` is the core skill's own park past 50 minutes, and
+// a timer is how a session idles on purpose (D-242): both stay as they were,
+// whatever the list says. A mail wait counts as dead only on a list that
+// was read and names no running block (taskNoMailBlock); a list that cannot
+// be read answers as before D-261, and a valid `[]` is an observation, the
+// dead block's own shape (both reads of D-261, the operator's ruling).
+//
+// WHY THE LIST, AND NOT D-263's SAMPLE, FOR THIS QUESTION. The sample
+// (ownShells) names pids and ages and reads no command, so it cannot tell the
+// wait's block from a test run, and before this change owedOf answered quiet
+// on the pending wait before the sample was read at all. The list names the
+// command. Each answers one question, never the same one: the list, whether
+// the declared mail wait's block is running; the sample (jobWillWake, read
+// after), whether ANOTHER job of the session's will wake it. A dead mail wait
+// under a running test is therefore still quiet for a session that
+// coordinates nobody, by the sample, as a session with no wait is (D-263).
+//
+// OPEN. The command was seen at 41 characters only: whether a long one is
+// truncated is unmeasured, hence isMailBlock's two tokens; one cut before
+// `--for-mail` reads as no block, and the line prints. A match by text: a shell that only prints the words
+// passes (quiet: today's answer), and a script that runs the wait under
+// another name does not (the line prints, and re-declaring replaces the
+// running block: one wake for nothing, D-262). A block on the other ledger's
+// verb (`buddy wait` for a fleet mail wait) also passes.
+func waitWillWake(w store.Wait, tasks taskRead) bool {
+	return !w.IsMail() || tasks != taskNoMailBlock
+}
+
+// mailBlockOf reads a Claude Stop's `background_tasks` for a running mail
+// wait's block. Its commands are tested here and never printed or kept: the
+// task text is the session's own call, and no task text reaches any output.
+func mailBlockOf(raw json.RawMessage) taskRead {
+	if t := bytes.TrimSpace(raw); len(t) == 0 || bytes.Equal(t, []byte("null")) {
+		return taskUnknown
+	}
+	var tasks []map[string]json.RawMessage
+	if json.Unmarshal(raw, &tasks) != nil {
+		return taskUnknown
+	}
+	read := taskNoMailBlock
+	for _, t := range tasks {
+		typ, ok := jsonString(t["type"])
+		if !ok {
+			return taskUnknown
+		}
+		if typ != "shell" {
+			continue
+		}
+		status, sok := jsonString(t["status"])
+		command, cok := jsonString(t["command"])
+		if !sok || !cok {
+			return taskUnknown
+		}
+		if status == "running" && isMailBlock(command) {
+			read = taskMailBlock
+		}
+	}
+	return read
+}
+
+// jsonString is a raw value that is a JSON string, and false for anything
+// else: absent, null, or another type. rawString's "" cannot tell those from
+// an empty string, and json.Unmarshal reads null into a string without error
+// (Codex code pass: `"command":null` and an entry with no `type` read as a
+// list naming no block, and held the turn, where condition 3 keeps today's).
+func jsonString(r json.RawMessage) (string, bool) {
+	t := bytes.TrimSpace(r)
+	if len(t) == 0 || t[0] != '"' {
+		return "", false
+	}
+	var s string
+	return s, json.Unmarshal(t, &s) == nil
+}
+
+// isMailBlock is the spelling of a mail wait's block: `buddy wait` or `buddy
+// fleet wait` (which the Stop names when only the fleet owes) with
+// `--for-mail`. A block declared without `--for-mail` would have replaced the
+// mail wait, so it is not that wait. `--block` is not required: a mail wait
+// declared without it returns as it declares, so a RUNNING one is the block,
+// and a command cut short before its tail still reads as one (self-review:
+// requiring it turned D-261's open truncation into a hold).
+//
+// Words are compared, not bytes: the shell splits `buddy  wait` or a tab the
+// same way (Codex code pass: a doubled space read as no block and held a
+// coordinator, whom the job sample never silences).
+func isMailBlock(command string) bool {
+	c := strings.Join(strings.Fields(command), " ")
+	return (strings.Contains(c, "buddy wait") || strings.Contains(c, "buddy fleet wait")) &&
+		strings.Contains(c, "--for-mail")
 }
 
 // jobMinAge is how old a shell must be to count as the session's running job
@@ -488,7 +612,9 @@ const owedSendNote = "no wait declared: if this response ends your turn to rest 
 // (a late predecessor's turn): a send is the live incarnation's own act, so
 // both ledgers count as admitted; stop_hook_active is the hold's loop guard,
 // not owing, so a turn a Stop already continued is still told (its Stop is
-// silent: D-242's Recorded open (1)). Judged AFTER the insert: the send is
+// silent: D-242's Recorded open (1)). A send has no Stop input, so a mail
+// wait whose block is gone silences the clause as before D-261 R3 and only
+// the Stop's line catches it (taskUnknown). Judged AFTER the insert: the send is
 // usually what makes clause 2 true. Every read or open error prints nothing,
 // as at the Stop.
 //
@@ -532,7 +658,7 @@ func owedAtSend(st *store.Store, rc repoContext, env Env) string {
 		defer fb.close()
 		fleet = fb.st
 	}
-	return owedOf(env, id, home, fleet).verb(true, true)
+	return owedOf(env, id, home, fleet, taskUnknown).verb(true, true)
 }
 
 // gitEnvLeft reports a variable scrubHookGitEnv unsets still set in this

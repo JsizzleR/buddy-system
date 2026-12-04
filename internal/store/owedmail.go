@@ -26,7 +26,8 @@ import "time"
 //  3. (WaitArmed, below) no wait of its current incarnation is open and
 //     PENDING. Pending is not "will wake it": a mail wait declared without
 //     `--block`, or one whose blocking process died, still silences the line;
-//     the ledger has no column that could tell (Fable cross-check).
+//     the ledger has no column that could tell (Fable cross-check). A Claude
+//     Stop's own input can, and owedOf reads it (D-261 R3, ArmedWait).
 //
 // Two functions, not one, because a session on two ledgers (D-193) is owed
 // if EITHER owes and armed if EITHER holds a live wait (stopBoth): a fleet
@@ -66,10 +67,19 @@ func (s *Store) OwesMail(sessionID string) (bool, error) {
 // it lands once), so it arms nothing; a timer (`--until`) arms until its
 // deadline, which is how a coordinator idle on purpose silences the hint.
 func (s *Store) WaitArmed(sessionID string, now time.Time) (bool, error) {
+	_, armed, err := s.ArmedWait(sessionID, now)
+	return armed, err
+}
+
+// ArmedWait is WaitArmed with the wait it found, so the Stop can ask what
+// kind it is: a PENDING mail wait silences the owed-mail line only while its
+// block is still running, which the Stop's own input says and the ledger
+// cannot (D-261 R3, internal/cli/idlewait.go owedOf).
+func (s *Store) ArmedWait(sessionID string, now time.Time) (Wait, bool, error) {
 	got, err := waitsWhere(s.db, `JOIN sessions ws ON ws.session_id=w.session_id AND ws.incarnation=w.incarnation
 		WHERE w.session_id=? AND w.cleared IS NULL AND ws.ended IS NULL`, sessionID)
 	if err != nil || len(got) == 0 {
-		return false, err
+		return Wait{}, false, err
 	}
-	return got[0].Verdict(now) == WaitPending, nil
+	return got[0], got[0].Verdict(now) == WaitPending, nil
 }
