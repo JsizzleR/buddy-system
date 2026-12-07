@@ -224,15 +224,23 @@ func byeRemedy(session string) string {
 	if p, ok := pasteID(session); ok {
 		bye = "buddy bye " + p
 	}
-	return bye + ", then a plain buddy sweep; but first, it may be a background lane: if claude agents lists it, " +
-		attachCmd(session) + " may resume it, claims held"
+	return bye + ", then a plain buddy sweep; but first, " + resumableClause(session)
 }
 
-// attachCmd is the resume `byeRemedy` names. The argument is the id's first
-// eight characters (the `<8hex>` `claude --bg` prints, its session id's
-// prefix: D-056, D-261's probe 861bb621), written only when all eight are
-// lowercase hex, so nothing a peer wrote reaches the line but [0-9a-f]
-// (invariant 9 needs no fence for it); any other id is named, not written.
+// resumableClause is R2(a)'s words, shared by byeRemedy and the gh-stack
+// slot's GONE arm (ghSlotHolder, issue #190), so the two cannot drift: a
+// release frees the claim a resumed lane still believes it holds, the same
+// risk as a bye.
+func resumableClause(session string) string {
+	return "it may be a background lane: if claude agents lists it, " + attachCmd(session) + " may resume it, claims held"
+}
+
+// attachCmd is the resume resumableClause names (byeRemedy, ghSlotHolder).
+// The argument is the id's first eight characters (the `<8hex>` `claude --bg`
+// prints, its session id's prefix: D-056, D-261's probe 861bb621), written
+// only when all eight are lowercase hex, so nothing a peer wrote reaches the
+// line but [0-9a-f] (invariant 9 needs no fence for it); any other id is
+// named, not written.
 func attachCmd(session string) string {
 	if len(session) >= 8 && strings.Trim(session[:8], "0123456789abcdef") == "" {
 		return "claude attach " + session[:8]

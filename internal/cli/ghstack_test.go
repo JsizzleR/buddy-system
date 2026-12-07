@@ -444,6 +444,77 @@ func TestGateGHStackHolderStates(t *testing.T) {
 	})
 }
 
+// Issue #190 (D-261 R2(a)). The GONE holder of the gh-stack slot is named for
+// the operator's release, and a release frees the slot an idle `claude --bg`
+// lane stopped by its supervisor still believes it holds, so the GONE arm says
+// first that it may be resumable, in byeRemedy's words, with attachCmd's
+// argument. The other arms are the positive control that the clause is the
+// GONE arm's alone: a live, silent, ended or missing holder is not a stopped
+// lane to resume, and each arm's own words are asserted, so "no clause" is
+// never "no deny". The holder's id is a Claude-shaped one, so a clause leaking
+// into another arm would print its 8 hex, not the placeholder.
+func TestGateGHStackGoneHolderNamesTheResume(t *testing.T) {
+	const hexID = "861bb621-0c5e-4f7a-9d1b-2b3c4d5e6f70"
+	const clause = "; but first, it may be a background lane: if claude agents lists it, "
+	kill := func(f *fixture, _ string) { f.kill(100) }
+	for _, c := range []struct {
+		name, holder string
+		state        func(f *fixture, holder string)
+		arm, resume  string // resume "" means: no clause at all
+	}{
+		{"gone", hexID, kill,
+			"live but its harness process is GONE, last seen 0s — ask the operator: buddy release gh-stack --session " + hexID,
+			clause + "claude attach 861bb621 may resume it, claims held"},
+		{"gone-id-not-hex", "sess-a", kill,
+			"live but its harness process is GONE, last seen 0s — ask the operator: buddy release gh-stack --session sess-a",
+			clause + "claude attach <the first 8 hex of its id> may resume it, claims held"},
+		{"live", hexID, func(*fixture, string) {}, "live, last seen 0s — ask the holder: buddy msg ", ""},
+		{"silent", hexID, func(f *fixture, _ string) { f.clock = f.clock.Add(store.StaleAfter + time.Minute) },
+			"live but SILENT for ", ""},
+		{"ended", hexID, func(f *fixture, holder string) {
+			f.kill(100)
+			if _, errw, code := f.run(t, f.repo, hookJSON(holder, f.repo, "", ""), "bye"); code != 0 {
+				t.Fatalf("bye: %s", errw)
+			}
+		}, "session ENDED — nobody will answer", ""},
+		{"missing", hexID, func(f *fixture, holder string) { f.dropSessionRow(t, holder) },
+			"session row MISSING from the ledger", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.initAndHello(t)
+			f.asProcess(100, 1, func() {
+				if _, errw, code := f.run(t, f.repo, hookJSON(c.holder, f.repo, "", ""), "hello", "--label", "holder"); code != 0 {
+					t.Fatalf("hello: %s", errw)
+				}
+			})
+			claimGHSlot(t, f, c.holder, "restack")
+			c.state(f, c.holder)
+			for _, in := range []string{bashHookJSON("sess-b", f.repo, "gh stack rebase"), codexBashHookJSON("sess-b", f.repo, "gh stack rebase")} {
+				out, errw, code := f.run(t, f.repo, in, "gate")
+				reason, denied := decodeDeny(t, out)
+				// Text only: the verdict and the exit code are what they were.
+				if !denied || code != 0 || errw != "" {
+					t.Fatalf("the gate must deny on stdout with exit 0 whatever the words say: code=%d stderr=%q out=%q", code, errw, out)
+				}
+				if !strings.Contains(reason, c.arm) {
+					t.Fatalf("armed control: want the %s arm %q in:\n%s", c.name, c.arm, reason)
+				}
+				if c.resume != "" {
+					if !strings.Contains(reason, c.arm+c.resume) {
+						t.Fatalf("GONE: want the release and then the resume clause %q in:\n%s", c.arm+c.resume, reason)
+					}
+				} else if strings.Contains(reason, "claude attach") || strings.Contains(reason, "background lane") {
+					t.Fatalf("%s: a holder that is not GONE is not a stopped lane to resume:\n%s", c.name, reason)
+				}
+				if strings.ContainsAny(reason, "\n\r") {
+					t.Fatalf("the deny spans lines: %q", reason)
+				}
+			}
+		})
+	}
+}
+
 // Jurisdiction: no ledger anywhere is feature-off; a literal directory change
 // into a governed repo is adjudicated against THAT repo's ledger; a slot held
 // in one checkout admits nothing in another (the design pass's P1); an

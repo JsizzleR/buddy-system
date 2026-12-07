@@ -430,6 +430,14 @@ func ghStackSlotHeld(st *store.Store, h hookInput, env Env, sub, where string) s
 // an over-long id) is named instead of printed as a command (the Codex code
 // pass: an older binary's row may hold any id). The id half is pasteID's
 // rule since D-201.
+//
+// GONE carries byeRemedy's RESUMABLE FIRST clause (D-261 R2(a), issue #190):
+// an idle `claude --bg` lane stopped by its supervisor reads GONE with the
+// slot held, and once the operator's release lets another session take the
+// slot, a later `claude attach` resumes a lane that still believes it holds
+// it. Generic, as there: not keyed on a row with no pane. Words only, and the
+// attach argument is attachCmd's, so nothing a peer wrote reaches the line
+// but [0-9a-f]; what the gate refuses and its exit codes do not change.
 func ghSlotHolder(env Env, st *store.Store, c store.ClaimInfo) string {
 	now := nowOf(env)
 	seen := age(now, c.Owner.LastSeen)
@@ -443,7 +451,7 @@ func ghSlotHolder(env Env, st *store.Store, c store.ClaimInfo) string {
 	case holderEnded:
 		return "session ENDED — nobody will answer; your own buddy claim displaces it"
 	case holderGone:
-		return "live but its harness process is GONE, last seen " + seen + " — ask the operator: " + release
+		return "live but its harness process is GONE, last seen " + seen + " — ask the operator: " + release + "; but first, " + resumableClause(c.Owner.SessionID)
 	case holderSilent:
 		return "live but SILENT for " + seen + " — ask the operator: " + release
 	default:
