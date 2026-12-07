@@ -676,14 +676,14 @@ ledger row entered through the CLI (D-006).
     deferred, separate from `adapter inspect`.
 
 74. **The gate checks every spelling a write can land on, decides jurisdiction before
-    identity, and applies every ledger above a path too (D-073, D-212, D-219, D-226, D-245).** Shell-routed
+    identity, and applies every ledger above a path (D-073, D-212, D-219, D-226, D-245).** Shell-routed
     `apply_patch`/`applypatch` (command position, Codex's engine), in Bash or Monitor,
     refuses where a ledger governs, naming the tool; unparsed, `cwd` or not (D-259). An identity conflict refuses only where a home or target
     ledger governs; read-only tools pass. Lexical and physical spellings, each followed and as
     the link entry, and a dangling link's target are checked; any held refuses. A home
-    claim over a path in a nested repo refuses, bar a registered worktree. A target repo's pause applies to
-    a cross-repo edit, and to a literal `cd`/`git -C` into it (at most four
-    reached keys; variables, scripts and absolute-path writes stay open, D-138). Do not propose parsing shell-routed patches, refusing identity
+    claim on a path in a nested repo refuses, bar a registered worktree. A target repo's pause applies to
+    a cross-repo edit and to a literal `cd`/`git -C` into it (at most four
+    reached keys; variables, scripts and absolute-path writes stay open, D-138, D-267). Do not propose parsing shell-routed patches, refusing identity
     conflicts machine-wide, checking one spelling, or a walk the first ledger ends.
 
 75. **`buddy-adapter` is the one opt-in exception to "buddy launches, wakes and ends nothing"
