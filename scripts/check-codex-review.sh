@@ -84,6 +84,8 @@ case ${STUB_MODE:-ok} in
   park) sleep=120 ;;
   noreply) write=0 ;;
   fail) rc=1 write=0 ;;
+  # The branch moves while the pass runs (#191: a WIP commit amended mid-pass).
+  commit) echo moved >> "$PWD/moved.txt"; git add moved.txt && git commit -qm moved-mid-pass || rc=99 ;;
 esac
 echo "OpenAI Codex v0.166.0"
 echo "--------"
@@ -219,15 +221,17 @@ cmp -s "$O" "$T/stdout.ok" || fail "ok: stdout is not the out-file's content"
 # A3: one row, counts only. Fields: 1 time 2 rc 3 exit 4 elapsed 5 model 6 effort
 # 7 header 8 charter 9 charter_bytes 10 prompt_bytes 11 tokens 12 commands
 # 13 charter_reads 14 session, then the token split (#155): 15 input 16 cached_input
-# 17 output 18 reasoning_output, read from the stub's rollout. The stub ran one
-# command, `cat CLAUDE.md`.
+# 17 output 18 reasoning_output, read from the stub's rollout, then the reviewed range
+# (#191): 19 base 20 tree, `-` each here (no CODEX_DIFF). The stub ran one command,
+# `cat CLAUDE.md`.
 [ "$(rows)" = 1 ] || fail "ok: the record has $(rows) rows, want 1"
 # No knob: the code-area parts ride (D-158).
 cb=$(charter_of core+install+testinfra | wc -c | tr -d ' ')
 [ "$(lastrow 2 3 5 6 7 8 9 11 12 13 14)" = "0 0 gpt-6-astra xhigh ok core+install+testinfra $cb 12345 1 1 00000000-0000-0000-0000-000000000001" ] ||
   fail "ok: record row is '$(lastrow 2 3 5 6 7 8 9 11 12 13 14)'"
 [ "$(lastrow 15 16 17 18)" = "40000 30000 2345 1000" ] || fail "ok: the token split is '$(lastrow 15 16 17 18)', want the rollout's last total"
-[ "$(awk -F '\t' '{ print NF }' "$REC")" = 18 ] || fail "ok: the record row does not have 18 fields"
+[ "$(lastrow 19 20)" = "- -" ] || fail "ok: the range is '$(lastrow 19 20)', want '- -' with no CODEX_DIFF"
+[ "$(awk -F '\t' '{ print NF }' "$REC")" = 20 ] || fail "ok: the record row does not have 20 fields"
 grep -q REVIEW-TEXT-q81 "$REC" && fail "ok: rollout text reached the pass record"
 tail -1 "$REC" | awk -F '\t' '$1 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/ && $4 ~ /^[0-9]+$/ && $10 ~ /^[0-9]+$/ { ok = 1 } END { exit !ok }' ||
   fail "ok: the record row's time, elapsed or prompt bytes are malformed: $(tail -1 "$REC")"
@@ -285,7 +289,7 @@ case $(first "$O") in "codex-review: NOT RUN"*) ;; *) fail "busy: first line '$(
 has "$O" SENTINEL-7f3a && fail "busy: the stale verdict survived a busy refusal"
 has "$O.transcript" SENTINEL-7f3a && fail "busy: the stale transcript survived a busy refusal"
 [ "$launched" -eq 0 ] || fail "busy: stub launched $launched times, want 0"
-[ "$(lastrow 2 3 7 14 15 16 17 18)" = "- 75 - - - - - -" ] || fail "busy: the record's last row is '$(lastrow 2 3 7 14 15 16 17 18)', want a NOT RUN row"
+[ "$(lastrow 2 3 7 14 15 16 17 18 19 20)" = "- 75 - - - - - - - -" ] || fail "busy: the record's last row is '$(lastrow 2 3 7 14 15 16 17 18 19 20)', want a NOT RUN row"
 
 # --- refusals before the run: exit 1, NO VERDICT, nothing launched ---
 nrows=$(rows)
@@ -501,6 +505,85 @@ mkdir -p "$T/nogit2"
 O=$T/out/refuse-diff-nogit.txt; stale "$O"
 RUNDIR=$T/nogit2; run refuse-diff-nogit 1 "$O" CODEX_NO_CHARTER=0 CODEX_DIFF=HEAD; RUNDIR=
 has "$O" "refused: CODEX_DIFF outside a git checkout" || fail "refuse-diff-nogit: out-file does not name the refusal"
+
+# --- the reviewed range (#191): fields 19 base and 20 tree, the ids git resolves
+# CODEX_DIFF to before codex runs, `-` where there is no one answer. Each case writes one
+# row to $D's own record. The ok case above is the no-CODEX_DIFF control (`- -`). ---
+DREC=$D/.git/codex-passes.tsv
+drange() { tail -1 "$DREC" | awk -F '\t' '{ print NF, $19, $20 }'; }
+rid() { git -C "$D" rev-parse --verify "$1"; }
+# rangecase <name> <CODEX_DIFF> <want-base> <want-tree> [VAR=value ...]
+rangecase() {
+  _rn=$1 _rd=$2 _rb=$3 _rt=$4; shift 4
+  _r0=$(grep -c . "$DREC" 2> /dev/null || true)
+  RUNDIR=${DRUN:-$D}; run "range-$_rn" 0 "$T/out/range-$_rn.txt" CODEX_NO_CHARTER=0 "CODEX_DIFF=$_rd" "$@"; RUNDIR=
+  [ "$(grep -c . "$DREC")" = $((${_r0:-0} + 1)) ] || fail "range-$_rn: the pass wrote no row"
+  [ "$(drange)" = "20 $_rb $_rt" ] || fail "range-$_rn: the row's field count and range are '$(drange)', want '20 $_rb $_rt'"
+}
+dcommit sub/n.txt; dcommit sub/n.txt
+rangecase two-dot HEAD~1..HEAD "$(rid HEAD~1)" "$(rid 'HEAD^{tree}')"
+rangecase three-dot HEAD~2...HEAD "$(rid HEAD~2)" "$(rid 'HEAD^{tree}')"
+# A left end that is not the merge base: the base is the merge base (Codex code pass:
+# the linear case above cannot tell the two apart).
+_side=$(git -C "$D" commit-tree -p HEAD~1 -m side 'HEAD~1^{tree}')
+rangecase three-dot-side "$_side...HEAD" "$(rid HEAD~1)" "$(rid 'HEAD^{tree}')"
+rangecase bang 'HEAD^!' "$(rid HEAD~1)" "$(rid 'HEAD^{tree}')"
+rangecase open-end HEAD~1.. "$(rid HEAD~1)" "$(rid 'HEAD^{tree}')"
+# A tip that is not HEAD: that tip's tree, not the checkout's (control for the above).
+rangecase old-tip HEAD~2..HEAD~1 "$(rid HEAD~2)" "$(rid 'HEAD~1^{tree}')"
+# An annotated tag is peeled: the base is its commit, never the tag object.
+git -C "$D" tag -a -m t rtag HEAD~1
+[ "$(rid rtag)" != "$(rid HEAD~1)" ] || fail "range-tag: the tag is not an object of its own (the case tests nothing)"
+rangecase tag rtag..HEAD "$(rid HEAD~1)" "$(rid 'HEAD^{tree}')"
+# <rev> against the working tree: HEAD's tree when the tree is HEAD's, a stat-only touch
+# included; a tracked change (staged or not) or an untracked file is `-`, the base kept.
+rangecase wt-clean HEAD~1 "$(rid HEAD~1)" "$(rid 'HEAD^{tree}')"
+touch -t 200001010000 "$D/sub/n.txt"
+rangecase wt-touched HEAD~1 "$(rid HEAD~1)" "$(rid 'HEAD^{tree}')"
+echo dirty >> "$D/sub/n.txt"
+rangecase wt-dirty HEAD~1 "$(rid HEAD~1)" -
+git -C "$D" add sub/n.txt
+rangecase wt-staged HEAD~1 "$(rid HEAD~1)" -
+git -C "$D" reset -q --hard HEAD
+echo u > "$D/sub/untracked.txt"
+rangecase wt-untracked HEAD~1 "$(rid HEAD~1)" -
+rm "$D/sub/untracked.txt"
+# An edit under assume-unchanged (or skip-worktree) is one `git diff` does not see, but
+# codex reads it: `-` (Codex code pass).
+git -C "$D" update-index --assume-unchanged sub/n.txt; echo hidden >> "$D/sub/n.txt"
+[ -z "$(git -C "$D" diff --name-only HEAD)" ] || fail "range-assumed: git diff sees the hidden edit (the case tests nothing)"
+rangecase wt-assumed HEAD~1 "$(rid HEAD~1)" -
+git -C "$D" update-index --no-assume-unchanged sub/n.txt; git -C "$D" checkout -q -- sub/n.txt
+git -C "$D" update-index --skip-worktree sub/n.txt
+rangecase wt-skip HEAD~1 "$(rid HEAD~1)" -
+git -C "$D" update-index --no-skip-worktree sub/n.txt
+# ...seen from a subdirectory under diff.relative=true, a change outside it included.
+git -C "$D" config diff.relative true; echo dirty >> "$D/README.md"
+DRUN=$D/sub; rangecase wt-relative HEAD~1 "$(rid HEAD~1)" -; DRUN=
+git -C "$D" config --unset diff.relative; git -C "$D" checkout -q -- README.md
+DRUN=$D/sub; rangecase wt-subdir-clean HEAD~1 "$(rid HEAD~1)" "$(rid 'HEAD^{tree}')"; DRUN=
+# Resolved BEFORE codex runs: the stub commits mid-pass and the row names the range as it
+# stood at the start (resolving at record time names the moved branch).
+_mb=$(rid HEAD~1) _mt=$(rid 'HEAD^{tree}')
+rangecase moved HEAD~1..HEAD "$_mb" "$_mt" STUB_MODE=commit
+[ "$(git -C "$D" log -1 --format=%s)" = moved-mid-pass ] || fail "range-moved: the stub did not commit (the case tests nothing)"
+# Two merge bases (a criss-cross): git warns and picks one; the row's base is `-`, its
+# tip still the tree. In a repository of its own, so $D's history stays linear.
+X=$T/xrepo; mkrepo "$X"; echo 0 > "$X/f"; git -C "$X" add f; git -C "$X" commit -qm c0
+git -C "$X" branch -q y; git -C "$X" checkout -qb x
+echo 1 > "$X/a"; git -C "$X" add a; git -C "$X" commit -qm c1
+git -C "$X" checkout -q y; echo 2 > "$X/b"; git -C "$X" add b; git -C "$X" commit -qm c2
+git -C "$X" checkout -q x; git -C "$X" merge -q --no-edit y; git -C "$X" checkout -q y; git -C "$X" merge -q --no-edit x~1
+echo 3 > "$X/c"; git -C "$X" add c; git -C "$X" commit -qm c3
+[ "$(git -C "$X" merge-base --all x y | grep -c .)" = 2 ] || fail "range-crisscross: x and y do not have two merge bases (the case tests nothing)"
+_xt=$(git -C "$X" rev-parse 'y^{tree}')
+_sv=$DREC; DREC=$X/.git/codex-passes.tsv; DRUN=$X; rangecase crisscross x...y - "$_xt"; DRUN=; DREC=$_sv
+# A git whose answer is not a word (a wrapper, a format to come) is recorded as `other`,
+# never as its text: the row's word rule holds the new fields too.
+mkdir -p "$T/gitbin"; _rg=$(command -v git)
+printf '#!/bin/sh\ncase "$*" in *"^{tree}"*|*"^{commit}"*) printf "id with spaces CANARYrg91\\n"; exit 0 ;; esac\nexec "%s" "$@"\n' "$_rg" > "$T/gitbin/git"; chmod +x "$T/gitbin/git"
+rangecase hostile HEAD~1..HEAD other other "PATH=$T/gitbin:$T/bin:$PATH"
+grep -q CANARYrg91 "$DREC" && fail "range-hostile: a planted value reached the pass record"
 
 # --- the core GIVENs a named diff selects (D-250, #171), on a planted charter and table:
 # a copy of the script whose ../docs and table are the fixture's, so every expectation is
@@ -721,13 +804,13 @@ run rodir 0 "$O"
 chmod u+w "$T/ro"
 
 # --- the record holds no value that could break a row: a model name with a tab and a
-# session id with spaces become `other`, and the row keeps 14 fields ---
+# session id with spaces become `other`, and the row keeps its 20 fields ---
 run hostile 0 "$T/out/hostile.txt" "CODEX_MODEL=gpt	CANARYzq7x" "CODEX_EFFORT=hi	CANARYzq7x" "STUB_SESSION=a b CANARYzq7x"
 [ "$(lastrow 5 6 14)" = "other other other" ] || fail "hostile: model/effort/session fields are '$(lastrow 5 6 14)', want 'other other other'"
 # `-n` passes the character test and must still be printed (echo would print nothing).
 run dashn 0 "$T/out/dashn.txt" CODEX_MODEL=-n STUB_SESSION=-n
 [ "$(lastrow 5 14)" = "-n -n" ] || fail "dashn: model/session fields are '$(lastrow 5 14)', want '-n -n'"
-[ "$(tail -1 "$REC" | awk -F '\t' '{ print NF }')" = 18 ] || fail "hostile: the row does not have 18 fields"
+[ "$(tail -1 "$REC" | awk -F '\t' '{ print NF }')" = 20 ] || fail "hostile: the row does not have 20 fields"
 grep -q CANARYzq7x "$REC" && fail "hostile: a planted value reached the pass record"
 # --- not in a git checkout: no row, a stderr note, the verdict unchanged ---
 mkdir "$T/nogit"; n0=$(rows)
@@ -785,4 +868,4 @@ if [ "$fails" -ne 0 ]; then
   echo "check-codex-review: RED ($fails failure(s))" >&2
   exit 1
 fi
-echo "check-codex-review: GREEN (ok + reviewer line + pass record, no-out, 3 header mismatches + quoted header + no model line, fold, busy 75, 15 knob refusals + control, 4 charter parts on stdin, a prompt over 128 KiB, 21 CODEX_DIFF picks + 28 area paths + every TestMain listed + 6 refusals, 17 core selections (D-250) + the real table, killed mid-run, INT + HUP + TERM to the group and TERM to perl end codex, read-only dir, missing prompt, missing dir, watchdog 124, no reply 3, codex failure, hostile record values, -n, no git, record write failure, prompt footer, token split read + 7 missing + HOME default + no HOME)"
+echo "check-codex-review: GREEN (ok + reviewer line + pass record, no-out, 3 header mismatches + quoted header + no model line, fold, busy 75, 15 knob refusals + control, 4 charter parts on stdin, a prompt over 128 KiB, 21 CODEX_DIFF picks + 28 area paths + every TestMain listed + 6 refusals, 17 core selections (D-250) + the real table, killed mid-run, INT + HUP + TERM to the group and TERM to perl end codex, read-only dir, missing prompt, missing dir, watchdog 124, no reply 3, codex failure, hostile record values, -n, no git, 19 reviewed ranges (#191), record write failure, prompt footer, token split read + 7 missing + HOME default + no HOME)"

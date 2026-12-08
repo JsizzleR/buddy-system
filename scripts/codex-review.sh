@@ -202,18 +202,22 @@ knob CODEX_WAIT "$WAIT" 0 3600
 #   core+adapter+process|off|-) charter_bytes prompt_bytes tokens commands (codex `exec` blocks) charter_reads (commands
 #   naming CLAUDE.md, DESIGN.md or review-charter.md: A1's measure) session (codex's
 #   session id), then the token split (#155): input cached_input output
-#   reasoning_output, `-` each when not read (below). A 14-field row is an older one:
-#   its split is missing, never zero.
+#   reasoning_output, `-` each when not read (below), then the reviewed range (#191):
+#   base (the commit CODEX_DIFF's diff starts from) and tree (its tip's tree id), the
+#   ids as git resolved them before codex ran, `-` each when CODEX_DIFF is unset, does
+#   not resolve to one base and tip, or names a dirty working tree (under CODEX_DIFF,
+#   below). A 14-field row is an older one: its split is missing, never zero; an
+#   18-field row's range is missing too. A busy row's range is `-`: it reviewed nothing.
 # NEVER review text: every field is a number, a fixed word, or a value held to
 # [A-Za-z0-9._+-]{1,64} (anything else is `other`), so no field carries a tab or a
 # newline. A row that cannot be written is a stderr note, never a changed verdict.
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # printf, not echo: `echo -n` prints nothing, and `-n` passes the character test.
 word() { case $1 in ''|*[!A-Za-z0-9._+-]*) printf 'other\n' ;; *) if [ ${#1} -le 64 ]; then printf '%s\n' "$1"; else printf 'other\n'; fi ;; esac; }
-record() { # <rc> <exit> <elapsed> <header> <charter> <charter_bytes> <prompt_bytes> <tokens> <commands> <reads> <session> <input> <cached> <output> <reasoning>
+record() { # <rc> <exit> <elapsed> <header> <charter> <charter_bytes> <prompt_bytes> <tokens> <commands> <reads> <session> <input> <cached> <output> <reasoning> <base> <tree>
   _c=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { echo "codex-review: no pass record (not in a git checkout)" >&2; return 0; }
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$START" "$1" "$2" "$3" "$(word "$MODEL")" "$(word "$EFFORT")" \
-    "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "$(word "${11}")" "${12}" "${13}" "${14}" "${15}" >> "$_c/codex-passes.tsv" 2>/dev/null ||
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$START" "$1" "$2" "$3" "$(word "$MODEL")" "$(word "$EFFORT")" \
+    "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "$(word "${11}")" "${12}" "${13}" "${14}" "${15}" "$(word "${16}")" "$(word "${17}")" >> "$_c/codex-passes.tsv" 2>/dev/null ||
     echo "codex-review: the pass record could not be written to $_c/codex-passes.tsv (the verdict stands)" >&2
 }
 
@@ -285,7 +289,7 @@ in_testinfra() {
   esac
   return 1
 }
-P_INSTALL=1 P_TESTINFRA=1
+P_INSTALL=1 P_TESTINFRA=1 PASS_BASE=- PASS_TREE=-
 if [ -n "${CODEX_DIFF+set}" ]; then
   [ "${CODEX_NO_CHARTER:-0}" != "1" ] || die "CODEX_DIFF picks charter parts and CODEX_NO_CHARTER=1 asks for no charter
   refused: CODEX_DIFF with CODEX_NO_CHARTER=1"
@@ -345,6 +349,33 @@ EOF
   fi
   _w() { if [ "$1" = 1 ]; then echo sent; else echo "stub only"; fi; }
   echo "codex-review: CODEX_DIFF=$CODEX_DIFF: $npaths path(s); install part $(_w $P_INSTALL), testinfra part $(_w $P_TESTINFRA) (D-158)" >&2
+  # The reviewed range for the pass record (#191), resolved HERE, before codex runs: a
+  # branch amended mid-pass (r1207a: a WIP commit amended 12 s into its pass) must not
+  # name the tree it became. git's own range parse, the one `git diff` makes: rev-parse
+  # prints the tip first, then `^<base>` (`<a>..<b>`, `<c>^!`), or for `<a>...<b>` both
+  # ends and `^<merge-base>` per base. One positive and no negative is `<rev>` against
+  # the working tree: its tip is a tree only when that tree is HEAD's (no tracked change,
+  # no untracked file, the ones the paths above add, and no index entry marked
+  # assume-unchanged or skip-worktree, whose edits that diff does not see: Codex code
+  # pass), else `-`. A second merge base is
+  # a `-` base (git warns and picks one; the record does not guess which), and any other
+  # shape or a peel git refuses is `-` too: a missing field, never a guess.
+  _sym=; case $CODEX_DIFF in *...*) _sym=1 ;; esac
+  PASS_BASE=$(git rev-parse --revs-only "$CODEX_DIFF" 2> /dev/null | awk -v sym="$_sym" '
+    /^\^/ { n[++nn] = substr($0, 2); next } { p[++np] = $0 }
+    END { b = t = "-"
+      if (sym) { if (np == 2) t = p[1]; if (np == 2 && nn == 1) b = n[1] }
+      else if (np == 1 && nn == 1) { b = n[1]; t = p[1] } else if (np == 1 && nn == 0) { b = p[1]; t = "W" }
+      print b, t }') || PASS_BASE='- -'
+  PASS_TREE=${PASS_BASE#* } PASS_BASE=${PASS_BASE%% *}
+  if [ "$PASS_TREE" = W ]; then
+    PASS_TREE=-
+    if git --no-optional-locks -c core.fsmonitor=false -c diff.relative=false diff --quiet --no-ext-diff HEAD -- 2> /dev/null &&
+      [ -z "$(git -c core.fsmonitor=false ls-files --others --exclude-standard --full-name -- "$(git rev-parse --show-toplevel)" 2> /dev/null | head -1)" ] &&
+      ! git -c core.fsmonitor=false ls-files -v --full-name -- "$(git rev-parse --show-toplevel)" 2> /dev/null | grep -q '^[a-zS]'; then PASS_TREE=HEAD; fi
+  fi
+  [ "$PASS_BASE" = - ] || PASS_BASE=$(git rev-parse -q --verify "$PASS_BASE^{commit}" 2> /dev/null) || PASS_BASE=-
+  [ "$PASS_TREE" = - ] || PASS_TREE=$(git rev-parse -q --verify "$PASS_TREE^{tree}" 2> /dev/null) || PASS_TREE=-
 fi
 # The header word, in the order the parts are appended.
 PARTS=core
@@ -428,7 +459,7 @@ if [ "$n" -ge "$SLOTS" ]; then
   # Its own exit code and its own word: a busy pool is "come back later", not a
   # refusal of the request, and the out-file must say nothing was reviewed.
   [ -z "$OUT" ] || echo "codex-review: NOT RUN -- all $SLOTS review slots were busy ($n live); nothing was reviewed. Rerun (CODEX_WAIT=60) to the same out-file." > "$OUT"
-  record - 75 - - - - - - - - - - - - -
+  record - 75 - - - - - - - - - - - - - - -
   exit 75
 fi
 [ "$n" -eq 0 ] || echo "codex-review: $n of $SLOTS slots in use; starting in the free one." >&2
@@ -708,7 +739,7 @@ done([str(x) for x in v])
   # Four fields, each digits or `-`, or the row would shift: python missing or broken.
   printf '%s\n' "$split" | awk '{ n++ } NF != 4 { bad = 1 } { for (i = 1; i <= NF; i++) if ($i !~ /^([0-9]+|-)$/) bad = 1 } END { exit !(n == 1 && !bad) }' || split='- - - -'
 fi
-record "$rc" "$xrc" "$((T1 - T0))" "$header" "$cpart" "$cbytes" "$(wc -c < "$TMP/prompt" | tr -d ' ')" "${tokens:--}" ${counts} "${session:--}" ${split}
+record "$rc" "$xrc" "$((T1 - T0))" "$header" "$cpart" "$cbytes" "$(wc -c < "$TMP/prompt" | tr -d ' ')" "${tokens:--}" ${counts} "${session:--}" ${split} "$PASS_BASE" "$PASS_TREE"
 
 fired=0
 if [ "$rc" -eq 124 ] || [ "$rc" -eq 142 ] || [ "$rc" -eq 14 ]; then

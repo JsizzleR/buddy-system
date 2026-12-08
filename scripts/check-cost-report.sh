@@ -209,12 +209,21 @@ grep -rqF "$CANARY" "$P" || fail "the canary is not in the planted transcripts â
 # fields are the canary: counted, never printed. The two verdicts carry the split, the
 # mismatch carries a `-` split and the rest are older rows (missing, never zero); the
 # busy and the old rows are 18-field too, and a 17-field row and one with the canary as
-# a split field are malformed.
+# a split field are malformed. The reviewed range (#191): the first verdict is a 20-field
+# row naming its base and tree, the second a 20-field row with `-` and `other` (the
+# writer's word for a value it would not record: well-formed, no tree named); a 19-field
+# row, and 20-field rows whose tree is the canary or an id of no object-id shape (39
+# hex, upper case) are malformed.
 NOWZ=$(jq -rn 'now - 3600 | strftime("%Y-%m-%dT%H:%M:%SZ")')
 OLDZ=$(jq -rn 'now - 30 * 86400 | strftime("%Y-%m-%dT%H:%M:%SZ")')
 {
-	printf '%s\t0\t0\t200\tgpt-6-astra\txhigh\tok\tcore\t100\t200\t1000\t10\t2\tsid1\t5000\t4100\t100\t60\n' "$NOWZ"
-	printf '%s\t0\t0\t400\tgpt-6-astra\txhigh\tok\tcore\t100\t200\t3000\t20\t0\tsid2\t9000\t6200\t200\t150\n' "$NOWZ"
+	H40=0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c
+	printf '%s\t0\t0\t200\tgpt-6-astra\txhigh\tok\tcore\t100\t200\t1000\t10\t2\tsid1\t5000\t4100\t100\t60\t%s\t%s\n' "$NOWZ" "$H40" "$H40"
+	printf '%s\t0\t0\t400\tgpt-6-astra\txhigh\tok\tcore\t100\t200\t3000\t20\t0\tsid2\t9000\t6200\t200\t150\t-\tother\n' "$NOWZ"
+	printf '%s\t0\t0\t1\tgpt-6-astra\txhigh\tok\tcore\t1\t1\t1\t1\t1\tx\t1\t1\t1\t1\t-\n' "$NOWZ"
+	printf '%s\t0\t0\t1\tgpt-6-astra\txhigh\tok\tcore\t1\t1\t1\t1\t1\tx\t1\t1\t1\t1\t-\t%s\n' "$NOWZ" "$CANARY"
+	printf '%s\t0\t0\t1\tgpt-6-astra\txhigh\tok\tcore\t1\t1\t1\t1\t1\tx\t1\t1\t1\t1\t%s\t-\n' "$NOWZ" "${H40%?}"
+	printf '%s\t0\t0\t1\tgpt-6-astra\txhigh\tok\tcore\t1\t1\t1\t1\t1\tx\t1\t1\t1\t1\t-\t%s\n' "$NOWZ" "$(printf %s "$H40" | tr a-f A-F)"
 	printf '%s\t0\t3\t100\tgpt-6-astra\txhigh\tMISMATCH\tcore\t100\t200\t500\t5\t1\tsid3\t-\t-\t-\t-\n' "$NOWZ"
 	printf '%s\t124\t124\t540\tgpt-6-astra\txhigh\tok\tcore\t100\t200\t-\t30\t3\tsid4\n' "$NOWZ"
 	printf '%s\t-\t75\t-\tgpt-6-astra\txhigh\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\n' "$NOWZ"
@@ -253,7 +262,7 @@ case $leak in *"$CANARY"*) ;; *) fail "a copy of the report that prints skill na
 # output), and a copy whose section prints a row's model field must print it.
 printf '%s\n' "$out" | grep -qxF "Codex passes recorded (codex-review.sh's pass record in the git common dir, last 7 day(s))" ||
 	fail "no 'Codex passes recorded' heading"
-printf '%s\n' "$out" | grep -qxF "passes=7 verdict=3 header_mismatch=1 no_verdict=2 not_run=1 malformed_rows=6" ||
+printf '%s\n' "$out" | grep -qxF "passes=7 verdict=3 header_mismatch=1 no_verdict=2 not_run=1 malformed_rows=10" ||
 	fail "the pass-record counts are wrong: $(printf '%s\n' "$out" | grep '^passes=')"
 printf '%s\n' "$out" | grep -qxF "elapsed_s p50=200 p90=540  tokens sum=6500 p50=1000  commands p50=5 p90=30  charter_rereads passes=3 of 6 total=6" ||
 	fail "the pass-record aggregates are wrong: $(printf '%s\n' "$out" | grep '^elapsed_s')"
@@ -263,6 +272,14 @@ printf '%s\n' "$out" | grep -qxF "elapsed_s p50=200 p90=540  tokens sum=6500 p50
 # 900000s are outside the window.
 printf '%s\n' "$out" | grep -qxF "token_split passes=2 of 6  input sum=14000  cached sum=10300 (73.6% of input)  fresh_input sum=3700 p50=900  output sum=300  reasoning sum=210" ||
 	fail "the token split is wrong: $(printf '%s\n' "$out" | grep '^token_split')"
+# The range (#191): one of the 6 ran passes names its tree; the `other` row and the older
+# 14- and 18-field rows are missing, never counted as named.
+printf '%s\n' "$out" | grep -qxF "reviewed_tree passes=1 of 6" ||
+	fail "the reviewed-tree count is wrong: $(printf '%s\n' "$out" | grep '^reviewed_tree')"
+# ...and never an id itself (Codex code pass: a copy printing field 20 passed the
+# aggregates and the canary audit). The control: the id is in the planted record.
+grep -qF 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c "$REPO/.git/codex-passes.tsv" || fail "the planted id is not in the record (the line below tests nothing)"
+case $out in *0f1e2d3c*) fail "the report printed a reviewed range's id" ;; esac
 awk '{ sub(/if \(\$2 == "-"\) \{ notrun\+\+; next \}/, "print $5; &"); print }' "$REPO/scripts/cost-report.sh" > "$REPO/scripts/leaky-passes.sh"
 grep -q 'print \$5; if (\$2 == "-")' "$REPO/scripts/leaky-passes.sh" || fail "the leaky pass-record copy was not made â€” its control tests nothing"
 leak=$(report scripts/leaky-passes.sh 2>&1) || true
@@ -521,4 +538,4 @@ mv "$REPO/.git/codex-passes.tsv" "$WORK/passes.saved"
 out=$(report scripts/cost-report.sh 2>&1) || fail "the report exited non-zero with no pass record"
 printf '%s\n' "$out" | grep -qxF "Codex passes recorded: none (no codex-passes.tsv in the git common dir yet)" || fail "no pass record did not say none"
 
-echo "check-cost-report: GREEN (codex pass record aggregated exactly, its token split summed over the rows that carry it, malformed rows counted and skipped, its canary never printed and a leaky copy caught; prose classes summed from the check's enumeration, a section and an entry key labelled not added, a report-only ceiling printed as one, OVER only over; lines that are not JSON skipped and counted, never costing the files after them; 13 requests deduplicated across messages, a resume and files; removed siblings counted in both spellings, existing foreign ones not; a transcript older than the window not read; skill exposure, obedience and decisions reads on the planted counts; a planted canary never printed and a leaky copy caught)"
+echo "check-cost-report: GREEN (codex pass record aggregated exactly, its token split summed over the rows that carry it, the passes naming their reviewed tree counted, malformed rows counted and skipped, its canary never printed and a leaky copy caught; prose classes summed from the check's enumeration, a section and an entry key labelled not added, a report-only ceiling printed as one, OVER only over; lines that are not JSON skipped and counted, never costing the files after them; 13 requests deduplicated across messages, a resume and files; removed siblings counted in both spellings, existing foreign ones not; a transcript older than the window not read; skill exposure, obedience and decisions reads on the planted counts; a planted canary never printed and a leaky copy caught)"
