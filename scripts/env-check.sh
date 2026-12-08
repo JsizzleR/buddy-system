@@ -48,6 +48,8 @@
 # exists, its config.toml and `buddy diagnose --codex-hooks` of its hooks.json;
 # `claude --version` and `codex --version` (each prints a version and exits: no
 # session is launched) and scripts/measured-versions.tsv beside this script.
+# And, where Codex is, the login files `$SHELL -lc` reads, by name, as text
+# (login-profile-cd below): never run.
 # `go` runs with GOTOOLCHAIN=local
 # and GOTELEMETRY=off: from a checkout pinning a newer toolchain a bare `go
 # version` would download it, and go writes telemetry counters at startup. The done-check
@@ -68,6 +70,7 @@
 # KNOBS, for the done-check only: BUDDY_ENV_CHECK_TMP (default /tmp) is where
 # the harness's scratch root `claude-<uid>` and the /tmp worktree rule are
 # looked for, so a fixture can plant both without touching /tmp.
+# BUDDY_ENV_CHECK_ETC (default /etc) is where the system login files are read.
 set -eu
 # Byte-exact parsing and the ps/awk locale trap: a non-ASCII argv anywhere on
 # the box aborts awk under a UTF-8 locale partway through a process scan.
@@ -130,7 +133,8 @@ gate-matcher|a tool named in the MATCHER of scripts/gate-hook.py that the wired 
 claude-version|a Claude Code newer than the one the wiring was measured on is not re-measured: four such changes were found on one day
 git-version|the commit gate relies on the hook environment git hands it, measured on one git version
 codex-version|a Codex newer than the one the wiring was measured on is not re-measured; only where Codex is installed
-codex-gate|plain Codex is gated only by a hand-wired hooks.json, and an absent hook is a silent allow; only where ~/.codex exists'
+codex-gate|plain Codex is gated only by a hand-wired hooks.json, and an absent hook is a silent allow; only where ~/.codex exists
+login-profile-cd|Codex runs each hook as $SHELL -lc, so a cd in a login file moves every Codex root brake (D-268); files read, never run; only where Codex is'
 
 if [ "$LIST" = 1 ]; then
 	printf '%s\n' "$CHECKS" | while IFS='|' read -r name why; do
@@ -1070,6 +1074,122 @@ if [ -r "$SCRIPTS/codex-gate-row.sh" ]; then
 elif [ -d "${CODEX_HOME:-$HOME/.codex}" ]; then
 	verdict CANNOT-ASSESS codex-gate "no $SCRIPTS/codex-gate-row.sh to read Codex's hooks.json with"
 	fix "run this script from a buddy-system checkout"
+fi
+
+# login-profile-cd (D-268; Fable cross-check, finding 3; the operator's ruling,
+# 2026-12-08 16:59Z: "option b"). Codex starts each hook as `$SHELL -lc <line>`
+# (/bin/sh when its environment has no SHELL) in the session's root, and the
+# gate brakes a Codex session from the directory it runs in. A login file
+# that changes directory moves every hook there: that directory's ledger then
+# refuses every Codex call while it is braked or unreadable, and a session
+# whose workdir leaves its root is no longer braked by it.
+#
+# READ, never run. A first cut ran `$SHELL -lc pwd` from / and from HOME:
+# that runs the user's whole profile, which may write, start an agent or
+# wait, and this script promises none of that (Codex code pass, P1); its
+# output was also the profile's to forge (a printed marker) and a newline in
+# HOME split it. So this row reads the files the login shell would read, as
+# text, by the shell's name, the name taken from the ENVIRONMENT (macOS's
+# bash-as-sh fills an unexported $SHELL from the user database, so a run with
+# none would read zsh's files where Codex runs /bin/sh: Fable cross-check of
+# the row, F2): zsh /etc/zshenv, /etc/zprofile, /etc/zlogin (and under
+# /etc/zsh/, where Linux builds keep them) and the same three dot-files under
+# ZDOTDIR (else HOME); bash /etc/profile, the FIRST of ~/.bash_profile,
+# ~/.bash_login, ~/.profile, then BASH_ENV, which a non-interactive bash reads
+# after them; sh, dash and ksh /etc/profile and ~/.profile. A line holding
+# `cd`, `pushd` or `chdir` at a command's start (line start, after ; & | {
+# or a then/do/else/elif after a space, as in `for d do cd`; then any of
+# then/do/else/elif/if/while/until/!, `NAME=value` words,
+# `builtin`/`command`, a `\`; not after `(`, a subshell, so
+# `x=$(cd "$d" && pwd)` is no hit) outside a whole-line comment is a WARN
+# naming the file and line numbers: a conditional one too (`[ -t 0 ] && cd ~`),
+# and one in a function body, which it cannot tell from one that runs. It
+# also WARNs on a cd past a subshell's first command, in an alias body or a
+# heredoc: advice, read as text. Where no cd is found (a cd found is WARN
+# whatever else is unknown), CANNOT-ASSESS, never PASS (Codex code pass
+# on this design, P1 each; Fable cross-check of the row): a file that is not a
+# regular file (a FIFO would hang awk), a directory that cannot be searched
+# (its files would look absent) or is not absolute, a zsh file with a compiled
+# `.zwc` beside it (zsh runs that instead), a zsh file that sets ZDOTDIR or a
+# bash file that sets BASH_ENV (the later files are then elsewhere), a
+# BASH_ENV that is relative or expands, ksh with no ~/.profile (it then reads
+# ./.profile, the session root's), an unknown shell.
+# It does NOT see a cd in a file those files source, through an alias, a
+# variable or eval, behind a leading redirection (`>/dev/null cd /`) or in a
+# `case` arm, or a Codex environment whose SHELL, ZDOTDIR or BASH_ENV differ
+# from this one's. Only where Codex is: no other harness runs its hooks
+# through a login shell.
+lp_etc=${BUDDY_ENV_CHECK_ETC:-/etc}; lp_etc=${lp_etc%/}
+lp_hits=""; lp_blind=""; lp_read=0; lp_var=""
+lp_blindadd() { case $lp_blind in *" $1;"*) ;; *) lp_blind="$lp_blind $1;" ;; esac; }
+# lp_scan <file> — one login file: absent is nothing (status 1); not
+# absolute, not readable, not a regular file, or in a directory it cannot
+# search joins lp_blind (status 0: bash's first-of stops there too); each cd
+# at a command's start joins lp_hits as file:lines; a line assigning lp_var
+# (ZDOTDIR for zsh, BASH_ENV for bash) joins lp_blind. An absolute path also
+# keeps awk from reading an operand like `a=b/.profile` as an assignment
+# (Fable cross-check, F11).
+lp_scan() {
+	case $1 in /*) ;; *) lp_blindadd "$1"; return 0 ;; esac
+	_d=${1%/*}; [ -n "$_d" ] || _d=/
+	if [ ! -d "$_d" ] || [ ! -x "$_d" ]; then lp_blindadd "$_d"; return 0; fi
+	[ -e "$1" ] || [ -L "$1" ] || return 1
+	if [ ! -f "$1" ] || [ ! -r "$1" ]; then lp_blindadd "$1"; return 0; fi
+	_lp=$(awk '/^[[:space:]]*#/ { next }
+		/(^|[;&|{]|[[:space:]](then|do|else|elif))[[:space:]]*((then|do|else|elif|if|while|until|!)[[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*((builtin|command)[[:space:]]+)?\\?(cd|pushd|chdir)([[:space:];&|)<>]|$)/ { printf "%s%d", (c++ ? "," : ""), NR }' "$1" 2>/dev/null) || { lp_blindadd "$1"; return 0; }
+	lp_read=$((lp_read + 1))
+	[ -z "$_lp" ] || lp_hits="$lp_hits $1:$_lp;"
+	if [ -n "$lp_var" ]; then
+		_la=$(awk -v v="$lp_var=" '/^[[:space:]]*#/ { next } index($0, v) { print NR; exit }' "$1" 2>/dev/null) || _la=?
+		[ -z "$_la" ] || lp_blindadd "$1:$_la sets $lp_var"
+	fi
+	return 0
+}
+# lp_zscan <file> — zsh's: a `<file>.zwc` is run in place of the text when
+# newer, or when the file is absent; it is not read. (A digest of the
+# directory, `<dir>.zwc`, was driven on zsh 5.9 and is not run for a startup
+# file: Fable cross-check, F8.)
+lp_zscan() {
+	if [ -e "$1.zwc" ] || [ -L "$1.zwc" ]; then lp_blindadd "$1.zwc"; fi
+	lp_scan "$1" || :
+}
+if have codex || { [ -n "${CODEX_HOME:-}$HOME" ] && [ -d "${CODEX_HOME:-$HOME/.codex}" ]; }; then
+	lp_shell=$(awk 'BEGIN { s = ENVIRON["SHELL"]; if (s == "") s = "/bin/sh"; printf "%s", s }'); lp_sh=${lp_shell##*/}
+	case $lp_sh in
+	zsh) lp_ud=${ZDOTDIR:-$HOME}; lp_var=ZDOTDIR
+		for f in zshenv zprofile zlogin; do
+			lp_zscan "$lp_etc/$f"
+			if [ -d "$lp_etc/zsh" ]; then lp_zscan "$lp_etc/zsh/$f"; fi
+		done
+		if [ -n "$lp_ud" ]; then for f in .zshenv .zprofile .zlogin; do lp_zscan "$lp_ud/$f"; done; fi ;;
+	bash) lp_ud=$HOME; lp_var=BASH_ENV
+		lp_scan "$lp_etc/profile" || :
+		if [ -n "$lp_ud" ]; then for f in .bash_profile .bash_login .profile; do lp_scan "$lp_ud/$f" && break; done; fi
+		case ${BASH_ENV:-} in
+		'') ;;
+		/*'$'*|/*'`'*) lp_blindadd "BASH_ENV (expands)" ;;
+		/*) lp_scan "$BASH_ENV" || : ;;
+		*) lp_blindadd "BASH_ENV (relative)" ;;
+		esac ;;
+	sh|dash|ksh) lp_ud=$HOME
+		lp_scan "$lp_etc/profile" || :
+		if [ -n "$lp_ud" ]; then
+			lp_scan "$lp_ud/.profile" || { [ "$lp_sh" != ksh ] || lp_blindadd "./.profile (ksh reads the session root's with no ~/.profile)"; }
+		fi ;;
+	*) lp_ud=unknown ;;
+	esac
+	if [ "$lp_ud" = unknown ]; then
+		verdict CANNOT-ASSESS login-profile-cd "SHELL is $lp_shell: this check knows the login files of zsh, bash, sh, dash and ksh only"
+		fix "look for a cd in the files $lp_shell reads as a login shell, by hand, as the user"
+	elif [ -n "$lp_hits" ]; then
+		verdict WARN login-profile-cd "a cd at a command's start in a login file $lp_shell -lc reads ($lp_hits line numbers): Codex runs every hook that way, so if it runs, the gate brakes every Codex session from there, not from its root: refused wherever that directory is braked or its ledger unreadable, unbraked outside its workdir (D-268)"
+		fix "remove the cd from those lines, or confirm it never runs under a non-interactive login shell: no sudo; reversible"
+	elif [ -n "$lp_blind" ] || [ -z "$lp_ud" ]; then
+		verdict CANNOT-ASSESS login-profile-cd "could not read every login file $lp_shell -lc reads:${lp_blind:- HOME is unset, so its dot-files are unknown}"
+		fix "read those files by hand, as the user, for a cd"
+	else
+		verdict PASS login-profile-cd "no cd at a command's start in the $lp_read login file(s) $lp_shell -lc reads; a cd in a file they source, an alias or eval is not seen"
+	fi
 fi
 
 echo "env-check: $npass PASS, $nwarn WARN, $nfail FAIL, $ncant CANNOT-ASSESS. A WARN is advice; only a FAIL exits non-zero."

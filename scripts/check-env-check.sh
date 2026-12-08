@@ -92,6 +92,7 @@ print(json.dumps(e))' "$ENTRY" "$1" "$2"
 
 HOMEFX="$WORK/home"; mkdir -p "$HOMEFX/Library/LaunchAgents" "$HOMEFX/.claude/projects" "$HOMEFX/bin"
 TMPFX="$WORK/tmp"; mkdir -p "$TMPFX/claude-$(id -u)"
+ETCFX="$WORK/etc"; mkdir -p "$ETCFX"
 CO="$WORK/checkout"; mkrepo "$CO"
 # core.hooksPath pinned to an empty directory: a global hooksPath would run the
 # user's own hooks on this commit, outside the fixture (Codex code pass).
@@ -197,17 +198,20 @@ run() {
 	: > "$LOG"
 	_before=$(snapshot)
 	# FX_HOME (default the fixture HOME; empty is staged as empty), FX_SUMMARIES
-	# (the process value of the summaries knob), FX_CODEMODE (Code Mode's, D-190)
-	# and FX_CODEX_HOME are the
-	# per-case environment; unset, each is absent from the run. FX_HOME_UNSET
-	# (any value) runs with no HOME at all. A case sets
+	# (the process value of the summaries knob), FX_CODEMODE (Code Mode's, D-190),
+	# FX_SHELL (SHELL, QA-12), FX_BASH_ENV, FX_ZDOTDIR (QA-12) and FX_CODEX_HOME
+	# are the per-case environment; unset, each is absent from the run.
+	# FX_HOME_UNSET (any value) runs with no HOME at all; FX_SH names the
+	# interpreter (default /bin/sh: dash on CI's Linux, which leaves SHELL
+	# unset where macOS's bash fills it from the user database). A case sets
 	# one, runs, and unsets it: `V=x run` would keep V after a function in sh.
 	out=$(cd "$CO" && env -i HOME="${FX_HOME-$HOMEFX}" PATH="$bin:$STD" STUBLOG="$LOG" STUB_SCENARIO="$sc" \
-		STUB_CACHEVOL="${STUB_CACHEVOL:-}" STUB_OWNVOL="${STUB_OWNVOL:-}" BUDDY_ENV_CHECK_TMP="$TMPFX" \
+		STUB_CACHEVOL="${STUB_CACHEVOL:-}" STUB_OWNVOL="${STUB_OWNVOL:-}" BUDDY_ENV_CHECK_TMP="$TMPFX" BUDDY_ENV_CHECK_ETC="$ETCFX" \
 		${FX_SUMMARIES+"CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES=$FX_SUMMARIES"} \
 		${FX_CODEMODE+"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=$FX_CODEMODE"} \
-		${FX_CODEX_HOME+"CODEX_HOME=$FX_CODEX_HOME"} \
-		${FX_HOME_UNSET+/usr/bin/env -u HOME} /bin/sh "${FX_SCRIPT:-$ROOT/scripts/env-check.sh}" "$@" 2>&1) && rc=0 || rc=$?
+		${FX_CODEX_HOME+"CODEX_HOME=$FX_CODEX_HOME"} ${FX_SHELL+"SHELL=$FX_SHELL"} \
+		${FX_BASH_ENV+"BASH_ENV=$FX_BASH_ENV"} ${FX_ZDOTDIR+"ZDOTDIR=$FX_ZDOTDIR"} \
+		${FX_HOME_UNSET+/usr/bin/env -u HOME} "${FX_SH:-/bin/sh}" "${FX_SCRIPT:-$ROOT/scripts/env-check.sh}" "$@" 2>&1) && rc=0 || rc=$?
 	[ "$_before" = "$(snapshot)" ] || fail "a run ($*) wrote into the fixture:
 $out"
 	[ -z "$(mutations "$LOG")" ] || fail "a run ($*) made a mutating call: $(mutations "$LOG")"
@@ -237,8 +241,8 @@ got=$(mutations "$LOG" | sed 's/ .*//' | tr '\n' ' ')
 # without -B Python writes bytecode beside it, outside the fixture (Codex
 # code pass).
 snapshot() {
-	find "$HOMEFX" "$CO" "$TMPFX" "$ROOT/scripts" -path "$ROOT/scripts/*" ! -path "$ROOT/scripts/__pycache__*" -prune -o -print 2>&1 | sort
-	find "$HOMEFX" "$CO" "$TMPFX" "$ROOT/scripts/__pycache__" -type f -print 2>/dev/null | sort | while IFS= read -r f; do if [ -r "$f" ]; then cksum < "$f"; else ls -l "$f"; fi; done
+	find "$HOMEFX" "$CO" "$TMPFX" "$ETCFX" "$ROOT/scripts" -path "$ROOT/scripts/*" ! -path "$ROOT/scripts/__pycache__*" -prune -o -print 2>&1 | sort
+	find "$HOMEFX" "$CO" "$TMPFX" "$ETCFX" "$ROOT/scripts/__pycache__" -type f -print 2>/dev/null | sort | while IFS= read -r f; do if [ -r "$f" ]; then cksum < "$f"; else ls -l "$f"; fi; done
 }
 # The control: a changed byte in an existing file moves the snapshot.
 _s0=$(snapshot); printf 'y\n' > "$CO/f"; _s1=$(snapshot); printf 'x\n' > "$CO/f"
@@ -510,9 +514,9 @@ grep -q '^go version' "$LOG" || fail "QA-7: go version was not reached"
 run "$BIN_A" "$SC_A" --checkout "$CO" --list
 [ "$rc" -eq 0 ] || fail "QA-6: --list rc=$rc"
 [ ! -s "$LOG" ] || fail "QA-6: --list ran a command: $(cat "$LOG")"
-[ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" -eq 24 ] || fail "QA-6: --list must name the 24 checks:
+[ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" -eq 25 ] || fail "QA-6: --list must name the 25 checks:
 $out"
-for c in platform toolchain path-bin disk-free go-cache-spotlight checkout-spotlight fseventsd ram-sessions go-cache-trim time-machine ac-sleep worktrees-tmp scratch sandbox summaries code-mode user-mcp codex-skill-copy gate-onfailure gate-matcher claude-version git-version codex-version codex-gate; do
+for c in platform toolchain path-bin disk-free go-cache-spotlight checkout-spotlight fseventsd ram-sessions go-cache-trim time-machine ac-sleep worktrees-tmp scratch sandbox summaries code-mode user-mcp codex-skill-copy gate-onfailure gate-matcher claude-version git-version codex-version codex-gate login-profile-cd; do
 	printf '%s\n' "$out" | grep -q "^$c " || fail "QA-6: --list does not name $c"
 done
 run "$BIN_A" "$SC_A" --checkout "$CO" --help
@@ -1118,6 +1122,228 @@ row codex-version | grep -q '^\[CANNOT-ASSESS\] *codex-version *.*\.codex exists
 $(row codex-version)"
 rm -rf "$HOMEFX/.codex"
 
+# QA-12 (D-268; the operator's ruling on Fable finding 3, 2026-12-08 16:59Z):
+# login-profile-cd, which READS the login files `$SHELL -lc` would read and
+# never runs them. Only where Codex is (QA-1's 22 PASS, no ~/.codex and no
+# codex, are the control that no row prints). The system files are read under
+# BUDDY_ENV_CHECK_ETC, a fixture directory in every run. Arms, each beside its
+# control: sh's ~/.profile with `cd /` WARN naming file and line, a banner
+# alone PASS; a cd after &&, after `if` or `elif`, before a redirection (`cd>/dev/null`)
+# and in /etc/profile WARN; a whole-line comment holding `; cd`, a quoted
+# "cd" and a subshell's cd (`$(cd ..)`, `(cd ..)`) PASS; bash reads only the
+# first of .bash_profile/.bash_login/.profile (a cd in .profile behind a
+# clean .bash_profile PASS, in .bash_profile WARN), then BASH_ENV (a cd there
+# WARN, a clean one PASS, one that expands or is relative CANNOT-ASSESS);
+# zsh's ZDOTDIR-or-HOME .zshenv WARN, a clean .zprofile PASS and the same
+# beside a compiled .zwc CANNOT-ASSESS; then one row per file, shell name and
+# start of a command (Fable cross-check, F7), a ZDOTDIR or BASH_ENV set in a
+# scanned file, ksh with no ~/.profile, a relative HOME and no SHELL in the
+# environment under the default sh (F1, F2, F4, F10, F11); an
+# unknown shell, an unreadable file, a FIFO (which would hang a reader), a
+# HOME it cannot search and an empty HOME CANNOT-ASSESS, never PASS; SHELL
+# unset under dash (CI's /bin/sh) is Codex's /bin/sh, not an abort. Every
+# case also holds rc 0 and the count line (Codex code pass on this design,
+# P2: an abort right after the row printed it and passed). A profile that
+# would write if run proves it is never run: the snapshot rule of every run.
+mkdir -p "$HOMEFX/.codex"
+lp_row() { printf '%s\n' "$out" | grep -A1 'login-profile-cd'; }
+lp_done() { [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q '^env-check: [0-9]* PASS, [0-9]* WARN, [0-9]* FAIL, [0-9]* CANNOT-ASSESS\.'; }
+lp_want() { # <verdict> <pattern> <case>
+	lp_done || fail "QA-12: $3: rc=$rc or no count line (an abort):
+$out"
+	lp_row | grep -q "^\\[$1\\] *login-profile-cd *$2" || fail "QA-12: $3:
+$(lp_row)"
+	[ -z "$(shape "$out")" ] || fail "QA-12: $3: shape:$(shape "$out")"
+}
+lp_run() { printf '%s' "$1" > "$HOMEFX/$2"; run "$BIN_A" "$SC_A" --checkout "$CO"; rm -f "$HOMEFX/$2"; }
+FX_SHELL=/bin/sh
+lp_run 'echo welcome
+cd /
+: > "$HOME/ran"
+' .profile
+lp_want WARN "a cd at a command's start in a login file /bin/sh -lc reads ( $HOMEFX/.profile:2;" "a cd in ~/.profile must WARN with file and line"
+[ ! -e "$HOMEFX/ran" ] || fail "QA-12: the profile was run"
+# The abort control: the same output cut after the row, or with rc 2, is no run.
+_lp_out=$out; out=$(printf '%s\n' "$_lp_out" | grep -v '^env-check: '); lp_done && fail "QA-12: the count-line check missed a truncated run"
+out=$_lp_out; rc=2; lp_done && fail "QA-12: the count-line check missed rc 2"
+rc=0
+lp_run 'echo welcome
+' .profile
+lp_want PASS "no cd at a command's start in the 1 login file" "a profile with no cd must PASS (the control)"
+lp_run '[ -t 0 ] && cd "$HOME/w"; x=1
+' .profile
+lp_want WARN ".*\\.profile:1;" "a cd after && must WARN"
+lp_run 'x=1
+if cd /w 2>/dev/null; then :; fi
+' .profile
+lp_want WARN ".*\\.profile:2;" "a cd after if must WARN"
+lp_run 'if false; then :;elif cd /; then :; fi
+' .profile
+lp_want WARN ".*\\.profile:1;" "a cd after ;elif (no space: the keyword run, not the spaced start) must WARN"
+lp_run '# cd /
+# x; cd /
+echo "cd /"; alias c="cd /"
+x=$(cd "$HOME" && pwd); (cd / && ls)
+' .profile
+lp_want PASS "no cd" "a comment, a quoted cd and a subshell's cd must PASS"
+printf 'cd /\n' > "$ETCFX/profile"; run "$BIN_A" "$SC_A" --checkout "$CO"; rm -f "$ETCFX/profile"
+lp_want WARN ".*$ETCFX/profile:1;" "a cd in the system profile must WARN"
+# A FIFO: a reader would block on open. The unblocker opens it for WRITING
+# after 10 s, which waits for a reader however late it comes (a read-write
+# open did not: Codex re-verify, P2), so a regressed row PASSes (and fails)
+# instead of hanging the check; the fixed row never opens it, and the
+# unblocker, still blocked, is killed.
+mkfifo "$HOMEFX/.profile"
+( sleep 10; : > "$HOMEFX/.profile" ) >/dev/null 2>&1 & lp_unblock=$!
+run "$BIN_A" "$SC_A" --checkout "$CO"
+kill "$lp_unblock" 2>/dev/null || :; wait "$lp_unblock" 2>/dev/null || :; rm -f "$HOMEFX/.profile"
+lp_want CANNOT-ASSESS "could not read every login file /bin/sh -lc reads: $HOMEFX/.profile;" "a FIFO profile must be CANNOT-ASSESS"
+FX_SHELL=/bin/bash
+printf 'echo hi\n' > "$HOMEFX/.bash_profile"
+lp_run 'cd /
+' .profile
+lp_want PASS "no cd" "bash reads only its first login dot-file: a cd in .profile behind .bash_profile must PASS"
+lp_run 'pushd /tmp
+' .bash_profile
+lp_want WARN ".*\\.bash_profile:1;" "a pushd in .bash_profile must WARN"
+lp_run 'cd>/dev/null /
+' .bash_profile
+lp_want WARN ".*\\.bash_profile:1;" "a cd before a redirection must WARN"
+printf 'echo hi\n' > "$HOMEFX/.bash_profile"
+printf 'cd /\n' > "$WORK/benv"
+FX_BASH_ENV=$WORK/benv; run "$BIN_A" "$SC_A" --checkout "$CO"
+lp_want WARN ".*$WORK/benv:1;" "a cd in BASH_ENV must WARN"
+printf 'echo hi\n' > "$WORK/benv"; run "$BIN_A" "$SC_A" --checkout "$CO"
+lp_want PASS "no cd at a command's start in the 2 login file" "a clean BASH_ENV must PASS, read beside .bash_profile"
+FX_BASH_ENV='/x/$HOME/e'; run "$BIN_A" "$SC_A" --checkout "$CO"
+lp_want CANNOT-ASSESS "could not read every login file /bin/bash -lc reads: BASH_ENV (expands);" "a BASH_ENV that expands must be CANNOT-ASSESS"
+FX_BASH_ENV=benv; run "$BIN_A" "$SC_A" --checkout "$CO"; unset FX_BASH_ENV
+lp_want CANNOT-ASSESS "could not read every login file /bin/bash -lc reads: BASH_ENV (relative);" "a relative BASH_ENV must be CANNOT-ASSESS"
+rm -f "$WORK/benv" "$HOMEFX/.bash_profile"
+FX_SHELL=/bin/zsh
+lp_run 'builtin cd /
+' .zshenv
+lp_want WARN ".*\\.zshenv:1;" "a cd in zsh's .zshenv must WARN"
+lp_run 'echo hi
+' .zprofile
+lp_want PASS "no cd at a command's start in the 1 login file" "a clean .zprofile must PASS (the .zwc control)"
+: > "$HOMEFX/.zprofile.zwc"
+lp_run 'echo hi
+' .zprofile
+rm -f "$HOMEFX/.zprofile.zwc"
+lp_want CANNOT-ASSESS "could not read every login file /bin/zsh -lc reads: $HOMEFX/.zprofile.zwc;" "a compiled .zprofile.zwc must be CANNOT-ASSESS"
+# Fable cross-check of the row (F7: six mutants together stayed GREEN): each
+# file, each shell name and each start of a command, one row apiece.
+lp_run 'cd /
+' .zlogin
+lp_want WARN ".*\\.zlogin:1;" "a cd in zsh's .zlogin must WARN"
+printf 'cd /\n' > "$ETCFX/zprofile"; run "$BIN_A" "$SC_A" --checkout "$CO"; rm -f "$ETCFX/zprofile"
+lp_want WARN ".*$ETCFX/zprofile:1;" "a cd in zsh's /etc/zprofile must WARN"
+mkdir -p "$ETCFX/zsh"; printf 'cd /\n' > "$ETCFX/zsh/zlogin"; run "$BIN_A" "$SC_A" --checkout "$CO"; rm -rf "$ETCFX/zsh"
+lp_want WARN ".*$ETCFX/zsh/zlogin:1;" "a cd in zsh's /etc/zsh/zlogin (Linux builds, F5) must WARN"
+ZD="$WORK/zd"; mkdir -p "$ZD"; printf 'echo hi\n' > "$ZD/.zprofile"
+FX_ZDOTDIR=$ZD; lp_run 'cd /
+' .zprofile
+lp_want PASS "no cd" "with ZDOTDIR set, HOME's .zprofile is not zsh's: PASS"
+printf 'cd /\n' > "$ZD/.zprofile"; run "$BIN_A" "$SC_A" --checkout "$CO"; unset FX_ZDOTDIR; rm -rf "$ZD"
+lp_want WARN ".*$ZD/\\.zprofile:1;" "a cd in ZDOTDIR's .zprofile must WARN"
+lp_run 'export ZDOTDIR="$HOME/.config/zsh"
+' .zshenv
+lp_want CANNOT-ASSESS "could not read every login file /bin/zsh -lc reads: $HOMEFX/.zshenv:1 sets ZDOTDIR;" "a ZDOTDIR set in ~/.zshenv (F1) must be CANNOT-ASSESS"
+printf 'cd /\n' > "$ETCFX/zshenv"; run "$BIN_A" "$SC_A" --checkout "$CO"; rm -f "$ETCFX/zshenv"
+lp_want WARN ".*$ETCFX/zshenv:1;" "a cd in zsh's /etc/zshenv must WARN"
+lp_run 'ZDOTDIR=/x
+cd /
+' .zshenv
+lp_want WARN ".*\\.zshenv:2;" "a cd beside a ZDOTDIR assignment is WARN: a cd found wins over the unknown"
+FX_SHELL=/bin/bash
+lp_run 'cd /
+' .profile
+lp_want WARN ".*\\.profile:1;" "bash's ~/.profile, with no .bash_profile or .bash_login, must WARN"
+lp_run 'cd /
+' .bash_login
+lp_want WARN ".*\\.bash_login:1;" "a cd in .bash_login (no .bash_profile) must WARN"
+lp_run 'BASH_ENV=/x/e
+' .bash_profile
+lp_want CANNOT-ASSESS "could not read every login file /bin/bash -lc reads: $HOMEFX/.bash_profile:1 sets BASH_ENV;" "a BASH_ENV set in .bash_profile (F10) must be CANNOT-ASSESS"
+FX_SHELL=/bin/sh
+lp_run 'x=1; cd /
+x || cd /
+{ cd /; }
+command cd /
+if [ -d / ]
+then cd /
+fi
+for d in /; do cd $d; done
+! cd /x
+\cd /usr
+CDPATH= cd /usr
+chdir /usr
+if true;then cd /usr;fi
+until cd /; do :; done
+else cd /
+while cd /; do :; done
+set -- x; for d do cd /; done
+' .profile
+lp_want WARN ".*\\.profile:1,2,3,4,6,8,9,10,11,12,13,14,15,16,17;" "each start of a command (; || { command then do ! \\ NAME= chdir ;then until else while, for-do) must WARN, the bare if line not"
+FX_SHELL=/bin/dash
+lp_run 'cd /
+' .profile
+lp_want WARN ".*/bin/dash -lc reads ( $HOMEFX/\\.profile:1;" "dash's ~/.profile must WARN"
+FX_SHELL=/bin/ksh
+lp_run 'cd /
+' .profile
+lp_want WARN ".*/bin/ksh -lc reads ( $HOMEFX/\\.profile:1;" "ksh's ~/.profile must WARN"
+run "$BIN_A" "$SC_A" --checkout "$CO"
+lp_want CANNOT-ASSESS "could not read every login file /bin/ksh -lc reads: \\./\\.profile (ksh" "ksh with no ~/.profile (F4: it reads the root's ./.profile) must be CANNOT-ASSESS"
+FX_SHELL=/bin/sh
+FX_HOME='a=b' FX_CODEX_HOME="$HOMEFX/.codex"; run "$BIN_A" "$SC_A" --checkout "$CO"; unset FX_HOME FX_CODEX_HOME
+lp_want CANNOT-ASSESS "could not read every login file /bin/sh -lc reads: a=b/\\.profile;" "a relative HOME (F11) must be CANNOT-ASSESS"
+unset FX_SHELL
+lp_run 'cd /
+' .profile
+lp_want WARN ".*/bin/sh -lc reads ( $HOMEFX/\\.profile:1;" "no SHELL in the environment is Codex's /bin/sh, not the user database's (F2)"
+FX_SHELL=$WORK/fish
+run "$BIN_A" "$SC_A" --checkout "$CO"
+lp_want CANNOT-ASSESS "SHELL is .*fish: this check knows" "an unknown shell must be CANNOT-ASSESS"
+FX_SHELL=/bin/sh
+printf 'echo hi\n' > "$HOMEFX/.profile"; chmod 000 "$HOMEFX/.profile"
+if [ -r "$HOMEFX/.profile" ]; then
+	echo "check-env-check: QA-12's unreadable-profile case NOT RUN (running as a user who can read a mode-000 file)" >&2
+else
+	run "$BIN_A" "$SC_A" --checkout "$CO"
+	lp_want CANNOT-ASSESS "could not read every login file /bin/sh -lc reads: $HOMEFX/.profile;" "an unreadable profile must be CANNOT-ASSESS"
+fi
+chmod 644 "$HOMEFX/.profile"; rm -f "$HOMEFX/.profile"
+# A HOME it cannot search hides its files as absent; its control, searchable, WARNs.
+LH="$WORK/lockedhome"; mkdir -p "$LH"; printf 'cd /\n' > "$LH/.profile"
+FX_HOME=$LH FX_CODEX_HOME="$HOMEFX/.codex"; run "$BIN_A" "$SC_A" --checkout "$CO"
+lp_want WARN ".*$LH/\\.profile:1;" "a searchable HOME's cd must WARN (the control)"
+chmod 000 "$LH"
+if [ -x "$LH" ]; then
+	echo "check-env-check: QA-12's unsearchable-HOME case NOT RUN (running as a user who can search a mode-000 directory)" >&2
+else
+	run "$BIN_A" "$SC_A" --checkout "$CO"
+	lp_want CANNOT-ASSESS "could not read every login file /bin/sh -lc reads: $LH;" "a HOME it cannot search must be CANNOT-ASSESS"
+fi
+chmod 755 "$LH"; unset FX_HOME FX_CODEX_HOME
+FX_HOME= FX_CODEX_HOME="$HOMEFX/.codex"; run "$BIN_A" "$SC_A" --checkout "$CO"; unset FX_HOME FX_CODEX_HOME
+lp_want CANNOT-ASSESS "could not read every login file /bin/sh -lc reads: HOME is unset" "an empty HOME must be CANNOT-ASSESS"
+unset FX_SHELL
+# SHELL unset: dash leaves it so (macOS's bash-as-sh fills it in), and Codex
+# then runs /bin/sh; a bare $SHELL under set -u aborted here (Codex code pass, P1).
+lp_dash=$(command -v dash 2>/dev/null || true)
+if [ -z "$lp_dash" ]; then
+	echo "check-env-check: QA-12's unset-SHELL case NOT RUN (no dash on PATH)" >&2
+else
+	FX_SH=$lp_dash
+	lp_run 'cd /
+' .profile
+	unset FX_SH
+	lp_want WARN "a cd at a command's start in a login file /bin/sh -lc reads ( $HOMEFX/.profile:1;" "SHELL unset must read /bin/sh's files, not abort"
+fi
+rm -rf "$HOMEFX/.codex"
+
 # Python is passed with -c, never a heredoc: macOS /bin/sh writes a heredoc to
 # a temporary file (Codex code pass). Control: the same pattern finds one.
 heredoc() { grep -n '<<' "$1" | grep -v '^[0-9]*:[[:space:]]*#' || true; }
@@ -1125,4 +1351,4 @@ printf 'x=$(python3 - <<%sPY%s\n' "'" "'" > "$WORK/heredoc-ctl"
 [ -n "$(heredoc "$WORK/heredoc-ctl")" ] || fail "QA-9: the heredoc detector missed its planted control"
 [ -z "$(heredoc "$ROOT/scripts/env-check.sh")" ] || fail "QA-9: env-check.sh holds a heredoc (a temporary file under macOS sh): $(heredoc "$ROOT/scripts/env-check.sh")"
 
-echo "check-env-check: GREEN (QA-1 good machine 22 PASS + stubs reached, QA-1b a different buddy on PATH WARN naming both + a link to the installed one PASS, QA-2 indexed subfolder CANNOT-ASSESS + .noindex PASS + CPU WARN, QA-3 bad machine 2 FAIL 19 WARN exit 1 + fix shapes, QA-4 PATH advice + python3 WARN + settings rows CANNOT-ASSESS without it, QA-5 non-macOS CANNOT-ASSESS never PASS, QA-7 failed reads CANNOT-ASSESS + comment/env-only trim not scheduled + go held to the installed toolchain, QA-6 --list runs nothing + --help + refusals, QA-8 the Codex row: none without ~/.codex, NOT WIRED, wired via diagnose, findings, refusal, unreadable, config.toml hooks, QA-9 sandbox WARN with and without the wait-check clause + summaries and code-mode PASS/WARN/CANNOT-ASSESS by env and settings + codex-skill-copy PASS/WARN/CANNOT-ASSESS, through gate-hook.py's decode (NaN, depth) + glob in CODEX_HOME + unset HOME + unresolvable symlink + newline in a path + no heredoc, QA-10 ram-sessions at its 2048 MB boundary over max(12, running) + CANNOT-ASSESS without a RAM size, user-mcp WARN only on a user-scope command, PASS on remote and local scope, CANNOT-ASSESS unread, QA-11 gate-onfailure WARN counted N of M + no gate WARN, gate-matcher against MATCHER (a short one WARN naming the name, *, regex CANNOT-ASSESS, a MATCHER grown in a copy), claude/git/codex newer and older WARN by number never FAIL, no version or no table row CANNOT-ASSESS, a moved table row; every run: no write (names + contents), no mutating call, claude and codex asked --version only; planted mutation, launch and overwrite controls)"
+echo "check-env-check: GREEN (QA-1 good machine 22 PASS + stubs reached, QA-1b a different buddy on PATH WARN naming both + a link to the installed one PASS, QA-2 indexed subfolder CANNOT-ASSESS + .noindex PASS + CPU WARN, QA-3 bad machine 2 FAIL 19 WARN exit 1 + fix shapes, QA-4 PATH advice + python3 WARN + settings rows CANNOT-ASSESS without it, QA-5 non-macOS CANNOT-ASSESS never PASS, QA-7 failed reads CANNOT-ASSESS + comment/env-only trim not scheduled + go held to the installed toolchain, QA-6 --list runs nothing + --help + refusals, QA-8 the Codex row: none without ~/.codex, NOT WIRED, wired via diagnose, findings, refusal, unreadable, config.toml hooks, QA-9 sandbox WARN with and without the wait-check clause + summaries and code-mode PASS/WARN/CANNOT-ASSESS by env and settings + codex-skill-copy PASS/WARN/CANNOT-ASSESS, through gate-hook.py's decode (NaN, depth) + glob in CODEX_HOME + unset HOME + unresolvable symlink + newline in a path + no heredoc, QA-10 ram-sessions at its 2048 MB boundary over max(12, running) + CANNOT-ASSESS without a RAM size, user-mcp WARN only on a user-scope command, PASS on remote and local scope, CANNOT-ASSESS unread, QA-11 gate-onfailure WARN counted N of M + no gate WARN, gate-matcher against MATCHER (a short one WARN naming the name, *, regex CANNOT-ASSESS, a MATCHER grown in a copy), claude/git/codex newer and older WARN by number never FAIL, no version or no table row CANNOT-ASSESS, a moved table row; every run: no write (names + contents), no mutating call, claude and codex asked --version only, QA-12 login-profile-cd only where Codex is, files read never run, rc 0 and the count line each: a cd in ~/.profile at each start of a command (after && or if or elif, before a redirection, ;then, NAME=, \\cd, chdir, else, while, for d do), in /etc/profile, bash's first dot-file and .bash_login, BASH_ENV, zsh's .zshenv, .zlogin, /etc/zprofile, /etc/zsh/zlogin and ZDOTDIR's, dash's and ksh's .profile, with SHELL absent or unset under dash WARN, no cd, a comment, a quoted or subshell cd, bash's later dot-file, HOME's .zprofile beside ZDOTDIR, a clean BASH_ENV or .zprofile PASS, an unknown shell, an unreadable file, a FIFO, a .zwc, a ZDOTDIR or BASH_ENV set in a scanned file, an expanding or relative BASH_ENV, ksh with no .profile, an unsearchable, relative or empty HOME CANNOT-ASSESS; planted mutation, launch and overwrite controls)"

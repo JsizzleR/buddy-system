@@ -4143,6 +4143,7 @@ func gateClaims(args []string, env Env) int {
 	// F-04, 2026-10-06, reproduced outside any repo): the D-044 fleet-wide-deny
 	// class, and a breach of invariant 3. A conflict still refuses wherever a
 	// home or TARGET ledger governs the call.
+	marked := codexMarked(h, env) // before classifyHook rewrites h.Harness (rootbrake.go)
 	idErr := classifyHook(&h, env)
 	if h.ToolName == "" {
 		// Structurally valid JSON that is semantically not a PreToolUse
@@ -4228,6 +4229,21 @@ func gateClaims(args []string, env Env) int {
 		}
 		targetRepos.homeKey = filepath.Join(store.Fold(canon(rc.top)), ".git")
 	}
+	// A Codex session's root brakes it too, wherever the call's workdir is
+	// (#189, D-268; rootbrake.go): before every arm below that can allow, the
+	// home's own ledger left to the home's brake, and with an ambiguous
+	// identity only as jurisdiction (that arm, below).
+	root := sessionRoot(h, env, marked)
+	if root != "" && idErr == nil {
+		var homeCD os.FileInfo
+		if st != nil {
+			homeCD, _ = os.Stat(filepath.Dir(rc.ledger))
+		}
+		if reason := gateRootBrake(h, env, root, homeCD); reason != "" {
+			deny(env, reason)
+			return 0
+		}
+	}
 	route := shellPatchRoute(h)
 	shellPatch := route.refuses()
 	// shellCmd is shellPatchRoute's own condition: a command the shell walker
@@ -4279,6 +4295,18 @@ func gateClaims(args []string, env Env) int {
 		}
 		if reason := governedAny(h, env, dirs, why, targetRepos); reason != "" {
 			deny(env, reason)
+			return 0
+		}
+		if root != "" && idErr != nil {
+			// The root's jurisdiction, in a cache of its own: governedAny keys
+			// by the nearest .git entry, so in the call's a root and a reached
+			// directory sharing one (a bare repository nested in a ledgerless
+			// one) answered for each other (Codex design pass, P1; panel lens A).
+			own := &gateCache{m: make(map[string]gateRepo)}
+			defer own.closeAll()
+			if reason := governedAny(h, env, []string{root}, why, own); reason != "" {
+				deny(env, reason)
+			}
 		}
 		return 0
 	}
@@ -4774,7 +4802,14 @@ func gateBrake(h hookInput, repo gateRepo) gateRepo {
 			repo.paused = fmt.Sprintf("buddy: target repo ledger read failed (%s); refusing %s",
 				fence.Line(err.Error(), 512), fencedTool(h))
 		case paused:
-			msg := fmt.Sprintf("the operator paused edits in %s (buddy pause)", fence.Line(repo.rc.top, 512))
+			where := repo.rc.top
+			if where == "" {
+				// A ledger with no worktree (a bare repository) names its own
+				// directory: "paused edits in  (buddy pause)" named nothing
+				// (#189 panel lens A).
+				where = filepath.Dir(repo.rc.ledger)
+			}
+			msg := fmt.Sprintf("the operator paused edits in %s (buddy pause)", fence.Line(where, 512))
 			if note != "" {
 				msg += ": " + fence.Line(note, 512)
 			}

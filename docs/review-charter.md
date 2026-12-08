@@ -681,9 +681,9 @@ ledger row entered through the CLI (D-006).
     refuses where a ledger governs, naming the tool; unparsed, `cwd` or not (D-259). An identity conflict refuses only where a home or target
     ledger governs; read-only tools pass. Lexical and physical spellings, each followed and as
     the link entry, and a dangling link's target are checked; any held refuses. A home
-    claim on a path in a nested repo refuses, bar a registered worktree. A target repo's pause applies to
-    a cross-repo edit and to a literal `cd`/`git -C` into it (at most four
-    reached keys; variables, scripts and absolute-path writes stay open, D-138, D-267). Do not propose parsing shell-routed patches, refusing identity
+    claim on a path in a nested repo refuses, bar a registered worktree. A repo's pause applies to
+    a cross-repo edit, a literal `cd`/`git -C` into it (four keys max;
+    variables, scripts, absolute-path writes open, D-138) and a Codex root in it (D-267, D-268). Do not propose parsing shell-routed patches, refusing identity
     conflicts machine-wide, checking one spelling, or a walk the first ledger ends.
 
 75. **`buddy-adapter` is the one opt-in exception to "buddy launches, wakes and ends nothing"

@@ -374,7 +374,15 @@ failed hook and the call goes ahead.
 
 The explicit `BUDDY_HARNESS=codex` marker identifies a Codex hook even if the
 hook process lacks the shell's native thread variable. It does not grant
-permissions. `buddy diagnose --codex-hooks <absolute hooks.json>` lists any
+permissions. It does make the session's root brake it: the payload's `cwd` is a
+shell call's workdir (since 0.166.0), and the gate also applies the brake of
+every ledger governing its own process directory, which Codex sets to the
+session's root (`-C`; codex-rs 0.162.1 to 0.172.0 read, 0.172.0's `-c` layer
+measured), so a paused root stops a call whose workdir lies elsewhere. Claims
+stay judged by path; `CODEX_THREAD_ID` alone does not turn it on. Codex runs
+each hook as `$SHELL -lc`, so a login profile that changes directory moves the
+gate there, and that directory's brake, or its unreadable ledger, then refuses
+every Codex call, or, from a plain one, stops none whose workdir leaves the root: keep `cd` out of login profiles; `sh scripts/env-check.sh` flags one (`login-profile-cd`, D-268). `buddy diagnose --codex-hooks <absolute hooks.json>` lists any
 buddy command in a layer that lacks it (see "Offline compatibility diagnostic"). Review the exact definition through Codex `/hooks`: new or changed
 untrusted hooks are skipped, so an edited gate line fails open until it is
 trusted again. Configuration, trust and observed enforcement are
@@ -1022,7 +1030,10 @@ that changes into it LITERALLY (`cd <repo>`, `pushd`, `git -C <repo>`, `env
 `watch '...'`), which is why `logger 'cd <repo>'` from a paused session is
 denied too (D-138). "Inside the repository" includes a nested repository, with
 a ledger of its own or none (a vendored clone, a submodule): every ledger above
-it applies (D-212, D-226). Not stopped, because the gate cannot
+it applies (D-212, D-226). Under a hook marked Codex (`BUDDY_HARNESS=codex` or
+`buddy_harness`), a session whose root is inside the repository is stopped
+whatever its call's workdir: the gate also reads the brake governing its own
+process directory, the session's root (D-268). Not stopped, because the gate cannot
 place them: a command from outside the repository that reaches it through a
 variable (`cd "$d"`), a command substitution, a script or Makefile that
 changes directory, or a write by absolute path with no `cd` (`echo x >
