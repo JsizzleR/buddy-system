@@ -21,7 +21,7 @@ buddy skill's):
   2", "sections 1-4 final").
 - **READY** (a chore or lite lane's: it parks, the path and version word in its
   message) is a wait ON the run with the path and version word in its note,
-  `buddy wait --on <run> --until 4h --note "READY: <path> <version word>"`,
+  `buddy wait --on <run> --until 12h --note "READY: <path> <version word>"`,
   so the run's outcome reaches the lane as LANDED. Until some rider declares
   at a commit, `buddy who <run>` lists waiters by name and age only: read the
   note with `buddy wait ls`, or in the lane's message.

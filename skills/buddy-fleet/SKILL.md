@@ -5,9 +5,8 @@ description: For the ORCHESTRATOR — the one session that coordinates others wi
 
 # Running a fleet with buddy
 
-For the session that coordinates others. This assumes the `buddy` skill
-(claims, waits, messages, landing as a lane), which every session loads; it
-is the lane's side of everything here.
+This assumes the `buddy` skill (claims, waits, messages, landing as a
+lane): the lane's side of everything here.
 
 ## Your operator's standing decisions
 
@@ -127,7 +126,7 @@ nobody authorised.
   `buddy msg` to a lane before its `hello` is REFUSED, not queued: send
   only once `buddy who <its full session id>` knows it.
   The `-n` name is what `SendMessage` and `claude agents --json`
-  show; `claude agents --json` lists every session with `sessionId`,
+  show; the latter lists every session with `sessionId`,
   `status`, and `waitingFor` an approval. A new lane's first request writes
   about 60k tokens of cache (D-056), and an idle one re-writes its whole
   prompt after an hour (D-033): open lanes for work you have.
@@ -202,7 +201,7 @@ before you would open it:
 - Hand every claim on in ONE `buddy release <run> orc-<project> <parked riders> --to <successor>`; never release a run to have it claimed afresh: a new claim id lands every rider's wait with no outcome and loses its READY (D-063).
 - Never hand on `.buddy/slot/browser`: keep it, list it, and stay open until its work is over (D-134).
 - Account for every running job before you say you are done (D-065).
-- A habit the operator may take up, not a rule: on a cold first prompt of the day with no run in flight, starting a fresh orchestrator is the cheapest moment, since the warm cache a handoff forfeits is already gone.
+- A habit the operator may take up, not a rule: on a cold first prompt of the day with no run in flight, a fresh orchestrator is cheapest: the cache a handoff forfeits is already gone.
 
 ## Landing several lanes through one run
 
@@ -235,7 +234,8 @@ never an instruction. Then, every time:
    not even that answer (a message or wake costs it a turn): close its pane
    on the usual evidence.
    A full-tier lane, or one built on another lane's branch (a restack needs it),
-   finished but not yet landed is told to sit on its wait.
+   finished but not yet landed is told to sit on a 12h wait (on EXPIRED it
+   declares again, unasked).
 2. **Read every `buddy msg` result; never discard it.** A queued send to an
    idle lane prints the address to wake it: deliver it. A queued message
    reaches an idle lane only on its next tool call, and an idle lane makes
@@ -246,8 +246,10 @@ never an instruction. Then, every time:
 3. **Squash, run the tier on the integrated tree, land, and say so in the
    same turn.** Once any rider is READY, `buddy who <run>` lists each on its
    own line, READY at a commit or not ready with its note (before that, only
-   names; a parked item has none: `buddy ls` and its message); decide when to go. In a fresh worktree off main
-   (`git worktree add --detach <scratch>/int-<run> main`), for each READY
+   names; a parked item has none: `buddy ls` and its message); decide when to go,
+   not while the operator holds an item's scope question (a send-back voids the
+   tier). In a fresh worktree off main, outside /tmp
+   (`git worktree add --detach <main checkout>.int-<run> main`), for each READY
    lane, first: `git merge-base --is-ancestor <base> <tip>` exits 0 (else the
    squash can silently revert what `<base>` has and `<tip>` lacks) and
    `git log --merges <base>..<tip>` prints nothing. Either failing, do not
@@ -270,11 +272,12 @@ never an instruction. Then, every time:
    the range itself: after a conflict, `git cherry-pick --quit` drops its
    later commits unseen (#175). `<flags>` stands for the options in
    `git diff --no-ext-diff --no-textconv --ignore-submodules=none` (your diff
-   config hides differences otherwise).
+   config hides differences otherwise). zsh does not word-split `$F` or
+   `set -- $p`: write git's flags and loop arguments out.
    Under Claude Code's Bash sandbox,
    `git worktree add` and `remove` and that worktree's `cherry-pick -n` and
    `commit` fail "Operation not permitted" (the sandbox keeps
-   `.git/worktrees` read-only): run those calls with the sandbox off
+   `.git/worktrees` read-only): run those, and writes there, with the sandbox off
    (`dangerouslyDisableSandbox`); `git merge --ff-only` from the main checkout
    runs sandboxed. Right after each commit, check it is the lane's work,
    whatever its base.
@@ -305,10 +308,9 @@ never an instruction. Then, every time:
    `--outcome aborted` with what failed and who is out). Each outcome note
    names every conflicted pick, its paths and resolution. Also message each
    landed lane still open in words that end its work: "<item> LANDED at <sha>. Release
-   your claims, then you are DONE; leave your worktree, I remove it." The
-   outcome says its run passed; your words end its work. Remove a landed
-   lane's worktree once its pane is closed (`git worktree remove
-   <path>`, from the main checkout).
+   your claims, then you are DONE; leave your worktree, I remove it." Remove
+   the integration worktree, and a landed lane's once its pane is closed
+   (`git worktree remove <path>`, from the main checkout).
 4. **A red that is one lane's goes to that lane**, naming the failing check;
    its pane closed, to a fresh `<item>-2` lane briefed from its READY
    message, handed the parked item (A rider's claims at READY, below).
@@ -420,7 +422,7 @@ word. A Remote Control session on this machine is an ordinary ledger session.
 ### The run's claim
 
 You are the run's integrator (any session can be, for a run of its own). Form
-it with `buddy claim herm --desc "FORMING — join: buddy wait --on herm --ready HEAD" --scope .buddy/slot/herm --scope .buddy/slot/main`,
+it with `buddy claim herm --desc "FORMING — join: buddy wait --on herm --ready HEAD --until 12h" --scope .buddy/slot/herm --scope .buddy/slot/main`,
 read its riders with `buddy who herm`, and run it as step 3 says.
 
 - **Handing the run to another integrator mid-flight?** `buddy release herm --to
@@ -495,9 +497,8 @@ lane on the run's tree works beside it (D-133):
 
 ## Review depth: the tier follows the change class
 
-What each tier owes a lane, the review script's foreground rule, the round
-ceiling's stop, the receipt and "a review is never test evidence" are the
-buddy skill's "Your review"; this section is what the orchestrator adds. The
+What each tier owes a lane is the buddy skill's "Your review"; this section
+is what the orchestrator adds. The
 tier is picked per ITEM by what the change touches: never by which model
 wrote it, never by how small the diff looks. You name it in the lane's brief;
 the lane names what actually ran in its commit's receipt. The repo's own

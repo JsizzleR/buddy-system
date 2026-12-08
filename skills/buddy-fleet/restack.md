@@ -98,7 +98,7 @@ The recipe:
 6. **Nothing lands until every restacked lane has re-reported.** B checks out
    its new tip (after a clean restack its worktree already holds it: confirm
    with `git log -1`), re-runs its item's checks, and declares READY on it,
-   `buddy wait --on <run> --ready HEAD --until 4h`, with a READY message in
+   `buddy wait --on <run> --ready HEAD --until 12h`, with a READY message in
    its own words naming the new sha and the checks. Its earlier READY named a
    commit that no longer exists on its branch, and no gate looked at the new
    one.

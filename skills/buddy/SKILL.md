@@ -154,13 +154,14 @@ outcome is the close.
    - **full: park until LANDED.** A red there is likeliest to need what only
      your context holds (the design pass, the panel's findings, the folds).
      Declare and park in one call under run_in_background,
-     `buddy wait --on <run> --ready HEAD --until 4h --block` (it declares at
+     `buddy wait --on <run> --ready HEAD --until 12h --block` (it declares at
      once; its exit is your wake), so `buddy who <run>` lists you at a commit
      and the outcome reaches you as LANDED; then
      `buddy msg orc-<project> "<item> READY: <the above>"`, and deliver the
      wake. The run's description says its tier passes 50 minutes? Declare
      without the block, `&& buddy msg ...`, and arm `/loop buddy wait check`:
-     a block keeps no cache warm.
+     a block keeps no cache warm. EXPIRED with the run still open? Declare it
+     again without asking, though the EXPIRED line says to ask.
    - **Then:** when your wait exits, you commit after parking, the park is
      refused, or the deliverable is not code, read `landed.md` beside this file.
      Kept here: a PASS is `buddy release <item> --outcome pass` in the DONE
