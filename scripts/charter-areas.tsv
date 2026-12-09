@@ -179,3 +179,4 @@ given	135	all	# stub
 given	136	all	# stub
 given	137	all	# stub
 given	138	fence	lifecycle	adapter	ledger	claims	gate	# ValidSessionID at hello/lifecycle begin new-row arms
+given	139	review	# codex-review.sh default tier by date, CODEX_SLOTS 8

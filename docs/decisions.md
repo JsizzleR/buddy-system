@@ -18955,3 +18955,19 @@ L2 is the positive control: the gate was in the loop and R's brake armed. The ho
 - GIVEN: 74
 - issue: #189 (fixes)
 - amends: D-267 (its recommendation, ruled and built)
+
+## D-269 — `codex-review.sh` asks for the fast service tier by default through 2026-12-31 and for the default tier from 2027-01-01, by the run's UTC date, so the revert needs no later commit; CODEX_TIER still wins; the default CODEX_SLOTS goes from 4 to 8, a ceiling under the memory slot, not a target (the operator's word, 2026-12-09)
+
+2026-12-09 (UTC) · lane codex-fast (Opus 5.5 at high, class code, tier lite) under orc-23, run r1209a, base 44d0cae. **The operator's word**, said in orc-22's pane at about 05:38Z and recorded in its handoff file: "turn fast mode on now, its free for the rest of the year", then "and yes make that change you were waiting on my yes for": the default tier `fast` until 2026-12-31, `default` again on 2027-01-01, and the default CODEX_SLOTS 4 to 8. It reverses, for the rest of 2026, the operator's call of 2026-09-07 ("default, not fast": the fast tier buys latency, which a foreground, budgeted, once-per-change review does not need), recorded until now only in the script's TIER comment, so this entry amends no earlier one.
+
+**The rule** (`scripts/codex-review.sh`). The default tier is `fast` while `date -u +%Y%m%d` is eight digits below 20270101, else `default`; an answer that is not eight digits reads as past the window, the standing default. `CODEX_TIER` set wins on either side. The status and budget lines keep their `tier=<tier>(requested)` shape. Why by date: the revert is a decision already made, and a switch that needs a commit on 2027-01-01 needs someone to remember it, while one in the script reverts every checkout, an old one included.
+
+**Slots.** `CODEX_SLOTS` defaults to 8. Each pass is also judged by the machine-wide memory slot where the operator turned it on (D-238), which books 0.5 GB a Codex pass (`memclassify.go`), so on the 24 GB laptop already running lanes' tests a pass past what free memory allows waits at the MEMORY GATE rather than starting: the slot cap is a ceiling, not a target, and a pass that FAILS rather than queues is still answered by a lower CODEX_SLOTS (the comment's standing rule). Not measured at 8 concurrent passes.
+
+**Tests and mutants.** `scripts/check-codex-review.sh`: a stub `date` in its stub bin answers only `date -u +%Y%m%d`, from STUB_TODAY, and hands every other call (and an empty STUB_TODAY) to the real date; the check exports a day past the window, so its other cases run on `default` whatever the clock says. Nine tier cases, each reading the budget line, the status line and the `-c service_tier` the stub codex was handed: 20261209, 20261231 fast; 20270101, 20991231, `garbage`, a seven-digit day default; CODEX_TIER=default on 20261231 and CODEX_TIER=fast on 20270101 win; the real clock's day gives what it implies. Slots: one live stub and CODEX_SLOTS unset names the cap, "1 of 8 slots in use" (or a NOT RUN naming 8 if real passes fill it). Eight stubs at a NOT RUN was the first try and ran, exit 0, beside a lane's real pass: `live_runs` counts only rows named `codex` once one is live, so a real pass hides every stub (named `sh`). Mutants in a private rsync'd copy, each killed by the check: the old `default` fallback, always fast, `-le` at the boundary, CODEX_TIER ignored, fast for every valid day, the date without `-u`, slots 4, slots 9.
+
+### Where it lives
+- code: `scripts/codex-review.sh` (TIER, SLOTS and their comments)
+- check: `scripts/check-codex-review.sh` (the stub `date`, the tier cases, `slots8`)
+- index: CLAUDE.md § Decisions, the "Review, models" line
+- GIVEN: 139 (`scripts/charter-areas.tsv`: area `review`), paid for by trims in the charter's opening, its stub paragraph, GIVEN 121 and D-157's environment fact (net 0 B)

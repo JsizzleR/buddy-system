@@ -129,12 +129,21 @@ EFFORT=${CODEX_EFFORT:-xhigh}
 # nothing to notice it by. Passing it is a REQUEST, not a verified pin: for the same
 # reason (no header or rollout records it) nothing can confirm codex honoured it (3).
 #
-# DEFAULT, not fast, on this project (operator's call, 2026-09-07): the fast tier buys
-# latency, and latency is the one thing a review here does not need — the run is
-# foreground, budgeted, and happens once per change. What it must not do is give up
-# depth on a codebase whose whole point is the failure nobody noticed. CODEX_TIER=fast
-# to trade back.
-TIER=${CODEX_TIER:-default}
+# FAST until the end of 2026, DEFAULT from 2027-01-01. The operator's call of 2026-09-07
+# was default, not fast: the fast tier buys latency, which a foreground, budgeted,
+# once-per-change review does not need, and was not worth paying for. On 2026-12-09
+# (~05:38Z) the operator reversed it for the rest of the year: "turn fast mode on now,
+# its free for the rest of the year". The switch is by today's UTC date, not a later
+# commit: the revert is the operator's decision already made, so nobody has to
+# remember to land it, and a lane on an old checkout reverts too. A date that is not
+# eight digits reads as past the window (the standing default). CODEX_TIER set still
+# wins on either side (D-269).
+_today=$(date -u +%Y%m%d 2>/dev/null) || _today=
+case $_today in
+  [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) [ "$_today" -lt 20270101 ] && _dtier=fast || _dtier=default ;;
+  *) _dtier=default ;;
+esac
+TIER=${CODEX_TIER:-$_dtier}
 BUDGET=${CODEX_BUDGET:-540} # under the 600s foreground tool cap; scope the prompt to fit
 
 # die: a refusal before the run. Once the out-file is armed (below) it says so there
@@ -183,7 +192,7 @@ knob() { # <name> <value> <min> <max>
   refused: $1 not an integer in range"
 }
 knob CODEX_BUDGET "$BUDGET" 1 86400
-SLOTS=${CODEX_SLOTS:-4}
+SLOTS=${CODEX_SLOTS:-8}
 knob CODEX_SLOTS "$SLOTS" 1 1000
 WAIT=${CODEX_WAIT:-0}
 knob CODEX_WAIT "$WAIT" 0 3600
@@ -419,6 +428,12 @@ live_count() { live_runs | grep -c . ; }
 # ceiling — nothing here knows the provider's own limits, so if runs start FAILING rather
 # than QUEUEING, that ceiling is what you have found and the remedy is a lower
 # CODEX_SLOTS, never a longer watchdog.
+#
+# 8 since 2026-12-09 (the operator's word, beside the fast tier above; it was 4). A
+# ceiling, not a target: each pass is also booked through the machine-wide memory slot
+# (D-238; 0.5 GB a pass, memclassify.go) when the operator has turned it on, so on a
+# 24 GB laptop already running a lane's tests a pass past what free memory allows
+# queues at that gate (a MEMORY GATE wait) rather than starting here.
 #
 # It is enforced by OBSERVATION, not by a lock: N sessions checking simultaneously can all
 # see the same free slot and all start, so treat the number as intent and expect an

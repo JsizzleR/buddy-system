@@ -64,6 +64,7 @@ for a; do
   [ "$prev" = -o ] && reply=$a
   [ "$prev" = -m ] && model=$a
   case $prev$a in -cmodel_reasoning_effort=*) effort=${a#model_reasoning_effort=} ;; esac
+  case $prev$a in -cservice_tier=*) echo "${a#service_tier=}" > "$STUB_LOG.tier" ;; esac
   prev=$a prompt=$a
 done
 # Like real codex, `-` reads the prompt from stdin; any other last word IS the prompt.
@@ -133,6 +134,22 @@ if [ "${STUB_ROLLOUT:-ok}" = two ]; then mkdir -p "$ch/sessions/2026/12/01"; cp 
 exit $rc
 STUB
 chmod +x "$T/bin/codex"
+# Stub date (D-269): the default tier is fast while `date -u +%Y%m%d` is before
+# 20270101, so the cases below would change verdict on New Year's Day. STUB_TODAY
+# answers exactly that call; every other call (the out-file's start stamp, the elapsed
+# clock) and an empty STUB_TODAY go to the real date. Exported here as a day past the
+# window, so every case not about the tier runs on the standing default whatever the
+# clock says; the tier cases set their own day.
+REALDATE=$(command -v date)
+cat > "$T/bin/date" <<STUB
+#!/bin/sh
+if [ -n "\${STUB_TODAY:-}" ] && [ "\$#" -eq 2 ] && [ "\$1" = -u ] && [ "\$2" = +%Y%m%d ]; then
+  printf '%s\\n' "\$STUB_TODAY"; exit 0
+fi
+exec "$REALDATE" "\$@"
+STUB
+chmod +x "$T/bin/date"
+STUB_TODAY=20270101; export STUB_TODAY
 
 printf 'Review this. Do not explore.\n' > "$T/prompt"
 # A prompt that quotes a whole pinned header: the old unanchored grep took it as the
@@ -153,7 +170,7 @@ run() {
   : > "$T/log"
   # The route and argv records are per launch: one left by an earlier case would let
   # onstdin pass a case whose launch never recorded either.
-  rm -f "$T/log.via" "$T/log.argmax"
+  rm -f "$T/log.via" "$T/log.argmax" "$T/log.tier"
   # Each case's rollouts in a fresh CODEX_HOME of the check's own (RUN_CODEX_HOME= for
   # one left to default to $HOME/.codex), so one case's rollout cannot serve another.
   rm -rf "$T/codexhome"
@@ -248,6 +265,26 @@ awk '/^codex-review: model=.* budget=/ { b = NR } /^codex-review: the caller run
 has "$T/stdout.none" TRANSCRIPT-ONLY-LINE || fail "none: stdout lacks the transcript"
 case $(tail -1 "$T/stdout.none") in "codex-review: status rc=0 "*) ;; *) fail "none: stdout does not end with the status line" ;; esac
 
+# --- the default tier by date (D-269): fast through 2026-12-31, default from 2027-01-01,
+# CODEX_TIER winning on either side. Each case reads both the budget line and the
+# -c service_tier codex was handed, so a line that says one tier while codex is asked
+# for another fails. `today` takes the real clock's word for the same call; the clock is
+# read again after its run and either read's tier is accepted, so a check that straddles
+# 2027-01-01 00:00Z is not red on correct code (Codex code pass). ---
+tierof() { if [ "$("$REALDATE" -u +%Y%m%d)" -lt 20270101 ]; then echo fast; else echo default; fi; }
+tday=$(tierof)
+for c in 20261209::fast 20261231::fast 20270101::default 20991231::default garbage::default 2026120::default 20261231:default:default 20270101:fast:fast "today::$tday"; do
+  day=${c%%:*} rest=${c#*:}; ct=${rest%%:*} want=${rest#*:}
+  n=tier-$day-${ct:-unset}
+  [ "$day" != today ] || day= # empty: the stub hands the call to the real date
+  if [ -n "$ct" ]; then run "$n" 0 "$T/out/$n.txt" STUB_TODAY="$day" CODEX_TIER="$ct"
+  else run "$n" 0 "$T/out/$n.txt" STUB_TODAY="$day"; fi
+  [ "$n" != tier-today-unset ] || [ "$(cat "$T/log.tier" 2>/dev/null)" != "$(tierof)" ] || want=$(tierof)
+  grep -q "^codex-review: model=.* tier=$want(requested) budget=" "$T/stderr.$n" || fail "$n: the budget line does not say tier=$want(requested)"
+  [ "$(cat "$T/log.tier" 2>/dev/null)" = "$want" ] || fail "$n: codex was asked for service_tier '$(cat "$T/log.tier" 2>/dev/null)', want $want"
+  has "$T/out/$n.txt" "tier=$want(requested)" || fail "$n: the status line does not say tier=$want(requested)"
+done
+
 # --- header mismatches exit 3 and say so first ---
 for m in downgrade prefix effort; do
   O=$T/out/$m.txt; stale "$O"
@@ -290,6 +327,29 @@ has "$O" SENTINEL-7f3a && fail "busy: the stale verdict survived a busy refusal"
 has "$O.transcript" SENTINEL-7f3a && fail "busy: the stale transcript survived a busy refusal"
 [ "$launched" -eq 0 ] || fail "busy: stub launched $launched times, want 0"
 [ "$(lastrow 2 3 7 14 15 16 17 18 19 20)" = "- 75 - - - - - - - -" ] || fail "busy: the record's last row is '$(lastrow 2 3 7 14 15 16 17 18 19 20)', want a NOT RUN row"
+
+# --- the default slot count is 8 (D-269): with one live stub and CODEX_SLOTS unset, the
+# script names its cap, "1 of 8 slots in use" as it starts, or "all 8 review slots" if
+# real runs elsewhere fill it. Not eight stubs at a NOT RUN: the detector counts only
+# rows whose command NAME is codex once any is live (live_runs), so one real pass on the
+# machine hides every stub (whose name is sh) and eight stubs proved nothing then
+# (measured: it ran, exit 0, beside a lane's real pass). Whatever is counted, n >= 1,
+# so the number named is the cap. run() pins CODEX_SLOTS, so this calls the script. ---
+O=$T/out/slots8.txt; stale "$O"
+PATH="$T/bin:$PATH" STUB_LOG=/dev/null codex exec busy &
+BUSY=$!
+i=0; until ps -eo command | grep -q "[c]odex exec busy"; do i=$((i + 1)); [ $i -lt 50 ] || break; sleep 0.1; done
+: > "$T/log"
+set +e
+( cd "$T/repo" && env $CLEAN PATH="$T/bin:$PATH" STUB_LOG="$T/log" CODEX_HOME="$T/codexhome" CODEX_NO_CHARTER=1 sh "$SCRIPT" "$T/prompt" "$O" > /dev/null 2> "$T/stderr.slots8" )
+_rc=$?
+set -e
+kill "$BUSY" 2>/dev/null || true; wait "$BUSY" 2>/dev/null || true; BUSY=
+case $_rc in
+  0) grep -q '^codex-review: [1-7] of 8 slots in use; starting in the free one\.$' "$T/stderr.slots8" || fail "slots8: ran without naming 8 slots: $(grep 'slots' "$T/stderr.slots8" | head -1)" ;;
+  75) has "$O" "NOT RUN -- all 8 review slots were busy" || fail "slots8: NOT RUN does not name 8 slots: $(first "$O")" ;;
+  *) fail "slots8: exit $_rc, want 0 or 75" ;;
+esac
 
 # --- refusals before the run: exit 1, NO VERDICT, nothing launched ---
 nrows=$(rows)
@@ -868,4 +928,4 @@ if [ "$fails" -ne 0 ]; then
   echo "check-codex-review: RED ($fails failure(s))" >&2
   exit 1
 fi
-echo "check-codex-review: GREEN (ok + reviewer line + pass record, no-out, 3 header mismatches + quoted header + no model line, fold, busy 75, 15 knob refusals + control, 4 charter parts on stdin, a prompt over 128 KiB, 21 CODEX_DIFF picks + 28 area paths + every TestMain listed + 6 refusals, 17 core selections (D-250) + the real table, killed mid-run, INT + HUP + TERM to the group and TERM to perl end codex, read-only dir, missing prompt, missing dir, watchdog 124, no reply 3, codex failure, hostile record values, -n, no git, 19 reviewed ranges (#191), record write failure, prompt footer, token split read + 7 missing + HOME default + no HOME)"
+echo "check-codex-review: GREEN (ok + reviewer line + pass record, no-out, 9 default tiers by date + override (D-269), 3 header mismatches + quoted header + no model line, fold, busy 75, default 8 slots, 15 knob refusals + control, 4 charter parts on stdin, a prompt over 128 KiB, 21 CODEX_DIFF picks + 28 area paths + every TestMain listed + 6 refusals, 17 core selections (D-250) + the real table, killed mid-run, INT + HUP + TERM to the group and TERM to perl end codex, read-only dir, missing prompt, missing dir, watchdog 124, no reply 3, codex failure, hostile record values, -n, no git, 19 reviewed ranges (#191), record write failure, prompt footer, token split read + 7 missing + HOME default + no HOME)"

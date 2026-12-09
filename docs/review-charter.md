@@ -1,20 +1,19 @@
 # Review charter
 
 Prepended to every `scripts/codex-review.sh` prompt. Everything here is a **GIVEN**:
-already decided, already measured, not open for re-litigation in a review. Its purpose is
-to buy back the review budget that would otherwise be spent exploring the repo to
-re-derive known facts — exploration is the dominant cause of a review
-timing out with nothing to show.
+already decided, already measured, not open for re-litigation in a review. It buys back
+budget a review would spend exploring the repo to re-derive known facts, the dominant
+cause of a review timing out with nothing to show.
 
 If a review's conclusion depends on overturning something in this file, say so explicitly
 and give the evidence. Do not quietly assume the opposite.
 
 A GIVEN ending `(full text: `CODEX_CHARTER=adapter`)` or `(full text:
 `CODEX_CHARTER=process`)` is a one-line stub: its rule, D-numbers and fences bind as
-written; its full text, which only adapter code or only process text rests on, is
+written; its full text is
 `docs/review-charter-adapter.md` or `docs/review-charter-process.md`, appended under that
 value (D-128, D-147). A stub ending `(full text: part `install`)` or `part `testinfra``
-has its full text sent unless the pass's `CODEX_DIFF` has no path in that area (D-158). If
+is sent whole unless the pass's `CODEX_DIFF` has no path in that area (D-158). If
 your finding needs a stubbed GIVEN's detail and you were handed only the stub, say so; do
 not re-derive it.
 
@@ -1125,15 +1124,15 @@ ledger row entered through the CLI (D-006).
 121. **The GIVENs only adapter code rests on ride every pass as one-line stubs; their full
     text is appended on `CODEX_CHARTER=adapter` (D-128).** Moved: 72, 76, 78, 80, 81, 82. A
     stub keeps its number, rule, every D-number and its fences (`check-charter.sh` pairs
-    them); the header prints `charter=<bytes>B(core)` or `(core+adapter)`; an unknown or empty
+    them); the header prints `charter=<bytes>B(<parts>)`; an unknown or empty
     value, or any but `core` beside `CODEX_NO_CHARTER=1`, refuses. D-147 adds `process` (104,
     110, 112, 116: no code can violate them) and `all`; each GIVEN is in one part. D-158
-    adds the code-area parts `install` (53, 111, 119) and `testinfra` (55, 63), sent unless
+    adds code-area parts `install` (53, 111, 119) and `testinfra` (55, 63), sent unless
     `CODEX_DIFF=<rev>|<a>..<b>` names a diff with no path there; unnamed, they ride,
     and a diff git cannot read or that names no path refuses. D-250: under a named diff a core
     GIVEN is sent whole only if the diff is in an area of its `scripts/charter-areas.tsv` row,
-    else as a `(stub)` line of its words; an unknown path, GIVEN or area, or a fault,
-    sends it whole. Do not propose choosing parts from the prompt text, guessing the diff (a
+    else as a `(stub)` line; an unknown path, GIVEN or area, or a fault,
+    sends it whole. Do not propose choosing parts from the prompt, guessing the diff (a
     base, a merge-base), a separate file with no stubs, or moving a GIVEN by number range.
 
 122. **`wait --on` prints whom to ask, never sends it (D-130, amends D-033).** Its second line
@@ -1199,11 +1198,12 @@ ledger row entered through the CLI (D-006).
 136. **codex-review.sh: prompt on stdin, never argv (D-196).** Do not propose: argv. (full text: `CODEX_CHARTER=process`)
 137. **Native errors, ids handled at source (D-198, D-199, D-200, D-202, D-205, D-207).** Do not propose: sink fences. (full text: `CODEX_CHARTER=adapter`)
 138. **The ledger creates a session row only for an id `fence.ValidSessionID` admits, checked in hello's and `lifecycle begin`'s new-row arms alone (D-201).** A refresh, a revival, a lookup and the gate never check it. Do not propose: a migration, a gate-time check, or an alias recipe for a native id, or one typed again (D-204). Labels: ValidLabel at write, Slot at slots (D-206).
+139. **`codex-review.sh` requests tier `fast` until UTC 2027-01-01, then `default`, by date; `CODEX_SLOTS` defaults to 8 (D-269).** Do not propose: a revert commit.
 
 ## Environment facts (measured, do not re-derive)
 
 - Backgrounded `codex-review.sh` passes (Bash `run_in_background`, Codex 0.166.0) completed:
-  an 11 s reply-OK probe (2026-11-10) and one real-size 167 s review (2026-11-11), whose stdout
+  an 11 s probe (2026-11-10) and one real-size 167 s review (2026-11-11), whose stdout
   stayed flat ~80 s mid-run, CPU near 0: a live run in the wedge's shape. One run is no rate;
   the foreground rule stands (D-157).
 - A NEW buddylist build is refused its first launchd spawn: `OS_REASON_CODESIGNING | Launch
