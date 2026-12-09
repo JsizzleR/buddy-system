@@ -7,12 +7,12 @@ a park is refused or EXPIRES. SKILL.md keeps the READY call itself.
 the run's description already says RUNNING, the new commit rides the next run
 (the running tree is pinned). A deliverable that is not code (notes, a report)
 has no commit to name: its path and a version word stand in,
-`buddy wait --on <run> --until 4h --note "READY: <path> <version word>"` when
+`buddy wait --on <run> --until 12h --note "READY: <path> <version word>"` when
 you park, and in the message. Never fake a commit.
 
 **Refused** because no claim `<run>` exists, or its holder is not the one you
 hand on to? Nobody is integrating there: ask. **EXPIRED** while the run is still
-open (a hold plus a long tier can outlast 4h): declare the same wait again.
+open (a hold plus a long tier can outlast 12h): declare the same wait again.
 
 **Your LANDED** carries the integrator's outcome.
 

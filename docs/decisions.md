@@ -17924,6 +17924,8 @@ A lane that parked its item at READY holds nothing (D-133) and is never told; a 
 
 *Amended by D-262:* the line's words after its first sentence: the session's own running job or subagent first ("arm nothing"), then ONE wait; 433 bytes. The predicate and the hold are unchanged.
 
+*Amended by D-266 (R3, 9be3601):* a pending mail wait silences the line only while the Stop input's `background_tasks` lists its block running; a timer or claim wait silences as before, and so does a list that cannot be read, while a valid `[]` does not, closing Recorded open 4 for Claude.
+
 ## D-243 — A verb whose ledger write failed names each `-wal`/`-shm` beside a writable ledger that refuses this process an `O_RDWR` open, seen after the failure, with what restores it; `buddy status` prints one `SIDECAR` line for the same; both views, the gate untouched (amends D-084, D-240)
 
 2026-11-23 (UTC) · lane issue148 (Opus 5.5 at high, run r1120d, class code, tier lite) under orc-13 and then orc-14, on the operator's words in orc-13's pane at about 23:00Z, answering "1. Open the lane for option 2 as refined? 2. Add the buddy status warning line too?": "1. yes 2. yes". The design is issue #148's option 2 as a Codex@xhigh design pass and a Fable 5.2 one both recommended it, with orc-13's four rulings between them. Fixes #148. No verdict changes.
