@@ -161,7 +161,7 @@ outcome is the close.
      wake. The run's description says its tier passes 50 minutes? Declare
      without the block, `&& buddy msg ...`, and arm `/loop buddy wait check`:
      a block keeps no cache warm. EXPIRED with the run still open? Declare it
-     again without asking, though the EXPIRED line says to ask.
+     again without asking.
    - **Then:** when your wait exits, you commit after parking, the park is
      refused, or the deliverable is not code, read `landed.md` beside this file.
      Kept here: a PASS is `buddy release <item> --outcome pass` in the DONE
@@ -174,7 +174,8 @@ outcome is the close.
    subagent of yours still running: await its notice or stop it, since it
    ends with your pane. A short list left? Once, you may ask,
    `buddy msg orc-<project> "<item> ASK EXTEND <size>: left: <list>"`, rest on
-   a 20m mail wait, and do the list if your `buddy sessions` row says `granted`.
+   `buddy wait --for-mail --until 4m --block`, and do the list if your
+   `buddy sessions` row says `granted`.
    Else hand on and report in ONE Bash call, and stop; open no successor:
    `buddy release <every claim> --to orc-<project> && buddy msg orc-<project> "<item> PAST SIZE+DONE: <the below>; nothing held, no wait, no job running"`.
    A wait standing? `&& buddy wait clear` before the `msg`, and stop its loop.

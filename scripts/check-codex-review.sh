@@ -21,9 +21,13 @@
 #
 # Hermetic: a temp dir, a private PATH head, no network, no real codex. The busy case
 # needs a process the slot detector counts: it starts the stub as `codex exec busy`
-# (its argv carries the pattern) with CODEX_SLOTS=1, so a real codex run elsewhere on
-# the machine only adds to a count that is already at the cap; every other case sets
-# CODEX_SLOTS high enough that a peer's runs cannot make it NOT RUN.
+# (its argv carries the pattern) with CODEX_SLOTS=1. A real codex run elsewhere on the
+# machine does not add to that count, it HIDES the stub: live_runs counts only rows
+# whose command NAME is `codex` once there is one, and the stub's is /bin/sh (only the
+# fallback, when no row's is, counts it). The case holds either way, since one run of
+# either kind is at a cap of 1; a case that needs its stubs counted beside a real run
+# would not (slots8, below). Every other case sets CODEX_SLOTS high enough that a
+# peer's runs cannot make it NOT RUN.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

@@ -66,8 +66,9 @@ in one message. You then hold its paths, so nobody else takes them while its
 work sits uncommitted.
 
 **Or extend it** (D-270), when what is left is short and will not grow: the
-last review round's fold and its READY. Unasked, or when it sends `<item> ASK EXTEND <size>: left: <list>` in place of its hand-on and
-rests on a 20-minute mail wait: answer inside that, yes or no, and wake it.
+last review round's fold and its READY. Unasked, or when it sends `<item> ASK EXTEND <size>: left: <list>` in place of its hand-on.
+Answer that in the turn it arrives, yes or no, and wake it: it rests on a
+4-minute mail wait, then hands on.
 Never after PAST SIZE+DONE: it holds no claim then, and a successor is next.
 
     buddy extend <lane> --at <size> --for "<what is left>" && buddy msg <lane> "EXTENDED to <size>: <what is left>"

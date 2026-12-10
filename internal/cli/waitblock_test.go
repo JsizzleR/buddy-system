@@ -126,6 +126,69 @@ func TestWaitBlockExitsWithTheVerdict(t *testing.T) {
 	}
 }
 
+// An expired READY wait is declared again unasked (the core skill's lane step
+// 3), so its line must not say to ask, in `wait check` and at --block's exit
+// alike; every other wait's line still does. Each READY case stands beside
+// the same wait without --ready.
+func TestExpiredSaysAskExceptOfAReadyWait(t *testing.T) {
+	boundedParallel(t)
+	const (
+		ask   = "(schedule no further check), and ask before waiting longer"
+		again = "(schedule no further check), and declare --ready again on what is still open, without asking"
+	)
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		tail  string
+		close bool // the run closes once a check has closed the wait EXPIRED
+	}{
+		{name: "ready", args: []string{"--on", "herm", "--ready", "HEAD"}, tail: again},
+		{name: "a claim wait", args: []string{"--on", "herm"}, tail: ask},
+		{name: "a mail wait", args: []string{"--for-mail"}, tail: ask},
+		{name: "ready, its run closed since", args: []string{"--on", "herm", "--ready", "HEAD"}, tail: ask, close: true},
+	} {
+		args := append([]string{"wait", "--until", "2m"}, tc.args...)
+		verdict := func(t *testing.T, out string) {
+			t.Helper()
+			for _, l := range lines(out) {
+				if strings.HasPrefix(l, "EXPIRED: ") {
+					if !strings.HasSuffix(l, tc.tail) {
+						t.Fatalf("got  %q\nwant it to end %q", l, tc.tail)
+					}
+					return
+				}
+			}
+			t.Fatalf("no EXPIRED line:\n%s", out)
+		}
+		if !tc.close { // a check says a wait's verdict once, so it never sees the run close later
+			t.Run("check/"+tc.name, func(t *testing.T) {
+				b := newBatchFx(t)
+				b.form(t)
+				b.ok(t, "sess-c", args...)
+				b.clock = b.clock.Add(3 * time.Minute)
+				verdict(t, b.ok(t, "sess-c", "wait", "check"))
+			})
+		}
+		t.Run("block/"+tc.name, func(t *testing.T) {
+			b := newBatchFx(t)
+			b.form(t)
+			out, code := b.runBlocking(t, "sess-c", time.Minute, func(n int) {
+				if tc.close && n == 2 {
+					got := b.ok(t, "sess-c", "wait", "check")
+					if !strings.Contains(got, again) { // the control: while it was open
+						t.Fatalf("the check, the run still open:\n%s", got)
+					}
+					b.ok(t, "sess-a", "release", "herm")
+				}
+			}, append(args[:len(args):len(args)], "--block")...)
+			if code != blockExpired {
+				t.Fatalf("exit %d, want %d:\n%s", code, blockExpired, out)
+			}
+			verdict(t, out)
+		})
+	}
+}
+
 // A timer never lands, so --block on one is refused before anything is
 // written; the control is the same timer declared without --block.
 func TestWaitBlockRefusesATimer(t *testing.T) {
