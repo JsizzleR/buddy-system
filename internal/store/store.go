@@ -255,6 +255,28 @@ CREATE TABLE IF NOT EXISTS session_context (
 	-- newest sample under the size and by a new incarnation. See HandoffTell.
 	handoff_step    INTEGER NOT NULL DEFAULT -1
 );
+-- A FINISH-UP ALLOWANCE (D-270, #192): the coordinator's recorded word that this
+-- incarnation may hand off at size tokens instead of the BUDDY_HANDOFF_AT its
+-- process declares. Append-only; the NEWEST row (highest id) of an incarnation
+-- is its grant, and rows of an earlier one are history. A table and not a
+-- session_context column: that row is an observation, rebuilt from a transcript
+-- and droppable, and this is a record nothing can re-derive. max, prompt and
+-- the granter are what it was judged against and by whom, for an audit; note is
+-- the granter's words for what was left, data (invariant 9). Advice: no verb
+-- and no gate refuses or allows on it.
+CREATE TABLE IF NOT EXISTS handoff_grants (
+	id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id          TEXT NOT NULL,
+	incarnation         TEXT NOT NULL,
+	size                INTEGER NOT NULL,
+	max                 INTEGER NOT NULL,
+	prompt              INTEGER NOT NULL, -- its last observed prompt then, 0 for none
+	note                TEXT NOT NULL,
+	granter_session     TEXT NOT NULL,
+	granter_incarnation TEXT NOT NULL,
+	created             INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS handoff_grants_session ON handoff_grants(session_id, incarnation, id);
 -- Turn state. A row means the session reported itself IDLE — its Stop hook
 -- fired, the turn is over, and it is sitting at its prompt — and has run no
 -- tool since. Beat deletes the row in its own transaction, because a tool
@@ -401,6 +423,7 @@ CREATE INDEX IF NOT EXISTS session_wait_targets_session ON session_wait_targets(
 // (D-133), ALTER arms.
 // 19 adds session_browser (D-134).
 // 20 adds session_waits.mail_after (D-208), an ALTER arm.
+// 21 adds handoff_grants (D-270).
 // 16 adds session_context.handoff_step (D-096), an ALTER arm.
 // 15 adds captured adapter message identities and receiving endpoint reports.
 // 14 adds claims.outcome, claims.outcome_note and session_waits.ready_sha
@@ -421,7 +444,7 @@ CREATE INDEX IF NOT EXISTS session_wait_targets_session ON session_wait_targets(
 // ledger and cannot add a missing column to an existing one — a column would
 // need an ALTER arm of its own, for a row that is not part of a session's
 // identity and is absent for most of them.
-const schemaVersion = 20
+const schemaVersion = 21
 
 // Store wraps the ledger database. The clock is a seam; tests pin it.
 type Store struct {

@@ -166,7 +166,7 @@ operator-authorized only; read the release notes first.
 
 Knobs (`docs/USAGE.md` documents each `BUDDY_*`; `codex-review.sh`'s header each
 `CODEX_*`): `BUDDY_COMMIT_GATE=warn|deny|off` (default `warn`), `BUDDY_OWN_CLAIM=warn|deny|off` (default `warn`; D-228),
-`BUDDY_COMMIT_GATE_SKIP=1`, `BUDDY_CONTEXT_WINDOW` and `BUDDY_HANDOFF_AT`
+`BUDDY_COMMIT_GATE_SKIP=1`, `BUDDY_CONTEXT_WINDOW`, `BUDDY_HANDOFF_AT`/`_MAX`
 (declared, never inferred; D-055), `BUDDY_LABEL` (D-089), `BUDDY_MIGRATE=1` (D-136), `BUDDY_COST_DAYS`,
 `BUDDY_OSCAR_BIN` (the live test's server), `BUDDY_MEM_OK='<reason>'` (the operator's word only, logged; D-238); `BUDDY_LEDGER` is a report knob
 ONLY, `buddy` never reads it. `CODEX_EFFORT` (default `xhigh`; `max` is a second
@@ -351,7 +351,7 @@ pass, not a first), `CODEX_TIER`, `CODEX_BUDGET`, `CODEX_NO_CHARTER=1`,
 `internal/harness` and `cmd/buddy-adapter` (D-070): `buddy`
 stays an offline coordination CLI. Adapters consume versioned JSON and immutable
 captured lifecycle receipts; no human-output parsing, current-token recapture,
-task database or dashboard. The ledger is at schema 20. Older installed binaries
+task database or dashboard. Ledger schema 21. Older installed binaries
 refuse a migrated ledger (D-037), so any other build refuses to migrate one
 (D-136): never run a new binary on a production ledger or install it as part of
 a fixture exercise. Checks and qualification gaps:
@@ -397,7 +397,7 @@ subject gets a new line. Every number stays on some line (D-165).
 - **Parking** (D-033, D-047, D-054, D-095, D-130, D-162, D-203, D-208, D-213, D-242, D-247, D-262, D-263): `buddy wait --block` under run_in_background, its notice the wake (`--for-mail` for mail); `/loop buddy wait check` only past 50 min, not the 5m tier; the holder ask `wait --on` prints is sent in the same turn.
 - **Observations** (D-016, D-018, D-038, D-048, D-060): invariant 10; busy is never inferred.
 - **Views** (D-015, D-020, D-023, D-027, D-065, D-091, D-092, D-094, D-113, D-123, D-131, D-134, D-218, D-244): never grant or refuse (invariant 10).
-- **Handoff size** (D-055, D-064, D-096, D-142, D-224, D-254): a lane past it hands on in one report, no note or successor.
+- **Handoff size** (D-055, D-064, D-096, D-142, D-224, D-254, D-270): at it a lane hands on in one report, no note or successor.
 - **Columns** (D-017).
 - **Chat** (D-006, D-007, D-008, D-010, D-221): context cost is first-class; narrow defaults.
 - **Alerts, presence** (D-009, D-011, D-014, D-024, D-140, D-213): a DM refuses only a definite ISON no; an unknown room's read is refused, naming its rooms; a served one in another spelling reads it.

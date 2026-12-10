@@ -175,7 +175,9 @@ unset _v
 # 20 (D-208) adds session_waits.mail_after; a mail wait landed and not yet
 # closed is counted below as an open wait past its deadline once that passes,
 # as a landed claim wait already is.
-known="19 20"
+# 21 (D-270) adds handoff_grants, which nothing below reads: the handoff count
+# stays against the size declared here, a session granted a larger one included.
+known="19 20 21"
 stale=1800 # store.StaleAfter
 keep=86400 # store.BroadcastKeep
 

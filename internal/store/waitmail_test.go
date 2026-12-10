@@ -354,7 +354,7 @@ func TestMigrationToSchema20(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ver int
-	if err := st.db.QueryRow(`PRAGMA user_version`).Scan(&ver); err != nil || ver != 20 {
+	if err := st.db.QueryRow(`PRAGMA user_version`).Scan(&ver); err != nil || ver != schemaVersion || schemaVersion < 20 {
 		t.Fatalf("user_version %d %v", ver, err)
 	}
 	ra, _ := mustWaitOf(t, st, a.SessionID)

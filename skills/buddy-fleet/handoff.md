@@ -12,7 +12,14 @@ it.
   one its claude daemon's starter had (`resume.md`, background lane), not its own. A
   prompt that opens a turn tells you once when your last observed prompt
   reaches it, and again at each 25k past it, not every turn (D-096; the
-  optional `busy` hook must be wired, and a size must have been observed); your row in `buddy sessions` shows it any time (`prompt 521k`). Then:
+  optional `busy` hook must be wired, and a size must have been observed); your row in `buddy sessions` shows it any time (`prompt 521k`).
+  **Nearly wrapped up?** You may extend yourself instead (D-270):
+  `buddy extend orc-<project> --at <size> --for "<what is left>"`, up to the
+  operator's `BUDDY_HANDOFF_MAX`. Only when almost everything is done and the
+  rest is a short list that ends (the run that is landing, its lanes to
+  close). With more to come (lanes to open, items far from READY) it is a
+  successor's: extending there only moves the same handoff to a costlier
+  prompt. Then:
   1. Finish the round. Start nothing new, and no background job you will not
      see finish: a job you start is a child of YOUR session, and nothing hands
      it to your successor. A watcher on anything long (a remote run, a nightly)

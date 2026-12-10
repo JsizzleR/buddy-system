@@ -42,7 +42,7 @@ func TestContextNoteSaysOverHandoff(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := store.ContextSample{Prompt: tc.prompt, TurnAt: now.Add(-3 * time.Minute), Window: tc.window}
-			got := contextNote(now, c, declaredWindow(tc.declared))
+			got := contextNote(now, c, declaredWindow(tc.declared), declaredWindow(tc.declared))
 			if tc.want == "" {
 				if strings.Contains(got, "OVER") || strings.Contains(got, "handoff") {
 					t.Fatalf("want no word, got %q", got)
@@ -58,7 +58,7 @@ func TestContextNoteSaysOverHandoff(t *testing.T) {
 	}
 	// With a declared window the word follows the percentage.
 	c := store.ContextSample{Prompt: 342_000, TurnAt: now, Window: 1_000_000}
-	if got, want := contextNote(now, c, 300_000), "prompt 342k/1.0M 34% OVER handoff 300k turn 0s"; got != want {
+	if got, want := contextNote(now, c, 300_000, 300_000), "prompt 342k/1.0M 34% OVER handoff 300k turn 0s"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }

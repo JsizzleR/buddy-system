@@ -61,7 +61,7 @@ BUDDY = re.compile(r"(?:^|[\n;&|(]\s*|\$\(|`)\s*(?:env\s+\S+\s+)?buddy\s+([a-z][
 # captured word is command text, and printing it would let a command choose
 # what the report says.
 VERBS = frozenset(
-    "init hello bye beat idle busy gate commit-gate claim release ls sweep pause"
+    "init hello bye beat idle busy gate commit-gate claim release ls sweep pause extend"
     " resume msg sent inbox sessions whose status who authority ids wait lifecycle"
     " adapter diagnose update uninstall fleet mem".split())
 

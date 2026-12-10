@@ -494,9 +494,8 @@ ledger row entered through the CLI (D-006).
     puts one line ahead of the inbox in its single document, even with nothing queued (once
     per 25k step since D-096, GIVEN 97). The line names the size, the turn's age and the threshold, and
     points at the skill's handoff recipe for a coordinator and for a lane (D-064: the size
-    may be declared
-    fleet-wide in the settings `env` block, measured to reach the hook, so lanes hear it too,
-    and a lane opens no successor). `install.sh` reports whether it is set there. The drain (D-040) is unchanged. It is an
+    may be declared fleet-wide in the settings `env` block, so lanes hear it too,
+    and a lane opens no successor). It is an
     observation (invariant 10): it refuses, reserves and schedules nothing, and infers no role.
     Do not propose firing it on `beat`, a role or reserved slug, a stored "told" flag, or
     reading the transcript from the prompt hook.
@@ -842,7 +841,7 @@ ledger row entered through the CLI (D-006).
     kind (D-096, amends D-055).** The highest step told is `session_context.handoff_step`
     (schema 16), claimed by one conditional UPDATE before the line is written, so two queued
     prompts print it once; the NEWEST sample under the size (in RecordContext's ordered
-    upsert, every hook's sample carrying the declared size) or a new incarnation resets it
+    upsert, every hook's sample carrying the declared size), a grant (D-270) or a new incarnation resets it
     to -1, and the claim matches the row's prompt, so a stale busy moves nothing. The
     `UserPromptSubmit` payload carries no turn origin and the turn's transcript record is not
     on disk at hook time (measured), so turns are not told apart. Do not propose per-turn repetition, a set of told steps a stale sample can
@@ -882,8 +881,8 @@ ledger row entered through the CLI (D-006).
 
 102. **The coordination claim is `orc-<project>` (D-101).** `<project>` is the main checkout's
     directory name. A bare `orchestrator` slug, worn by every repo's coordinator, made the
-    chat alert (D-009) tell each about the others' mentions. Nothing in buddy reads the name. Do not propose a reserved prefix,
-    a derived default in code, or scoping the alert to a session's derived room.
+    chat alert (D-009) tell each about the others' mentions. Only D-263's Stop line and D-270's `extend` read the name. Do not propose a reserved prefix,
+    a default in code, or scoping the alert to a session's derived room.
 
 103. **A vanished hook cwd is discovered from its deepest existing ancestor (D-102).** The
     verdict is what an empty directory at that path gets. Only an absolute cwd whose `Lstat` is
@@ -1041,14 +1040,13 @@ ledger row entered through the CLI (D-006).
     bytes, per-file ceilings without class totals, or a GIVEN per decision.
 
 114. **The roster says `OVER handoff 300k` beside a live row's prompt at or past the READER's
-    declared handoff size; fleet-report counts them (D-113, D-142).** The size is `BUDDY_HANDOFF_AT`
-    of the process reading, parsed as busy parses it; unset or unparseable says nothing (the
-    report says "no size declared"). Live rows only; `>=` as busy compares; the turn age still
-    prints beside it. A word only (invariant 10): no sort, colour, filter, refusal or `who`
-    line. fleet-report prints `s-<8hex>` and the prompt, never a label or model string. A
-    lane's own declared size is not stored (schema), so it is judged against the reader's:
-    recorded open. Do not propose a sort or refusal on size. D-224's `claim` of a new item past it says
-    busy's line and refuses nothing; a lane's handoff is D-254's.
+    declared handoff size (`granted 400k` under a grant); fleet-report counts them (D-113, D-142).** The size is `BUDDY_HANDOFF_AT`
+    of the process reading; unset or unparseable, nothing. A word only (invariant 10): no sort,
+    colour, filter or refusal. A lane's own declared size is not stored: recorded open. D-224's
+    `claim` of a new item past it says busy's line and refuses nothing; a lane's handoff is D-254's.
+    **`buddy extend` (D-270) records the `orc-<project>` holder's grant of a larger size** to one
+    incarnation, its own included (`handoff_grants`, schema 21), at most `BUDDY_HANDOFF_MAX`,
+    judged again by each READER; unset: no grants. busy's line then waits for it, not the claim's. The gate never reads it. Do not propose a grant by message, or checking "nearly done".
 
 115. **The skill splits by reader; the operator's conventions are not shipped (D-114).** The
     core `skills/buddy/SKILL.md` (every session: claims, refusals, waits, messages, landing as

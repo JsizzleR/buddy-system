@@ -172,8 +172,10 @@ outcome is the close.
    owed: your worktree is kept). Write no state note: your orchestrator
    assembles your successor's from the ledger and git. A background job or
    subagent of yours still running: await its notice or stop it, since it
-   ends with your pane. Then hand on and report in ONE Bash call, and stop;
-   open no successor:
+   ends with your pane. A short list left? Once, you may ask,
+   `buddy msg orc-<project> "<item> ASK EXTEND <size>: left: <list>"`, rest on
+   a 20m mail wait, and do the list if your `buddy sessions` row says `granted`.
+   Else hand on and report in ONE Bash call, and stop; open no successor:
    `buddy release <every claim> --to orc-<project> && buddy msg orc-<project> "<item> PAST SIZE+DONE: <the below>; nothing held, no wait, no job running"`.
    A wait standing? `&& buddy wait clear` before the `msg`, and stop its loop.
    Item already READY? Hand it on parked (`buddy release <item> --to

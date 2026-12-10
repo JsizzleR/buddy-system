@@ -25,7 +25,7 @@ area	lifecycle	internal/cli/lifecycle*	internal/cli/sessionid*	internal/cli/labe
 area	jobs	internal/cli/job*	internal/cli/deadjob*	internal/store/job*
 area	fleet	internal/cli/fleet*
 area	ids	internal/cli/ids*	internal/store/ids*
-area	handoff	internal/cli/handoff*	internal/cli/claimhandoff*	internal/store/handoff*
+area	handoff	internal/cli/handoff*	internal/cli/claimhandoff*	internal/store/handoff*	internal/cli/extend*
 area	verbs	internal/cli/args*	internal/cli/flagvalue*	internal/cli/misc_usage*	internal/cli/discover_help*	internal/cli/errverb*	internal/cli/usage_*	internal/cli/doclinks*	internal/cli/misc_errors*	internal/cli/misc_synthetic*	internal/cli/msgbody*
 area	install	scripts/install.sh	scripts/uninstall.sh	scripts/install-lock.sh	scripts/wire-hooks.py	scripts/gate-hook.py	scripts/install-skill.sh	scripts/skill-dest.sh	scripts/setup-clone.sh	scripts/codex-gate-row.sh	scripts/check-install.sh	scripts/check-uninstall.sh	scripts/check-gate-line.sh	scripts/check-setup-clone.sh	scripts/hooks/*	internal/cli/update*	internal/cli/uninstall*	docs/review-charter-install.md
 area	testinfra	internal/testguard/*	scripts/check.sh	scripts/lib.sh	scripts/check-testguard.sh	scripts/check-check.sh	.githooks/pre-push	scripts/check-pre-push.sh	.github/*	go.mod	go.sum	docs/review-charter-testinfra.md
@@ -97,7 +97,7 @@ given	53	all	# stub
 given	54	views	reports	ledger	# codemap.go init LSP advisory, startup-report.sh
 given	55	all	# stub
 given	56	wait	skills	lifecycle	reports	prose	# timer wait lines, hello help line, wake-report, USAGE costs
-given	57	handoff	wait	install	skills	lifecycle	views	# BUDDY_HANDOFF_AT busy line, install.sh reports it
+given	57	handoff	wait	install	skills	lifecycle	views	# BUDDY_HANDOFF_AT busy line, settings env
 given	58	skills	verbs	fleet	msg	adapter	# no spawn/exit verb; premature msg refused; fleet skill
 given	59	testinfra	tests	gate	# ScrubGitEnv TestMains, check.sh/lib.sh/pre-push, hookgitenv
 given	60	lifecycle	jobs	views	# proc*.go claude ancestor walk, bg-spare retitle
@@ -142,7 +142,7 @@ given	98	msg	wait	lifecycle	views	# short inbox header, wakecopy fstat check
 given	99	ledger	gate	mem	commitgate	claims	msg	wait	views	lifecycle	jobs	fleet	ids	handoff	verbs	install	adapter	# usageRefusal refused: reason in every verb
 given	100	msg	wait	lifecycle	adapter	gate	ledger	claims	# store.Drain/StopTurn, subagent agent_id, owed mail
 given	101	claims	msg	ledger	# NormalizeScope backslash fold; NormalizeHeldScope for release/authority rm
-given	102	skills	chat	fleet	# orc-<project> convention; alert mentions
+given	102	skills	chat	fleet	handoff	# orc-<project> convention; alert mentions
 given	103	gate	lifecycle	adapter	fleet	# deadcwd ancestor discovery, shellPatchDirs, beat/renew ignore
 given	104	all	# stub
 given	105	review	skills	reports	prose	# review tiers and receipts, receipt-check, fleet skill

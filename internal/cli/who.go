@@ -274,6 +274,17 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 			fence.Field(c.Slug, 128), age(now, c.Created), sharedWord(c.Shared), parkWords(c), scopes, stale)
 	}
 
+	// HANDOFF — a finish-up allowance this incarnation was granted (D-270):
+	// printed only when there is one, so a lane told "granted" checks it here
+	// and no other report grows a register. What it comes to is said under THIS
+	// process's declarations, which in the lane's own `who` are its hooks'.
+	if g, ok, err := st.HandoffGrantOf(si.SessionID, si.Incarnation); err != nil {
+		return err
+	} else if ok && si.Live() {
+		fmt.Fprintf(out, "HANDOFF      %s, extended by %s %s ago%s, for: %s\n", tokens(g.Size), fence.Field(g.Granter, 64),
+			age(now, g.Created), grantCounts(env, g.Size), fence.Line(g.Note, extendForMax))
+	}
+
 	// DIRTY PATHS — observations (invariant 10): a tool call by this session
 	// named the path and git has not since reported it clean. Not a lock,
 	// and said so on the line.

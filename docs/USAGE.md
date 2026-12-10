@@ -1618,6 +1618,35 @@ The annotations after the id are what an orchestrator picks on:
   (`<held>-…`) nor is extended by one. The claim is made either way and its
   exit code is its own; a refresh, a slot or a sibling says nothing.
 
+  A coordinator can let a nearly finished session run past the size, up to a
+  maximum you declare (D-270):
+
+  ```sh
+  buddy extend <lane> --at 400k --for "fold the last review round, then READY"
+  ```
+
+  The caller must hold the open claim `orc-<project>` (the main checkout's
+  directory name); the target is any one live session of the repository, the
+  coordinator itself included. The size must be at most `BUDDY_HANDOFF_MAX`,
+  declared beside `BUDDY_HANDOFF_AT` (`"BUDDY_HANDOFF_MAX": "500k"`); unset or
+  not a size, nothing is granted. `--for`, 1 to 512 bytes, is recorded and
+  never checked. The grant is a row in the ledger, tied to the session's
+  incarnation, so `/clear` or an exit ends it; the newest one stands, and one at
+  or under the declared size withdraws it. It tells the session nothing: send
+  it a message.
+
+  The line above then waits for the granted size and says whose grant it is:
+  `… at or past the 400k you hand off at (extended by orc-1; BUDDY_HANDOFF_AT
+  is 300k) — …`, and again at each 25k past the declared size. `buddy claim`'s line on a new item
+  stays at the declared size, since the allowance is for finishing. The
+  roster prints `prompt 342k granted 400k`, then `OVER handoff 400k`, and
+  `buddy who` a `HANDOFF` row. Each reader counts a grant up to the maximum
+  its OWN environment declares, so lowering the variable binds a grant
+  already made, and a session that declares none is told at 300k as before
+  (its `buddy who` says `not counted here`). It refuses and allows no tool
+  call. A fleet's own ledger takes none, and `fleet-report.sh`'s count below is
+  of the declared size, extended sessions included.
+
   The roster says it too, to whoever reads it (D-113): a live row whose last
   observed prompt is at or past the size declared in the READER's environment
   prints `prompt 342k OVER handoff 300k turn 3m`, so an orchestrator sees
@@ -2335,8 +2364,9 @@ literal file.
 | `wait --ready` | refused (no commit; the note carries the path) |
 | `pause`, `resume` | refused: no gate reads the ledger, so a pause would stop nothing while the roster said PAUSED. Stop a lane in its own pane |
 | `whose`, `authority` | refused: no paths |
+| `extend` | refused: a session's handoff line is read in a repository's ledger |
 | `lifecycle`, `adapter`, `diagnose`, `init` (without `--fleet`), `update`, `uninstall` | the repository's only |
-| `fleet <verb> [args...]` | runs one of the typed verbs above (`authority claim ids inbox ls msg pause release resume sent sessions status sweep wait who whose`, each with its own refusals here) with its ledger forced to the fleet, from any directory; any other verb, a flag before the verb, and an unset variable are refused; `buddy fleet --help` prints its usage. Follow-up commands it prints name `buddy fleet` |
+| `fleet <verb> [args...]` | runs one of the typed verbs above (`authority claim extend ids inbox ls msg pause release resume sent sessions status sweep wait who whose`, each with its own refusals here) with its ledger forced to the fleet, from any directory; any other verb, a flag before the verb, and an unset variable are refused; `buddy fleet --help` prints its usage. Follow-up commands it prints name `buddy fleet` |
 
 Every refusal reads `refused: <what> in fleet <name>: <why>`.
 

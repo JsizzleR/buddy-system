@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JsizzleR/buddy-system/internal/fence"
 	"github.com/JsizzleR/buddy-system/internal/store"
 )
 
@@ -31,6 +32,36 @@ import (
 // hook is a child of its session's own process, so the declaration reaches
 // that session's hooks and no other session's.
 const EnvHandoffAt = "BUDDY_HANDOFF_AT"
+
+// EnvHandoffMax is the operator's declaration of the largest size a finish-up
+// allowance may reach (D-270, #192), parsed as EnvHandoffAt is. Declared for
+// the reason the size is (D-015, D-055): it is one operator's number, and no
+// built-in one is right for another. UNSET OR UNPARSEABLE MEANS NO GRANTS:
+// `buddy extend` refuses, and a reader counts none.
+//
+// WHY A MAXIMUM AT ALL. The size exists because of what was measured past it:
+// in the busiest project 129 of 184 sessions passed 300k, and $852 fell on
+// requests at 300k or more (the 2026-11-13 audit). The bound is what keeps
+// that saving while one nearly finished lane is spared a successor's cold
+// start.
+const EnvHandoffMax = "BUDDY_HANDOFF_MAX"
+
+// grantedSize is the size a session declaring at hands off at, granted size,
+// in a process declaring max: the grant up to max, and never below at.
+//
+// THE READER'S OWN max, though `extend` already judged the grant against the
+// granter's: a maximum the operator lowered binds grants already standing, and
+// an inline `BUDDY_HANDOFF_MAX=2M buddy extend` gains nothing. A size declared
+// above max stays itself: a grant can only add.
+func grantedSize(at, max, size int64) int64 {
+	if size > max { // max 0 (undeclared) leaves nothing
+		size = max
+	}
+	if at <= 0 || size <= at {
+		return at
+	}
+	return size
+}
 
 // handoffNote is the one line busy adds to the prompt that opens a turn when
 // the session's LAST OBSERVED prompt is at or past its declared handoff size,
@@ -65,6 +96,12 @@ const EnvHandoffAt = "BUDDY_HANDOFF_AT"
 // each place it cites is now pinned to the skill text by
 // TestHandoffNoteCitesTheSkillAsItReads: moving a step fails the tier.
 func handoffNote(now time.Time, at int64, c store.ContextSample, observed bool) string {
+	return handoffLine(now, at, c, observed, EnvHandoffAt)
+}
+
+// handoffLine is handoffNote with the words for where the size came from: the
+// variable, or the grant that moved it (D-270).
+func handoffLine(now time.Time, at int64, c store.ContextSample, observed bool, from string) string {
 	if at <= 0 || !observed || c.Prompt < at {
 		return ""
 	}
@@ -72,7 +109,29 @@ func handoffNote(now time.Time, at int64, c store.ContextSample, observed bool) 
 		"at or past the %s you hand off at (%s) — a coordinator finishes its round and hands off "+
 		"(buddy-fleet skill, \"Handing off a coordinator\"); a lane finishes the tool step in hand, writes no state note "+
 		"and hands its claims on with PAST SIZE+DONE (buddy skill, \"Landing through an orchestrator\" step 5)\n",
-		tokens(c.Prompt), age(now, c.TurnAt), tokens(at), EnvHandoffAt)
+		tokens(c.Prompt), age(now, c.TurnAt), tokens(at), from)
+}
+
+// extension is a session's finish-up allowance as THIS process counts it
+// (D-270): the size it comes to here, and whose grant it is. ok is false when
+// there is none, or it adds nothing to the declared size. read is false when
+// the ledger would not say: busy then says nothing rather than the declared
+// size's line over a grant it could not see. A claim's line is the declared
+// size's either way.
+func extension(st *store.Store, si store.SessionInfo, env Env, at int64) (size int64, by string, ok, read bool) {
+	most := declaredWindow(env.getenv(EnvHandoffMax))
+	if most <= at {
+		return at, "", false, true // no grant can count, so none is read
+	}
+	g, has, err := st.HandoffGrantOf(si.SessionID, si.Incarnation)
+	if err != nil {
+		return at, "", false, false
+	}
+	if !has {
+		return at, "", false, true
+	}
+	size = grantedSize(at, most, g.Size)
+	return size, g.Granter, size > at, true
 }
 
 // handoffStep is the growth past the declared size after which the line is
@@ -121,6 +180,14 @@ const handoffStep = 25_000
 //
 // A ledger error while claiming says nothing: the line is advice (invariant
 // 10), and a missed step is told at the next one.
+//
+// A GRANT MOVES WHERE THE LINE STARTS, NOT THE GRID (D-270). Past the declared
+// size, the session's grant (extension) is read, and under the granted size
+// nothing is said. The steps stay on the grid from the DECLARED size, the one
+// number a grant or a moved maximum does not change: on a grid from the
+// granted size, lowering the maximum would renumber the steps and tell one
+// already told again. RecordContext's reset stays the declared size's, for the
+// same register.
 func busyHandoff(st *store.Store, si store.SessionInfo, known bool, env Env) string {
 	at := declaredWindow(env.getenv(EnvHandoffAt))
 	if at <= 0 || !known {
@@ -130,12 +197,19 @@ func busyHandoff(st *store.Store, si store.SessionInfo, known bool, env Env) str
 	if !observed {
 		return ""
 	}
-	step := int64(-1) // under: claim nothing (the sample's own upsert reset the step)
-	if c.Prompt >= at {
-		step = (c.Prompt - at) / handoffStep
+	if c.Prompt < at {
+		return "" // under: claim nothing (the sample's own upsert reset the step)
 	}
-	if told, err := st.HandoffTell(si.SessionID, si.Incarnation, c.Prompt, step); err != nil || !told {
+	size, by, extended, read := extension(st, si, env, at)
+	if !read || c.Prompt < size {
 		return ""
+	}
+	if told, err := st.HandoffTell(si.SessionID, si.Incarnation, c.Prompt, (c.Prompt-at)/handoffStep); err != nil || !told {
+		return ""
+	}
+	if extended {
+		return handoffLine(nowOf(env), size, c, observed,
+			fmt.Sprintf("extended by %s; %s is %s", fence.Field(by, 64), EnvHandoffAt, tokens(at)))
 	}
 	return handoffNote(nowOf(env), at, c, observed)
 }
@@ -188,6 +262,9 @@ func claimHandoffHeld(st *store.Store, si store.SessionInfo, env Env) (held []st
 // AN OBSERVATION (invariant 10): it refuses nothing and changes no exit code;
 // the claim is made before it is said. The step register (D-096) is busy's
 // and is not touched: a claim past the size says it whatever busy has told.
+//
+// THE DECLARED SIZE, GRANT OR NOT (D-270): a finish-up allowance is for what
+// was left of the item in hand, so a new item under one is told, and told so.
 func claimHandoff(env Env, st *store.Store, si store.SessionInfo, slug string, scopes []string, held []string, armed bool) string {
 	if !armed {
 		return ""
@@ -210,5 +287,9 @@ func claimHandoff(env Env, st *store.Store, si store.SessionInfo, slug string, s
 		}
 	}
 	c, observed := sampleOf(st, si)
-	return handoffNote(nowOf(env), declaredWindow(env.getenv(EnvHandoffAt)), c, observed)
+	at, from := declaredWindow(env.getenv(EnvHandoffAt)), EnvHandoffAt
+	if size, by, extended, _ := extension(st, si, env, at); extended {
+		from += fmt.Sprintf("; the %s %s extended you to is for finishing, not for a new item", tokens(size), fence.Field(by, 64))
+	}
+	return handoffLine(nowOf(env), at, c, observed, from)
 }

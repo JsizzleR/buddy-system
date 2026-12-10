@@ -1,5 +1,12 @@
 package store
 
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
 // The handoff notice's one-shot mark (D-096, amending D-055).
 //
 // busy used to say "your prompt was N, at or past the size you hand off at"
@@ -81,4 +88,139 @@ func (s *Store) HandoffTell(sessionID, incarnation string, prompt, step int64) (
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
+}
+
+// HandoffGrant is one finish-up allowance (D-270): the size its session's
+// coordinator recorded it may hand off at. Size is the recorded one; what it
+// comes to is the READER's arithmetic (internal/cli grantedSize), under the
+// maximum the reader's own process declares.
+type HandoffGrant struct {
+	Incarnation string
+	Size        int64
+	Max         int64  // the declared maximum it was judged against
+	Prompt      int64  // the session's last observed prompt then, 0 for none
+	Note        string // what was left, the granter's words: data, fenced by every reader
+	Granter     string // the granter's label as it reads now; its session id when the row has none
+	Created     time.Time
+}
+
+// ErrGrantRefused is a handoff grant that was not recorded, with why.
+type ErrGrantRefused struct{ Why string }
+
+func (e ErrGrantRefused) Error() string { return e.Why }
+
+// GrantHandoff records that to's current incarnation may hand off at
+// g.Size (#192). Only g's Size, Max and Note are read.
+//
+// WHO: a live session, at the incarnation the caller resolved, holding the open
+// claim coordSlug (`orc-<project>`, D-101). It may name ITSELF (the operator,
+// 2026-12-10: a coordinator too, nearly wrapped up); a session without that
+// claim can grant to nobody, itself included. Whether the work IS nearly done
+// is judgement, the skill's, and not checked here. Cooperative like every
+// claim: the ledger trusts the machine user (invariant 6).
+//
+// ONE WRITE TRANSACTION, so the holder, the target's word and both
+// incarnations are what the row says they are: a target that byes and
+// re-hellos between the resolution and here is another incarnation, whose work
+// nobody judged, and is refused (TransferClaimsInRun's rule).
+//
+// IT RE-ARMS THE NOTICE (handoff_step to -1). The step is the highest told, on
+// a grid from the declared size, so a grant SMALLER than one already told past
+// (500k told, a compaction, then 400k) would otherwise be silent until a new
+// high (Codex design pass). A busy that read "no grant" just before may claim
+// its step just after, and say the declared size's line once more: told again,
+// not told wrong for long, since the next busy reads the grant, and the step it
+// claimed is below the granted size's.
+func (s *Store) GrantHandoff(sessionID, incarnation, coordSlug string, to Target, g HandoffGrant) (Target, HandoffGrant, error) {
+	if err := to.check(); err != nil {
+		return Target{}, HandoffGrant{}, err
+	}
+	if to.ID == AllTarget {
+		return Target{}, HandoffGrant{}, ErrGrantRefused{Why: "a grant names one session, never all of them"}
+	}
+	err := s.tx(func(tx *sql.Tx) error {
+		var held int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM claims c JOIN sessions s
+			ON s.session_id=c.session_id AND s.incarnation=c.incarnation AND s.ended IS NULL
+			WHERE c.slug=? AND c.state='open' AND c.session_id=? AND c.incarnation=?`,
+			coordSlug, sessionID, incarnation).Scan(&held); err != nil {
+			return err
+		}
+		if held == 0 {
+			return ErrGrantRefused{Why: fmt.Sprintf("only the coordinator extends a session's handoff size, and you do not hold the claim %q", coordSlug)}
+		}
+		now, err := reresolve(tx, to)
+		if err != nil {
+			return err
+		}
+		if !now.Live {
+			return ErrGrantRefused{Why: fmt.Sprintf("%s has ended, so it has nothing to finish", now.Label)}
+		}
+		if now.Incarnation != to.Incarnation {
+			return ErrGrantRefused{Why: fmt.Sprintf("%s re-registered after it was resolved (it is a new incarnation, not the one you named); look again and run it again", now.Label)}
+		}
+		to = now
+		g.Incarnation, g.Created, g.Prompt = now.Incarnation, s.now(), 0
+		if err := tx.QueryRow(`SELECT prompt FROM session_context WHERE session_id=? AND incarnation=?`,
+			now.ID, now.Incarnation).Scan(&g.Prompt); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO handoff_grants
+			(session_id, incarnation, size, max, prompt, note, granter_session, granter_incarnation, created)
+			VALUES (?,?,?,?,?,?,?,?,?)`,
+			now.ID, now.Incarnation, g.Size, g.Max, g.Prompt, g.Note, sessionID, incarnation, g.Created.Unix()); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE session_context SET handoff_step=-1 WHERE session_id=? AND incarnation=?`,
+			now.ID, now.Incarnation)
+		return err
+	})
+	if err != nil {
+		return Target{}, HandoffGrant{}, err
+	}
+	return to, g, nil
+}
+
+// HandoffGrants is every session's grant: the newest row of its CURRENT
+// incarnation, by session id. A superseded incarnation's is not listed, the
+// read side ContextSamples' join is. Each carries its incarnation, for the
+// reason ContextSamples gives: compare it before you print.
+func (s *Store) HandoffGrants() (map[string]HandoffGrant, error) { return s.handoffGrants("") }
+
+// HandoffGrantOf is one incarnation's grant, if it has one.
+func (s *Store) HandoffGrantOf(sessionID, incarnation string) (HandoffGrant, bool, error) {
+	all, err := s.handoffGrants(sessionID)
+	if err != nil {
+		return HandoffGrant{}, false, err
+	}
+	g, ok := all[sessionID]
+	if !ok || g.Incarnation != incarnation {
+		return HandoffGrant{}, false, nil
+	}
+	return g, true, nil
+}
+
+// handoffGrants reads the grants, sessionID's alone when it is not "".
+func (s *Store) handoffGrants(sessionID string) (map[string]HandoffGrant, error) {
+	rows, err := s.db.Query(`SELECT g.session_id, g.incarnation, g.size, g.max, g.prompt, g.note,
+			COALESCE(p.label, g.granter_session), g.created
+		FROM handoff_grants g
+		JOIN sessions s ON s.session_id=g.session_id AND s.incarnation=g.incarnation
+		LEFT JOIN sessions p ON p.session_id=g.granter_session
+		WHERE (?1='' OR g.session_id=?1) AND g.id=(SELECT MAX(n.id) FROM handoff_grants n
+			WHERE n.session_id=g.session_id AND n.incarnation=g.incarnation)`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]HandoffGrant{}
+	for rows.Next() {
+		var id string
+		var g HandoffGrant
+		if err := rows.Scan(&id, &g.Incarnation, &g.Size, &g.Max, &g.Prompt, &g.Note, &g.Granter, unixScan{&g.Created}); err != nil {
+			return nil, err
+		}
+		out[id] = g
+	}
+	return out, rows.Err()
 }

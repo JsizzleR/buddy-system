@@ -2,7 +2,7 @@
 
 Part of the `buddy-fleet` skill, moved out of its SKILL.md to be read before
 you resume any lane after a crash, a reboot or a forced power-off (D-209), or
-replace a lane at its handoff size ("Replacing a lane"). A section named in
+replace or extend a lane at its handoff size ("Replacing a lane"). A section named in
 parentheses is SKILL.md's unless this file has it.
 
 Why it is written out: one coordinator resumed its 12 lanes 3 s apart after a
@@ -64,6 +64,34 @@ A live lane told it is past its size writes no state note (D-254). It
 finishes the tool step in hand, hands you its claims, and says PAST SIZE+DONE
 in one message. You then hold its paths, so nobody else takes them while its
 work sits uncommitted.
+
+**Or extend it** (D-270), when what is left is short and will not grow: the
+last review round's fold and its READY. Unasked, or when it sends `<item> ASK EXTEND <size>: left: <list>` in place of its hand-on and
+rests on a 20-minute mail wait: answer inside that, yes or no, and wake it.
+Never after PAST SIZE+DONE: it holds no claim then, and a successor is next.
+
+    buddy extend <lane> --at <size> --for "<what is left>" && buddy msg <lane> "EXTENDED to <size>: <what is left>"
+
+`<lane>` is its label or session id: an item it has parked with you is YOUR
+claim, and would extend you. The list done, it reports as ever (READY, DONE);
+at the new size with any left, or refused, it hands on as above.
+
+- **Not** when tests have never run, a review has yet to raise anything, or
+  the list says "and then": what the size costs is spent by the lanes that
+  kept going, and a successor is the cheaper half of that.
+- Only the holder of `orc-<project>` may, for a live session of that
+  repository (none in a fleet's own ledger), up to `BUDDY_HANDOFF_MAX`, the
+  operator's to declare in the settings `env` block: never set it inline or
+  ask a lane to. Undeclared, nothing is granted.
+- The message is not the grant: the lane looks for `granted <size>` on its
+  own `buddy sessions` row. None there (its prompt is already past it, or its
+  own hooks declare no maximum, as in a session older than the variable:
+  `buddy who <itself>` says `not counted here`): it hands on.
+- It finishes that list and takes no new item: `buddy claim` still tells it at
+  the declared size. The newest grant stands, one at the declared size or
+  under withdraws it, and a `/clear` or an exit ends it.
+
+Otherwise:
 
 1. **Read its message, then close its pane** on the usual evidence (Ending a
    lane) and `buddy bye` it. A thin or missing message is asked for once, by

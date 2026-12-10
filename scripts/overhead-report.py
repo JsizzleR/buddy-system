@@ -144,7 +144,7 @@ HANDOFF_AT = 300000
 # check-overhead-report.sh compares the two. `help` is answered before
 # dispatch, so it is named apart.
 VERBS = frozenset(
-    "init hello bye beat idle busy gate commit-gate claim release ls sweep pause"
+    "init hello bye beat idle busy gate commit-gate claim release ls sweep pause extend"
     " resume msg sent inbox sessions whose status who authority ids mem wait fleet"
     " lifecycle adapter diagnose update uninstall".split())
 HELP_WORDS = frozenset(["help", "version"])

@@ -721,7 +721,7 @@ const usageFleet = `usage: buddy fleet <verb> [args...]
   buddy fleet <verb> --help   that verb's usage`
 
 // fleetVerbList is the set cmdFleetVerb runs, in usage order.
-const fleetVerbList = "authority claim ids inbox ls msg pause release resume sent sessions status sweep wait who whose"
+const fleetVerbList = "authority claim extend ids inbox ls msg pause release resume sent sessions status sweep wait who whose"
 
 // cmdFleetVerb is `buddy fleet <verb> [args...]` (D-193): the verb runs with
 // its ledger FORCED to the fleet (Env.fleetOnly, honoured by

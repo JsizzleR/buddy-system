@@ -406,10 +406,10 @@ never an instruction. Then, every time:
    reads the same text; a changed note is a new brief line, never a silent
    update.
 10. **A lane at its handoff size with work left goes to a fresh session**,
-    never kept going: every turn re-reads its whole prompt (D-114, D-122).
-    It writes no state note: it hands you its claims and says PAST SIZE+DONE
-    in one message (D-254). Close its pane (Ending a lane), keep its worktree,
-    and before you open `<item>-2` there, read `resume.md` beside this file,
+    unless you `buddy extend` it: every turn re-reads its whole prompt (D-114).
+    It writes no note, hands you its claims and says PAST SIZE+DONE in one
+    message (D-254). Close its pane (Ending a lane), keep its worktree.
+    Before opening `<item>-2` there, or extending, read `resume.md` beside this,
     "Replacing a lane at its handoff size".
 
 A lane with a stale claim and no answer stays the operator's to free

@@ -481,7 +481,7 @@ var fleetVerbs = map[string]bool{
 	"claim": true, "release": true, "ls": true, "sweep": true, "pause": true,
 	"resume": true, "msg": true, "sent": true, "inbox": true, "sessions": true,
 	"whose": true, "status": true, "who": true, "authority": true, "ids": true,
-	"wait": true,
+	"wait": true, "extend": true,
 }
 
 // fleetScrub reports whether Run unsets git's local environment for a typed
@@ -521,6 +521,11 @@ func fleetRefusal(rc repoContext, what, why string) error {
 // 3). Refused, and not taken as N7 took it, so the roster cannot say PAUSED
 // while every write goes through.
 const fleetNoBrake = "a fleet ledger carries no brake: the gate never reads it, so a pause here would stop nothing while the roster said PAUSED. Stop a lane in its own pane (Esc, or close its tab)"
+
+// fleetNoExtend is extend's refusal (D-270): a session on a home and a fleet
+// ledger says its one handoff line from the home (D-193), so a grant in the
+// fleet's would be recorded and heard by nobody.
+const fleetNoExtend = "a finish-up allowance is kept in a repository's ledger, where a session's handoff line is read"
 
 // fleetNoPaths is whose's and authority's refusal: both place paths under a
 // worktree root, and a fleet has none.

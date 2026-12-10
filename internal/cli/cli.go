@@ -192,6 +192,7 @@ var verbs = map[string]verb{
 	"ls":          {usageLs, heardVerb("ls", cmdLs)},
 	"sweep":       {usageSweep, heardVerb("sweep", cmdSweep)},
 	"pause":       {usagePause, heardVerb("pause", cmdPause)},
+	"extend":      {usageExtend, heardVerb("extend", cmdExtend)},
 	"resume":      {usageResume, heardVerb("resume", cmdResume)},
 	"msg":         {usageMsg, heardVerb("msg", cmdMsg)},
 	"sent":        {usageSent, heardVerb("sent", cmdSent)},
@@ -518,6 +519,9 @@ agent verbs   claim <slug> --desc <text> --scope <path> [--scope ...]   take a b
               else the worktree — and that only when it names the one live session there is
 operator      pause <target> [--note <text>]             deny the target's next mutating tool
               resume <target>                            clear pause
+              extend <target> --at <size> --for <text>   the coordinator's: let a nearly
+                                done session (or itself) hand off at a larger size, up
+                                to the declared BUDDY_HANDOFF_MAX
               msg <target> [--from <tag>] [--dry-run] <text...>   signed with YOUR
                                 label (which the recipient can answer to); --from adds a
                                 tag after it. NO TEXT reads the body from stdin unless
@@ -622,6 +626,7 @@ const (
 		"       sessions silent >24h; --dry-run reports what a real run would orphan and delete, and writes nothing)"
 	usagePause     = "usage: buddy pause <session|label|slug|all> [--note <text>]"
 	usageResume    = "usage: buddy resume <session|label|slug|all>"
+	usageExtend    = "usage: buddy extend <session|label|slug> --at <size> --for <what is left> [--session <id>]   (the holder of orc-<project> only, for a session or itself: it hands off at <size>, 400k say, up to BUDDY_HANDOFF_MAX, instead of BUDDY_HANDOFF_AT)"
 	usageMsg       = "usage: buddy msg <session|label|slug|all> [--from <tag>] [--lead | --measured <what, over what; at most 128 rendered bytes> | --relay <source; at most 64>] [--supersedes <id>] [--dry-run] [--] <text...>   (flags before the text; after --, flag spellings are text)"
 	usageSent      = "usage: buddy sent [<message-id>]   (what became of messages you sent: recorded delivery, queued, expired)"
 	usageInbox     = "usage: buddy inbox [--session <id>] [<message-id>]   (no id: drain my messages; an id: re-print that one message addressed to me, delivered or not, marking nothing)"
@@ -8048,6 +8053,15 @@ func fitness(st *store.Store, env Env, sessions []store.SessionInfo, now time.Ti
 	}
 	// The READER's declared handoff size (D-113), read once per listing.
 	handoffAt := declaredWindow(env.getenv(EnvHandoffAt))
+	// The finish-up allowances (D-270), counted up to the READER's declared
+	// maximum, as the size is the reader's; read only when one can count.
+	handoffMax := declaredWindow(env.getenv(EnvHandoffMax))
+	var grants map[string]store.HandoffGrant
+	if handoffAt > 0 && handoffMax > handoffAt {
+		if grants, err = st.HandoffGrants(); err != nil {
+			return nil, err
+		}
+	}
 	// Resolved only when some live row has a base, so a fleet without the
 	// Stop hook wired costs no git fork per listing.
 	var br *baseReader
@@ -8125,7 +8139,11 @@ func fitness(st *store.Store, env Env, sessions []store.SessionInfo, now time.Ti
 		// 13 rows were ended and each carried ~60 bytes of it. The ended
 		// row itself stays, for D-091's 24 hours; only its tail goes.
 		if c, ok := samples[si.SessionID]; ok && c.Incarnation == si.Incarnation && si.Live() {
-			parts = append(parts, contextNote(now, c, handoffAt))
+			size := handoffAt
+			if g, ok := grants[si.SessionID]; ok && g.Incarnation == si.Incarnation {
+				size = grantedSize(handoffAt, handoffMax, g.Size)
+			}
+			parts = append(parts, contextNote(now, c, handoffAt, size))
 		}
 		// THE BASE (D-038), live rows only: where a tree that has ended
 		// stood is nobody's next question, and each distinct base costs a
@@ -8197,7 +8215,11 @@ func procNote(env Env, procs []store.ProcRef) string {
 // WORD, never a sort, a color or a refusal (invariant 10): the number is one
 // request stale by construction, like the prompt beside it, and its turn age
 // prints with it.
-func contextNote(now time.Time, c store.ContextSample, handoffAt int64) string {
+//
+// granted is the size a finish-up allowance moved the session's to (D-270),
+// handoffAt itself when it has none. Past the declared size and under the
+// granted one the word is `granted 400k`; at or past it, `OVER handoff 400k`.
+func contextNote(now time.Time, c store.ContextSample, handoffAt, granted int64) string {
 	var b strings.Builder
 	// MODEL AND EFFORT, because "which session do I hand this to" is partly a
 	// question about what the session IS. Measured over this box's seven
@@ -8225,8 +8247,12 @@ func contextNote(now time.Time, c store.ContextSample, handoffAt int64) string {
 	if c.Window > 0 {
 		fmt.Fprintf(&b, "/%s %d%%", tokens(c.Window), c.Prompt*100/c.Window)
 	}
-	if handoffAt > 0 && c.Prompt >= handoffAt {
-		fmt.Fprintf(&b, " OVER handoff %s", tokens(handoffAt))
+	switch {
+	case handoffAt <= 0 || c.Prompt < handoffAt:
+	case c.Prompt < granted:
+		fmt.Fprintf(&b, " granted %s", tokens(granted))
+	default:
+		fmt.Fprintf(&b, " OVER handoff %s", tokens(max(handoffAt, granted)))
 	}
 	fmt.Fprintf(&b, " turn %s", age(now, c.TurnAt))
 	if note := cacheNote(now, c); note != "" {
