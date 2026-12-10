@@ -9,7 +9,7 @@ fails. Every command on this page exists in this repository or in `buddy --help`
 `~/.claude/settings.json` or any other settings file; install packages (Go,
 `ergo`, anything via a package manager); change a permission mode; use `sudo`;
 push to any repository. The install script edits no settings unless it is run
-with `--wire-hooks` (step 3), and neither should you until step 3 asks.
+with `--wire-hooks` (step 3) or `--set`, and neither should you until step 3 asks.
 
 ## 0. Requirements
 
@@ -43,7 +43,7 @@ each once to prove it starts, installs every skill under `skills/` to
 `~/.claude/skills/` (`buddy`, `buddy-fleet`, `buddy-lead`, `model-router`),
 wires this checkout's own git hooks and ledger, and ends by REPORTING which
 Claude Code hook entries `~/.claude/settings.json` holds. Without
-`--wire-hooks` it never edits that file, and it cannot tell whether Claude Code loads it (D-184). Under `BUDDY_CHAT=off` it builds and checks only the claims half and
+`--wire-hooks` or `--set` it never edits that file, and it cannot tell whether Claude Code loads it (D-184). Under `BUDDY_CHAT=off` it builds and checks only the claims half and
 reports any chat remnants it found and left alone.
 
 **Checkpoint.** The output ends in `install: done` (or `install: done, but

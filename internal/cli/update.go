@@ -73,11 +73,12 @@ import (
 	"github.com/JsizzleR/buddy-system/internal/store"
 )
 
-const usageUpdate = "usage: buddy update [--dry-run] [--wire-hooks] [--refresh-hooks]   (reinstall from the checkout this buddy was\n" +
+const usageUpdate = "usage: buddy update [--dry-run] [--wire-hooks] [--refresh-hooks] [--set NAME=VALUE]   (reinstall from the checkout this buddy was\n" +
 	"       installed from: report where it stands, from local git only, then run its scripts/install.sh; --dry-run reports\n" +
 	"       and installs nothing; --wire-hooks passes install.sh's flag: append the buddy hook lines its report names missing,\n" +
 	"       D-135; --refresh-hooks passes install.sh's: replace a hand-installed hook copy that exists, differs and is wired,\n" +
-	"       once the new bytes pass their --self-test, D-232)"
+	"       once the new bytes pass their --self-test, D-232; --set passes install.sh's, repeatable: write a size buddy reads,\n" +
+	"       such as BUDDY_HANDOFF_MAX=<size>, into the settings file's env block, D-271)"
 
 // wireMarker is the line an install.sh that takes --wire-hooks carries (D-135).
 // An older one ignored its argv, so forwarding the flag to it would install in
@@ -90,6 +91,9 @@ const wireMarker = "# buddy-install-accepts: --wire-hooks"
 // argv (a full install, nothing refreshed, exit 0), and one since refuses an
 // unknown argument only after this command said it was running it.
 const refreshMarker = "# buddy-install-accepts: --refresh-hooks"
+
+// setMarker is the same declaration for --set (D-271).
+const setMarker = "# buddy-install-accepts: --set"
 
 // installedFrom is the checkout install.sh built this binary in, stamped with
 // -ldflags -X. Empty for any other build. A plain var with no initializer:
@@ -230,6 +234,8 @@ func runUpdate(args []string, env Env, src updateSource) int {
 	dry := fs.Bool("dry-run", false, "")
 	wire := fs.Bool("wire-hooks", false, "")
 	refresh := fs.Bool("refresh-hooks", false, "")
+	var sets multiFlag
+	fs.Var(&sets, "set", "")
 	if help, err := parseFlags(fs, args, usageUpdate, env); help {
 		return 0
 	} else if err != nil {
@@ -256,15 +262,27 @@ func runUpdate(args []string, env Env, src updateSource) int {
 	script := filepath.Join(c, "scripts", "install.sh")
 	installCmd := "sh " + shellQuote(script)
 	var installArgs []string
+	// --set's NAME=VALUE is install.sh's to judge, before it installs anything:
+	// a second list of the names here would be an older buddy's, refusing what
+	// the checkout's install.sh takes.
+	var setArgs []string
+	for _, p := range sets {
+		setArgs = append(setArgs, "--set", p)
+	}
 	for _, f := range []struct {
 		on           bool
 		flag, marker string
-	}{{*wire, "--wire-hooks", wireMarker}, {*refresh, "--refresh-hooks", refreshMarker}} {
+		args         []string
+	}{{*wire, "--wire-hooks", wireMarker, []string{"--wire-hooks"}},
+		{*refresh, "--refresh-hooks", refreshMarker, []string{"--refresh-hooks"}},
+		{len(sets) > 0, "--set", setMarker, setArgs}} {
 		if !f.on {
 			continue
 		}
-		installCmd += " " + f.flag
-		installArgs = append(installArgs, f.flag)
+		for _, a := range f.args {
+			installCmd += " " + shellQuote(fence.Line(a, 128))
+		}
+		installArgs = append(installArgs, f.args...)
 		if r.refusal == "" && !declares(script, f.marker) {
 			r.refusal = f.flag + ": " + shellQuote(script) +
 				" does not declare the flag (no line " + f.marker + "), so it would ignore it; update that checkout first"

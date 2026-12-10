@@ -168,7 +168,8 @@ For anyone checking it against a machine policy.
   hooks path; and one SQLite ledger in the git common directory of each
   repository you `buddy init`. The installer reports the Claude Code hook
   lines and edits your settings only when you pass `--wire-hooks`, which
-  appends the buddy lines its report names missing and nothing else (D-135).
+  appends the buddy lines its report names missing and nothing else (D-135),
+  or `--set NAME=VALUE`, which writes one of three sizes into its `env` block (D-271).
   It reports two more hooks, the Agent-model and issue-author ones, which you
   copy and wire by hand; `--refresh-hooks` replaces a copy of one that is
   already there, wired and out of date (D-232). No MCP server, no daemon,

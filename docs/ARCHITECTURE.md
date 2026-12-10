@@ -89,7 +89,7 @@ PreToolUse wrapper a worker's gate configuration names. `buddy diagnose` links
 | A fleet ledger | `~/.buddy/fleets/<name>/buddy.db` | Coordination only, for work outside git (D-191). Created only by `buddy init --fleet <name>` and used when `BUDDY_FLEET` names it. The gate never reads it, so it holds slot claims, messages and waits, and no file claim or pause |
 | The chat journal | `~/.buddylist/journal.db` | What the daemon's one connection saw, by sequence number. The daemon's socket is beside it |
 | Installed binaries | `~/bin`, or `BUDDY_BIN_DIR` | README's hook lines name `$HOME/bin`. Each `buddy` records the checkout it was built from, which `buddy update` reads (D-110) |
-| Hook wiring | the user's Claude Code or Codex settings | Not buddy's files. `install.sh` reports the user-level Claude Code one and edits it only under `--wire-hooks` (D-135) |
+| Hook wiring | the user's Claude Code or Codex settings | Not buddy's files. `install.sh` reports the user-level Claude Code one and edits it only under `--wire-hooks` (D-135) or `--set` (D-271) |
 | Adapter receipts | paths the operator names at launch | An immutable lifecycle receipt and a transport journal per worker |
 
 The ledger carries a schema version. A binary refuses a ledger newer than

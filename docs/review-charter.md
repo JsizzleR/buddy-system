@@ -461,7 +461,7 @@ ledger row entered through the CLI (D-006).
     "first GO wins"; all were cut. The skill must teach
     every verb and flag in the usage table, or exempt it with a reason (a hermetic test).
 
-53. **`scripts/install.sh` is the one upgrade path (D-050); edits settings only under `--wire-hooks` (D-135, D-182, D-183), appending what it named missing; git config only on `--global-commit-gate` (D-246); reports hook copies, installs none, refreshes a stale wired one on `--refresh-hooks`, self-tested (D-120, D-117, D-232); stamps chat posture (D-124); names entries read, not the file loaded (D-184), a PATH `buddy` not built here (D-217), a beat that can skip or lag (D-258).** Do not propose: other settings edits, hook wiring, binary `cp`. (full text: part `install`)
+53. **`scripts/install.sh` is the one upgrade path (D-050); edits settings only under `--wire-hooks` (D-135, D-182, D-183), appending missing lines, and `--set`, a typed size (D-271); git config only on `--global-commit-gate` (D-246); reports hook copies, installs none, refreshes a stale wired one on `--refresh-hooks` (D-120, D-117, D-232); stamps chat posture (D-124); names entries, not loads (D-184), a PATH `buddy` not built here (D-217), a beat that can skip or lag (D-258).** Do not propose: other settings edits, hook wiring, binary `cp`. (full text: part `install`)
 
 54. **`buddy init` says whether this repo's main languages have a language server (D-051).** Per
     language that is at least 10% of tracked source: the server on PATH (absolute entries,

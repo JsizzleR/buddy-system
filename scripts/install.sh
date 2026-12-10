@@ -2,14 +2,15 @@
 # install.sh — install or UPGRADE everything buddy puts on this machine, from
 # this checkout, and say what it did. Safe to re-run after every pull.
 #
-#   sh scripts/install.sh [--wire-hooks] [--refresh-hooks] [--global-commit-gate]
-#   buddy update [--wire-hooks] [--refresh-hooks]   (once installed, from anywhere:
+#   sh scripts/install.sh [--wire-hooks] [--refresh-hooks] [--set NAME=VALUE] [--global-commit-gate]
+#   buddy update [--wire-hooks] [--refresh-hooks] [--set NAME=VALUE]   (once installed, from anywhere:
 #                          runs this script in the checkout the installed buddy was built from)
 # buddy-install-accepts: --wire-hooks
 # buddy-install-accepts: --refresh-hooks
+# buddy-install-accepts: --set
 #   (each line is buddy update's test that this script takes that flag: an
 #   older install.sh ignored its argv, so the flag would have done nothing
-#   and said nothing; D-135, D-232)
+#   and said nothing; D-135, D-232, D-271)
 #
 # WHY ONE SCRIPT. An upgrade touched four places by hand, and the one that was
 # forgotten was the one nobody could see. Measured 2026-09-26, right after a
@@ -51,12 +52,16 @@
 #      (never whether Claude Code loads that file: D-184),
 #      and whether the gate's is README's fail-closed entry or the old line
 #      that let a crashed buddy's tool call through (D-107).
-#      Without --wire-hooks it never edits that file: which hooks a user runs
+#      Without --wire-hooks or --set it never edits that file: which hooks a user runs
 #      is theirs to choose, and a script that rewrote it would be a script
 #      that could remove one. With it (the operator's opt-in, D-135), step 6
 #      first APPENDS the entries this report names missing, each hook as README
 #      or USAGE spells it, in an entry of its own, and nothing else (scripts/wire-hooks.py says how
 #      and what it refuses); the report then reads the file as written.
+#      With --set NAME=VALUE (the operator's opt-in, repeatable, D-271) it
+#      writes that size into the file's env block the same way: a size buddy
+#      reads (wire-hooks.py's SETTABLE), any other name or value refused
+#      before step 1, an old value replaced and both said.
 #      It also REPORTS whether the Agent-model and issue-author hooks' copies
 #      in the bin dir are this checkout's scripts, and whether settings wire
 #      them (D-120); it installs neither. With --refresh-hooks (D-232) it
@@ -133,7 +138,7 @@
 #   BUDDY_DAEMON=off    skip step 4 (and the daemon's program in step 1)
 #   BUDDY_SETUP_CLONE=off  skip step 5
 #   BUDDY_SETTINGS      the settings file step 6 reads, and the one --wire-hooks
-#                       WRITES, taken from this run's environment (default ~/.claude/settings.json)
+#                       and --set WRITE, taken from this run's environment (default ~/.claude/settings.json)
 #   BUDDY_REPO_BIN=off  skip the checkout's own bin/ copies in step 1
 #   BUDDY_PLIST         the daemon agent's plist          (default ~/Library/LaunchAgents/<agent>.plist)
 #   BUDDY_LAUNCHCTL     the launchctl step 4 runs         (default launchctl; the done-check's is a fake)
@@ -145,7 +150,7 @@
 #   BUDDY_MCP_JSON      the checkout's MCP registrations file it reads
 #                                                         (default <checkout>/.mcp.json)
 #   BUDDY_PYTHON        the python step 6a decodes settings with, and --wire-hooks
-#                       writes them with (default python3)
+#                       and --set write them with (default python3)
 set -eu
 CDPATH= cd -- "$(dirname -- "$0")/.."
 ROOT=$(pwd)
@@ -178,15 +183,30 @@ chat=$(printf '%s' "${BUDDY_CHAT:-}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_
 deferred=""
 say() { echo "install: $*"; }
 die() { echo "install: FAILED — $*" >&2; exit 1; }
-# The one argument (D-135). Anything else is refused before anything runs: an
+# The arguments (D-135). Anything else is refused before anything runs: an
 # install that ignored a mistyped flag would run in full and wire nothing.
-wire="" refresh="" gcg=""
-for a in "$@"; do
+# sets is --set's pairs, one space before each: set_add takes only words of
+# characters that no shell expansion splits or globs, so it expands unquoted.
+# Which NAMEs and sizes are wire-hooks.py's to say, in the preflight below.
+wire="" refresh="" gcg="" sets=""
+set_add() {
+	case $1 in
+	*[!A-Za-z0-9_=]* | =* | *=) ;;
+	?*=?*) sets="$sets $1"; return 0 ;;
+	esac
+	die "--set takes NAME=VALUE, a size buddy reads (BUDDY_HANDOFF_MAX=<size>), not '$(printf '%s' "$1" | LC_ALL=C tr -c '[:print:]' '?' | head -c 64)'; nothing installed"
+}
+while [ $# -gt 0 ]; do
+	a=$1; shift
 	case $a in
 	--wire-hooks) wire=1 ;;
 	--refresh-hooks) refresh=1 ;;
 	--global-commit-gate) gcg=1 ;;
-	*) die "unknown argument '$(printf '%s' "$a" | LC_ALL=C tr -c '[:print:]' '?' | head -c 64)' (usage: sh scripts/install.sh [--wire-hooks] [--refresh-hooks] [--global-commit-gate])" ;;
+	--set)
+		[ $# -gt 0 ] || die "--set needs NAME=VALUE; nothing installed"
+		set_add "$1"; shift ;;
+	--set=*) set_add "${a#--set=}" ;;
+	*) die "unknown argument '$(printf '%s' "$a" | LC_ALL=C tr -c '[:print:]' '?' | head -c 64)' (usage: sh scripts/install.sh [--wire-hooks] [--refresh-hooks] [--set NAME=VALUE] [--global-commit-gate])" ;;
 	esac
 done
 py=${BUDDY_PYTHON:-python3}
@@ -297,6 +317,16 @@ if [ -n "$wire" ]; then
 	pre=$("$py" -I -B "$ROOT/scripts/wire-hooks.py" check "$SETTINGS" 2>&1) ||
 		die "${pre:-$ROOT/scripts/wire-hooks.py check failed}; nothing installed"
 	say "hooks: --wire-hooks: step 6 adds the entries the report names missing to $SETTINGS, and nothing else"
+fi
+
+# --set's preflight (D-271), before step 1 for the same reason: a name or a
+# size it refuses, or a file it would not write, installs nothing. No bin-dir
+# test: every buddy reads the env block, wherever it was built.
+if [ -n "$sets" ]; then
+	command -v "$py" >/dev/null 2>&1 || die "--set needs $py to decode $SETTINGS; nothing installed"
+	pre=$("$py" -I -B "$ROOT/scripts/wire-hooks.py" set check "$SETTINGS" $sets 2>&1) ||
+		die "${pre:-$ROOT/scripts/wire-hooks.py set check failed}; nothing installed"
+	say "settings: --set: step 6 writes$sets to the env block of $SETTINGS"
 fi
 
 # build <cmd> <target>: go build -o a NEW file beside the target, run it once
@@ -587,6 +617,13 @@ if [ -n "$wire" ]; then
 	fi
 	[ -z "$wired_out" ] || printf '%s\n' "$wired_out" | while IFS= read -r l; do say "$l"; done
 	[ "$wired_rc" = 0 ] || deferred="${deferred:+$deferred; }--wire-hooks did not complete (above)"
+fi
+# 6 (--set, D-271), after the wiring, so each reads the file as it is then;
+# one refused does not stop the other, and either fails the install at the end.
+if [ -n "$sets" ]; then
+	set_out=$("$py" -I -B "$ROOT/scripts/wire-hooks.py" set write "$SETTINGS" $sets 2>&1) && set_rc=0 || set_rc=$?
+	[ -z "$set_out" ] || printf '%s\n' "$set_out" | while IFS= read -r l; do printf 'install: %s\n' "$l"; done
+	[ "$set_rc" = 0 ] || deferred="${deferred:+$deferred; }binaries installed; --set did not complete (above)"
 fi
 matcher_act="" # 6a's record (#157): set only where the settings file is read
 if [ ! -f "$SETTINGS" ]; then
@@ -1154,7 +1191,8 @@ hook_report "issue-author hook" issue-author-gate.py Bash,WebFetch,Monitor \
 # UserPromptSubmit hook's environment). In the handoffs measured for D-055 the
 # OPERATOR noticed the size in 3 of 4, and the next one measured (2026-09-29)
 # was the same, so whether it is set is worth one line. Reported only: the
-# size is the operator's to choose and this script never edits that block. A
+# size is the operator's to choose and this script edits that block only under
+# their --set (D-271). A
 # grep, not a JSON parse: it matches the key as a JSON key and nothing else,
 # and a false "set" would only say so.
 handoff=""
@@ -1166,6 +1204,12 @@ else
 	*" buddy busy "*) say "handoff: BUDDY_HANDOFF_AT=$handoff in $SETTINGS, but buddy busy is NOT wired, so no session is ever told" ;;
 	*) say "handoff: BUDDY_HANDOFF_AT=$handoff in $SETTINGS; every session is told as a turn opens once its last prompt is at or past it" ;;
 	esac
+	# The maximum a coordinator may extend a lane to (#192). Unset is a legal
+	# choice (no lane is extended), so it is said and never ACTION NEEDED; the
+	# command leaves the size to the operator (D-055), and names install.sh,
+	# which an installed buddy older than --set can still be told to run.
+	grep -q '"BUDDY_HANDOFF_MAX"[[:space:]]*:[[:space:]]*"[^"]' "$SETTINGS" ||
+		say "handoff: BUDDY_HANDOFF_MAX not set in $SETTINGS, so no lane can be given room past its handoff size (a valid choice); to set one: sh $(shq "$ROOT/scripts/install.sh") --set BUDDY_HANDOFF_MAX=<size>"
 fi
 # 6a's matcher record (#157, D-245), its own fallback: a settings path
 # holding a control character is no hook copy.

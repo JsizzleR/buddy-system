@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -770,9 +771,104 @@ func TestUpdateForwardsRefreshHooksOnlyToAnInstallThatTakesIt(t *testing.T) {
 	}
 }
 
+// D-271: --set NAME=VALUE is forwarded under its own marker, as typed and in
+// the order typed, after the other flags; an install.sh without the marker is
+// refused before anything runs. Which names and sizes are taken is
+// install.sh's to say, so a name this buddy has never heard of is forwarded.
+func TestUpdateForwardsSetOnlyToAnInstallThatTakesIt(t *testing.T) {
+	boundedParallel(t)
+	f := newUpdFix(t)
+	inst := filepath.Join(f.c, "scripts", "install.sh")
+	stub := func(markers ...string) {
+		t.Helper()
+		s := "#!/bin/sh\n" + strings.Join(markers, "\n") + "\n{ printf '%s:' \"$#\"; printf '[%s]' \"$@\"; } > '" + f.rec + ".args'\npwd -P > '" + f.rec + "'\n"
+		if err := os.WriteFile(inst, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(f.rec)
+		os.Remove(f.rec + ".args")
+	}
+	args := func() string {
+		t.Helper()
+		b, err := os.ReadFile(f.rec + ".args")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for _, ms := range [][]string{{}, {wireMarker, refreshMarker}, {"# TODO: --set"}, {setMarker + " (soon)"}} {
+		stub(ms...)
+		rc, _, errs := runUpd(t, updateSource{checkout: f.c}, "--set", "BUDDY_HANDOFF_MAX=500k")
+		if rc != 1 || f.ran(t) || !strings.Contains(errs, "--set: ") || !strings.Contains(errs, setMarker) {
+			t.Fatalf("markers %q: rc=%d ran=%v stderr=%q, want refused before running", ms, rc, f.ran(t), errs)
+		}
+	}
+	stub(setMarker)
+	rc, out, _ := runUpd(t, updateSource{checkout: f.c}, "--set", "BUDDY_HANDOFF_MAX=500k", "--dry-run")
+	if rc != 0 || f.ran(t) || !strings.Contains(out, "would run: sh "+inst+" --set BUDDY_HANDOFF_MAX=500k (from") {
+		t.Fatalf("dry run: rc=%d ran=%v out=%q", rc, f.ran(t), out)
+	}
+	// A value with a space stays one argument.
+	rc, out, _ = runUpd(t, updateSource{checkout: f.c}, "--set", "BUDDY_HANDOFF_MAX=500k", "--set=NEW_NAME=a b")
+	if rc != 0 || args() != "4:[--set][BUDDY_HANDOFF_MAX=500k][--set][NEW_NAME=a b]" ||
+		!strings.Contains(out, "running: sh "+inst+" --set BUDDY_HANDOFF_MAX=500k --set 'NEW_NAME=a b' (from") {
+		t.Fatalf("set: rc=%d out=%q args=%q", rc, out, args())
+	}
+	stub(wireMarker, setMarker)
+	if rc, _, _ = runUpd(t, updateSource{checkout: f.c}, "--set", "A=1", "--wire-hooks"); rc != 0 || args() != "3:[--wire-hooks][--set][A=1]" {
+		t.Fatalf("both: rc=%d args=%q", rc, args())
+	}
+	// An empty variable: the next flag is not the value (D-210).
+	stub(wireMarker, setMarker)
+	if rc, _, _ = runUpd(t, updateSource{checkout: f.c}, "--set", "--wire-hooks"); rc == 0 || f.ran(t) {
+		t.Fatalf("--set --wire-hooks: rc=%d ran=%v, want refused", rc, f.ran(t))
+	}
+}
+
+// install.sh --set writes a size only as buddy reads it (D-271): each value
+// wire-hooks.py's size_of takes is the same number to declaredWindow, and the
+// ones buddy reads as undeclared are taken by neither. size_of may refuse
+// more (the rows marked stricter), never less.
+func TestSetTakesOnlyASizeBuddyReads(t *testing.T) {
+	boundedParallel(t)
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal("python3 is needed (the hermetic tier's own requirement)")
+	}
+	stricter := map[string]bool{" 500k": true, "500k ": true, "500k\n": true, "500 k": true, "+500k": true}
+	values := []string{"500k", "500K", "1m", "1M", "400000", "0500k", "1099511627776", "1099511627777",
+		"1099511627k", "1099511628k", "1099511m", "1099512m", "", "0", "0k", "k", "-5", "1.5M", "1e3", "1_000", "500kk", "500g",
+		"off", "18446744073709552k", "9223372036854775807", "999999999999999999999", "\u0665\u0660k",
+		" 500k", "500k ", "500k\n", "500 k", "+500k"}
+	const prog = `import importlib.util as u, sys
+s = u.spec_from_file_location("w", sys.argv[1]); w = u.module_from_spec(s); s.loader.exec_module(w)
+print("\n".join(str(w.size_of(v)) for v in sys.argv[2:]))`
+	cmd := exec.Command(py, append([]string{"-I", "-B", "-c", prog, filepath.Join("..", "..", "scripts", "wire-hooks.py")}, values...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("size_of: %v: %s", err, out)
+	}
+	got := strings.Fields(string(out))
+	if len(got) != len(values) {
+		t.Fatalf("%d answers for %d values: %q", len(got), len(values), out)
+	}
+	for i, v := range values {
+		want := strconv.FormatInt(declaredWindow(v), 10)
+		if stricter[v] {
+			if want == "0" {
+				t.Errorf("%q is no longer a size to buddy; the stricter row tests nothing", v)
+			}
+			want = "0"
+		}
+		if got[i] != want {
+			t.Errorf("size_of(%q) = %s, want %s", v, got[i], want)
+		}
+	}
+}
+
 // The real install.sh carries each marker, as a line of its own.
 func TestInstallScriptDeclaresWireHooks(t *testing.T) {
-	for _, m := range []string{wireMarker, refreshMarker} {
+	for _, m := range []string{wireMarker, refreshMarker, setMarker} {
 		if !declares(filepath.Join("..", "..", "scripts", "install.sh"), m) {
 			t.Fatalf("scripts/install.sh lacks the line %q that buddy update looks for", m)
 		}

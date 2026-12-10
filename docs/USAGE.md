@@ -626,6 +626,18 @@ running: sh /Users/me/src/buddy-system/scripts/install.sh (from /Users/me/src/bu
   file; another user's; wiring it could not read) or `FAILED (<why>)`, the copy unchanged.
   REFUSED and FAILED fail the install at the end (`install: FAILED — ... --refresh-hooks did
   not complete`), as a `--wire-hooks` refusal does. It installs no copy, edits no settings.
+- **`--set NAME=VALUE`** passes install.sh's flag (D-271), under its own marker line
+  (`# buddy-install-accepts: --set`), refused the same way without it; repeatable. It writes a
+  size into the `env` block of `BUDDY_SETTINGS` (default `~/.claude/settings.json`), so nobody
+  edits that JSON by hand: `buddy update --set BUDDY_HANDOFF_MAX=500k`. NAME is one of
+  `BUDDY_HANDOFF_AT`, `BUDDY_HANDOFF_MAX` and `BUDDY_CONTEXT_WINDOW`, and VALUE digits, with a
+  `k` or `m` if you like. Anything else is refused before anything is installed, and so is a
+  file `--wire-hooks` would not write. A different value already there is REPLACED, and the line
+  says both; the same one writes nothing. The previous file is kept beside it
+  (`settings.json.buddy-backup-<time>`). A session already running may not read the new value
+  until it restarts (not measured), and a project's own settings or a command's own environment
+  may say otherwise. With `BUDDY_HANDOFF_AT` set and `BUDDY_HANDOFF_MAX` not, the install's
+  `handoff:` lines name the command; that is advice, since unset is a valid choice.
 - **The closing lines.** What still differs (a copy, a link to other bytes or to nothing, no
   regular file, the reader), and a missing copy a wired entry runs (it blocks every call its
   matcher selects), is named again LAST: `install: done, but ACTION NEEDED (N below)` (after a

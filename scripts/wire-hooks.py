@@ -6,9 +6,12 @@ nothing else (D-135, amending D-050 and D-120).
     python3 -I -B scripts/wire-hooks.py check <settings.json>
     python3 -I -B scripts/wire-hooks.py wire <settings.json> <snapshot|-> [<token> ...]
     python3 -I -B scripts/wire-hooks.py unwire plan|dry|write <settings.json> <sha256|-> <token> ...
+    python3 -I -B scripts/wire-hooks.py set check|write <settings.json> <NAME=VALUE> ...
 
 `unwire` is uninstall.sh's (D-173), the same table read in reverse; its
-section below says what it removes, what it leaves, and how it writes.
+section below says what it removes, what it leaves, and how it writes. `set`
+is `install.sh --set`'s (D-271): a size the operator declared, into the `env`
+block; its section says which names, and why an old value is replaced.
 
 `check` is install.sh's preflight, before step 1: every refusal below that the
 file can earn now, writing nothing. `wire` is step 6: <snapshot> holds the bytes
@@ -702,6 +705,129 @@ def unwire(mode, path, snapshot, tokens):
         signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
 
 
+# --- set: `install.sh --set NAME=VALUE`, a declared size in the env block (D-271) ---
+#
+# THE VALUE IS THE OPERATOR'S, always: no default and none inferred (D-055).
+# THE NAMES are the sizes buddy reads from the environment and nothing else. A
+# size only moves when a session is told something, or the number a listing
+# prints; a name that loosens a gate (BUDDY_MEM_OK, BUDDY_COMMIT_GATE*,
+# BUDDY_OWN_CLAIM, BUDDY_MIGRATE) reaches every session's hooks once it is in
+# this block, so it stays a hand edit, and a name buddy does not read would be
+# a write that says it worked and does nothing.
+#
+# THE VALUE'S SPELLING is a subset of what buddy's declaredWindow reads
+# (internal/cli/transcript.go; update_test.go holds it to that): digits, with
+# an optional k or m, above zero and at most 2**40. Buddy reads anything else
+# as undeclared and says nothing, so here it is refused. A value kept as typed:
+# 500k is written "500k".
+#
+# A DIFFERENT OLD VALUE IS REPLACED, and the line says both. The alternative,
+# refusing, would send the operator back to the JSON by hand, which the flag
+# exists to end; the value typed is the newer word, and the backup and the
+# line each keep the old one. This is the one key whose value any of this
+# file's writes change, so `wire`'s "never rewrite" stands for everything else.
+SETTABLE = ("BUDDY_HANDOFF_AT", "BUDDY_HANDOFF_MAX", "BUDDY_CONTEXT_WINDOW")
+_SIZE = re.compile(r"([0-9]+)([kKmM]?)")
+_MAX_SIZE = 1 << 40
+
+
+def size_of(value):
+    """The tokens a value declares, 0 when buddy would not read it as a size."""
+    m = _SIZE.fullmatch(value) if value.isascii() else None
+    if not m or len(m.group(1)) > 18:
+        return 0
+    n = int(m.group(1)) * {"": 1, "k": 1000, "m": 1000000}[m.group(2).lower()]
+    return n if n <= _MAX_SIZE else 0
+
+
+def pairs_of(words):
+    out = {}
+    for w in words:
+        name, eq, value = w.partition("=")
+        if not eq or name not in SETTABLE:
+            raise Refused("%s is not a setting this writes (NAME=VALUE, NAME one of %s)" % (
+                json.dumps(w[:64]), ", ".join(SETTABLE)))
+        if not size_of(value):
+            raise Refused("%s is not a size buddy reads for %s (digits, optionally k or m: 500k)" % (json.dumps(value[:64]), name))
+        if name in out:
+            raise Refused("%s is given twice" % name)
+        out[name] = value
+    return out
+
+
+def setplan(text, doc, pairs):
+    """(new bytes or None when the file already says it all, lines to say)."""
+    env = doc.get("env", {})
+    if not isinstance(env, dict):
+        raise Refused('"env" is not an object')
+    todo = {k: v for k, v in pairs.items() if k not in env or env[k] != v}
+    for k in todo:
+        if isinstance(env.get(k), (dict, list)):
+            raise Refused('"env".%s is not a plain value' % k)
+    if not todo:
+        return None, []
+    root, _ = _value(text, 0)
+    node = _member(root, "env")
+    edits, new = [], []
+    for k, v in todo.items():
+        old = _member(node, k) if node else None
+        if old:
+            edits.append((old[1], old[2], json.dumps(v)))
+        else:
+            new.append("%s: %s" % (json.dumps(k), json.dumps(v)))
+    if new:
+        pos, sep = _after_last(node or root)
+        body = ", ".join(new)
+        edits.append((pos, pos, sep + (body if node else '"env": {%s}' % body)))
+    edits.sort()
+    # Slices of the old text around the pieces, so every byte outside an edit
+    # is kept by construction; the re-decode says the edits landed right.
+    out, at = [], 0
+    for a, b, piece in edits:
+        out += [text[at:a], piece]
+        at = b
+    result = "".join(out) + text[at:]
+    want = copy.deepcopy(doc)
+    want.setdefault("env", {}).update(todo)
+    if decode(result) != want:
+        raise Refused("the spliced text did not verify (a bug here); nothing written")
+    data = result.encode("utf-8")
+    if len(data) > MAX_BYTES:
+        raise Refused("it would be %d bytes, over %d" % (len(data), MAX_BYTES))
+    said = []
+    for k, v in todo.items():
+        if k in env:
+            was = json.dumps(env[k])
+            said.append("settings: --set %s: %s REPLACES %s" % (k, json.dumps(v), was if len(was) <= 80 else was[:80] + "..."))
+        else:
+            said.append("settings: --set %s: %s added" % (k, json.dumps(v)))
+    return data, said
+
+
+def set_env(mode, path, words):
+    """check: install.sh's preflight, writing nothing. write: do it."""
+    pairs = pairs_of(words)
+    raw, st = load(path)
+    text, doc = parse(raw) if raw is not None else ("{}", {})
+    data, said = setplan(text, doc, pairs)
+    if mode == "check":
+        d = os.path.dirname(os.path.abspath(path))
+        if not os.path.isdir(d):
+            raise Refused("its directory %s does not exist" % d)
+        if not os.access(d, os.W_OK):
+            raise Refused("its directory %s is not writable" % d)
+        return 0
+    if data is None:
+        print("settings: --set: %s already says %s; nothing written" % (path, ", ".join("%s=%s" % p for p in pairs.items())))
+        return 0
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, HELD)
+    try:
+        return _publish(path, raw, st, data, [], False, tag="settings: --set",
+                        said=["%s in the env block of %s; a session already running may not read it until it restarts" % (x, path) for x in said])
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+
+
 def _stop(signum, frame):
     # HUP (a pane closing) or TERM would end Python with its buffered lines
     # unsaid; raised, they are flushed. In the write itself they are held
@@ -714,7 +840,11 @@ def main(argv):
     # printed a traceback over a completed write (Fable).
     for s in HELD:
         signal.signal(s, _stop)
+    tag, at = "hooks: --wire-hooks", 1
     try:
+        if len(argv) >= 4 and argv[0] == "set" and argv[1] in ("check", "write"):
+            tag, at = "settings: --set", 2
+            return set_env(argv[1], argv[2], argv[3:])
         if len(argv) == 2 and argv[0] == "check":
             return check(argv[1])
         if len(argv) >= 3 and argv[0] == "wire":
@@ -729,17 +859,17 @@ def main(argv):
                 print("settings: left: %s unedited, refused: a shape it cannot read (%s)" % (argv[2], type(e).__name__))
                 return 1
     except Refused as e:
-        print("hooks: --wire-hooks REFUSED, nothing written: %s: %s" % (argv[1], e))
+        print("%s REFUSED, nothing written: %s: %s" % (tag, argv[at], e))
         return 1
     except OSError as e:
-        print("hooks: --wire-hooks REFUSED, nothing written: %s: %s" % (argv[1], e))
+        print("%s REFUSED, nothing written: %s: %s" % (tag, argv[at], e))
         return 1
     except (ValueError, TypeError, AttributeError, KeyError, RecursionError) as e:
         # A shape this reading cannot follow (an entry that is not an object,
         # a command that is not a string, a regex matcher nested past what re
         # compiles; JSON nesting is refused first, by the depth cap): one
         # line, not a traceback the install prints line by line (panel).
-        print("hooks: --wire-hooks REFUSED, nothing written: %s: a shape it cannot read (%s)" % (argv[1], type(e).__name__))
+        print("%s REFUSED, nothing written: %s: a shape it cannot read (%s)" % (tag, argv[at], type(e).__name__))
         return 1
     print((__doc__ or "").split("\n\n")[1], file=sys.stderr)
     return 2

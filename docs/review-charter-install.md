@@ -14,21 +14,18 @@ stub of each binds as written; this is the full text (D-158).
     --wire-hooks`): before step 1 a preflight refuses a file it would refuse to write; at step 6
     `scripts/wire-hooks.py` APPENDS, as new entries, exactly the tokens the report's grep named
     missing in a snapshot the file must still match, plus the #71 browser beats
-    `gate-hook.py`'s `browser_gone` names, each spelled by `gate-hook.py`'s table (README's and
-    USAGE's blocks held to it); a text splice verified to decode to the old document plus those
+    `gate-hook.py`'s `browser_gone` names, each spelled by `gate-hook.py`'s table; a text splice verified to decode to the old document plus those
     entries, a 0600 backup, a same-directory temp renamed over it; refused, nothing written: a
     symlink, a hard link, another user's or a read-only file, over 1 MiB, not UTF-8 JSON,
-    nested past 64 levels (`gate-hook.py`'s cap, before any decode; each Python settings reader
-    then reads it as unreadable, D-182), NaN or Infinity (the same one decode; each reader reads it as unreadable, D-183), a duplicate key, a non-object `hooks`, a non-list event or a non-hook entry, `disableAllHooks`,
+    nested past 64 levels (D-182), NaN or Infinity (D-183; both unreadable to each report), a duplicate key, a non-object `hooks`, a non-list event or a non-hook entry, `disableAllHooks`,
     and (before step 1) a `$BUDDY_BIN_DIR` that is not `~/bin`, which the lines run. No harness environment is refused (the operator's choice:
-    the write set is fixed, and `env -u` defeats a check); settings are never relayed. Do not
-    propose it rewrite, reorder, "fix" or remove an entry, touch another key or file, or wire the
+    the write set is fixed, and `env -u` defeats a check); settings are never relayed. `--set NAME=VALUE` (D-271; its own marker) writes the same way
+    one of three sizes into the `env` block, as typed: never a default or a gate's knob, an old value replaced and said. Do not propose `--wire-hooks` rewrite, reorder, "fix" or remove an entry, touch another key or file, or wire the
     Agent-model hook; nor `cp` for the binaries. Unflagged it REPORTS, and never installs,
     replaces or fails on, the Agent-model hook (D-120): whether `$BUDDY_BIN_DIR/agent-model-gate.py` is byte-identical to
     `scripts/hooks/agent-model-gate.py` (naming the `cp` when not), and whether settings wire
     a PreToolUse command naming it under a matcher selecting `Agent`, decoded with
-    `gate-hook.py`'s matcher reading; a wired path with no file is said loudly (python3 exits 2,
-    which blocks every Agent call); the issue-author hook and its reader the same. Under the
+    `gate-hook.py`'s matcher reading; a wired path with no file is said loudly (it blocks every Agent call); the issue-author hook and its reader the same. Under the
     operator's `--refresh-hooks` (D-232; `buddy update` forwards it only under its own marker)
     it replaces only a copy that exists and differs and a wired entry runs, never creating or
     wiring one: `--self-test` under that entry's interpreter and flags before the rename, the

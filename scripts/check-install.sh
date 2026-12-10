@@ -2354,6 +2354,251 @@ $out"; fi
 E16=""
 echo "$out" | grep -q 'would run nothing' && cmp -s "$W16/f.json" "$W16/f.orig" || fail "QA-16f: bin<LF>, the refusal or it wrote:
 $out"
+# QA-21 (D-271): --set NAME=VALUE. (a) The writer alone: each write is exactly
+# the bytes expected, every refusal leaves the file and its directory as they
+# were under check and write alike, with the same file taking a good pair as
+# its control. (b) install.sh: unflagged writes nothing and names an unset
+# maximum as advice, flagged writes it, a refused argument installs nothing, a
+# write refused at step 6 fails the install at the end.
+W21="$WORK/w21"
+mkdir -p "$W21"
+python3 -I -B - "$W21" "$ROOT/scripts/wire-hooks.py" <<'PY' || fail "QA-21a: the writer (above)"
+import glob, importlib.util, json, os, stat, subprocess, sys
+w, tool = sys.argv[1], sys.argv[2]
+bad = []
+def run(mode, path, *pairs):
+    return subprocess.run([sys.executable, "-I", "-B", tool, "set", mode, path] + list(pairs), capture_output=True, text=True)
+def fresh(name):
+    d = os.path.join(w, name)
+    os.mkdir(d)
+    return d, os.path.join(d, "settings.json")
+MAX, AT = "BUDDY_HANDOFF_MAX=500k", "BUDDY_HANDOFF_AT=400k"
+ADD, ADD_AT = '"BUDDY_HANDOFF_MAX": "500k"', '"BUDDY_HANDOFF_AT": "400k"'
+# (name, before, pairs, after, words each in the output)
+for name, old, pairs, want, says in (
+        ("add", '{"env": {"A": "1"}, "hooks": {}}', [MAX], '{"env": {"A": "1", %s}, "hooks": {}}' % ADD, ['BUDDY_HANDOFF_MAX: "500k" added in']),
+        ("noenv", '{"x": 1e0,\r\n "\\u0061": "é"}\r\n', [MAX], '{"x": 1e0,\r\n "\\u0061": "é", "env": {%s}}\r\n' % ADD, ["added"]),
+        ("empty", '{}', [MAX], '{"env": {%s}}' % ADD, ["added"]),
+        ("emptyenv", '{"env": { }}', [MAX, AT], '{"env": {%s, %s }}' % (ADD, ADD_AT), ["MAX", "AT"]),
+        ("replace", '{"env": {"BUDDY_HANDOFF_AT" : "300k" , "Z": "1"}}', [AT], '{"env": {"BUDDY_HANDOFF_AT" : "400k" , "Z": "1"}}',
+         ['BUDDY_HANDOFF_AT: "400k" REPLACES "300k" in']),
+        ("number", '{"env": {"BUDDY_HANDOFF_AT": 300000}}', [AT], '{"env": {%s}}' % ADD_AT, ['"400k" REPLACES 300000 in']),
+        ("escaped", '{"env": {"\\u0042UDDY_HANDOFF_AT": "300k"}}', [AT], '{"env": {"\\u0042UDDY_HANDOFF_AT": "400k"}}', ['REPLACES "300k"']),
+        # The replaced value is the last member, where the new one goes after it.
+        ("both", '{"env": {"A": "1", "BUDDY_HANDOFF_AT": "300k"}, "y": []}', [MAX, AT],
+         '{"env": {"A": "1", %s, %s}, "y": []}' % (ADD_AT, ADD), ["added", 'REPLACES "300k"']),
+        ("half", '{"env": {%s}}' % ADD, [MAX, AT], '{"env": {%s, %s}}' % (ADD, ADD_AT), ["BUDDY_HANDOFF_AT"]),
+        # Only the top level's env: another "env", and the key elsewhere, stay.
+        ("decoy", '{"x": {"env": {"BUDDY_HANDOFF_AT": "1k"}}, "BUDDY_HANDOFF_AT": "2k", "env": {}}', [AT],
+         '{"x": {"env": {"BUDDY_HANDOFF_AT": "1k"}}, "BUDDY_HANDOFF_AT": "2k", "env": {%s}}' % ADD_AT, ["added"]),
+        ("window", '{"env": {}}', ["BUDDY_CONTEXT_WINDOW=1M"], '{"env": {"BUDDY_CONTEXT_WINDOW": "1M"}}', ["added"])):
+    d, p = fresh(name)
+    with open(p, "wb") as f:
+        f.write(old.encode())
+    os.chmod(p, 0o640)
+    r = run("check", p, *pairs)
+    if r.returncode or r.stdout or open(p, "rb").read() != old.encode() or os.listdir(d) != ["settings.json"]:
+        bad.append("%s: check rc=%d out=%r, want 0 and nothing written" % (name, r.returncode, r.stdout))
+    r = run("write", p, *pairs)
+    got = open(p, "rb").read().decode()
+    baks = glob.glob(p + ".buddy-backup-*")
+    if r.returncode or got != want:
+        bad.append("%s: rc=%d got %r want %r out=%r" % (name, r.returncode, got, want, r.stdout))
+    if len(baks) != 1 or len(os.listdir(d)) != 2 or open(baks[0], "rb").read() != old.encode() or stat.S_IMODE(os.stat(baks[0]).st_mode) != 0o600:
+        bad.append("%s: the backup: %r" % (name, os.listdir(d)))
+    if stat.S_IMODE(os.stat(p).st_mode) != 0o640:
+        bad.append("%s: the mode was not kept" % name)
+    for x in says:
+        if x not in r.stdout:
+            bad.append("%s: %r is not said: %r" % (name, x, r.stdout))
+    # Again: the file already says it, so nothing is written, no second backup.
+    r = run("write", p, *pairs)
+    if r.returncode or "already says" not in r.stdout or open(p, "rb").read().decode() != want or len(os.listdir(d)) != 2:
+        bad.append("%s again: rc=%d out=%r %r" % (name, r.returncode, r.stdout, os.listdir(d)))
+d, p = fresh("absent")
+r = run("write", p, MAX)
+if r.returncode or open(p).read() != '{"env": {%s}}' % ADD or os.listdir(d) != ["settings.json"] or stat.S_IMODE(os.stat(p).st_mode) != 0o600:
+    bad.append("no file: rc=%d out=%r %r" % (r.returncode, r.stdout, os.listdir(d)))
+def refused(name, content, pairs, why, setup=None):
+    d, p = fresh("no-" + name)
+    if setup:
+        setup(d, p)
+    elif content is not None:
+        with open(p, "wb") as f:
+            f.write(content)
+    def state():
+        return sorted((n, open(os.path.join(d, n), "rb").read()) for n in os.listdir(d))
+    before = state()
+    for mode in ("check", "write"):
+        r = run(mode, p, *pairs)
+        if r.returncode != 1 or r.stderr or r.stdout.count("\n") != 1 or not r.stdout.startswith("settings: --set REFUSED, nothing written: ") or why not in r.stdout:
+            bad.append("%s %s: rc=%d out=%r err=%r, want refused on one line naming %r" % (name, mode, r.returncode, r.stdout, r.stderr[-200:], why))
+        if state() != before:
+            bad.append("%s %s: refused, but the directory changed" % (name, mode))
+GOOD = b'{"env": {}}'
+# Every name but the three, each gate-loosening one by name; GOOD takes MAX in
+# "add"'s family above, the control that the file was never the reason.
+for i, nv in enumerate(("BUDDY_MEM_OK=1", "BUDDY_COMMIT_GATE=off", "BUDDY_COMMIT_GATE_SKIP=1", "BUDDY_OWN_CLAIM=off", "BUDDY_MIGRATE=1",
+                        "BUDDY_CHAT=off", "PATH=1", "buddy_handoff_max=500k", "BUDDY_HANDOFF_MAX_=500k", "=500k", "500k", "", "a\ninstall: done=1")):
+    refused("name%d" % i, GOOD, [nv], "is not a setting this writes")
+    refused("name%d-second" % i, GOOD, [MAX, nv], "is not a setting this writes")
+for i, v in enumerate(("", "0", "0k", "off", "-5", "1.5M", " 500k", "500k ", "500k\n", "500 k", "+5", "٥٠٠k", "1099511627777", "1099512m",
+                       "9" * 400, "500kk", "500g", "=500k")):
+    refused("size%d" % i, GOOD, ["BUDDY_HANDOFF_MAX=" + v], "is not a size buddy reads")
+for i, v in enumerate(("1099511627776", "1099511m", "1")):
+    d, p = fresh("size-ok%d" % i)
+    open(p, "wb").write(GOOD)
+    if run("check", p, "BUDDY_HANDOFF_MAX=" + v).returncode:
+        bad.append("the bound: %s was refused" % v)
+refused("twice", GOOD, [MAX, "BUDDY_HANDOFF_MAX=400k"], "BUDDY_HANDOFF_MAX is given twice")
+for i, e in enumerate((b"null", b"[]", b'"x"', b"1")):
+    refused("env%d" % i, b'{"env": ' + e + b"}", [MAX], '"env" is not an object')
+refused("value-object", b'{"env": {"BUDDY_HANDOFF_MAX": {}}}', [MAX], "is not a plain value")
+refused("value-list", b'{"env": {"BUDDY_HANDOFF_MAX": []}}', [MAX], "is not a plain value")
+# The reader's own refusals reach this mode too (wire's, QA-16a).
+refused("dup", b'{"env": {}, "env": {}}', [MAX], "duplicate key")
+refused("dup-in", b'{"env": {"BUDDY_HANDOFF_MAX": "1", "BUDDY_HANDOFF_MAX": "2"}}', [MAX], "duplicate key")
+refused("notjson", b'{"env": ', [MAX], "not JSON")
+refused("latin1", b'{"x": "\xe9"}', [MAX], "not UTF-8")
+refused("array", b"[]", [MAX], "top level is not an object")
+refused("disabled", b'{"disableAllHooks": true}', [MAX], "disableAllHooks")
+refused("shape", b'{"hooks": {"PreToolUse": ["x"]}}', [MAX], "not a hook object")
+refused("bigafter", b'{}' + b" " * ((1 << 20) - 10), [MAX], "it would be")
+def symlink(d, p):
+    open(os.path.join(d, "real.json"), "w").write("{}")
+    os.symlink("real.json", p)
+refused("symlink", None, [MAX], "a symlink", setup=symlink)
+refused("readonly-file", None, [MAX], "not writable by its owner", setup=lambda d, p: (open(p, "w").write("{}"), os.chmod(p, 0o444)))
+r = run("check", os.path.join(w, "nodir", "settings.json"), MAX)
+if r.returncode != 1 or "does not exist" not in r.stdout:
+    bad.append("no directory: rc=%d out=%r" % (r.returncode, r.stdout))
+r = run("write", os.path.join(w, "nodir", "settings.json"))
+if r.returncode != 2:
+    bad.append("no pair is a usage error: rc=%d" % r.returncode)
+# A splice that lands in another object is refused by the re-decode: the scan
+# is made to find "a" where "env" was asked for.
+spec = importlib.util.spec_from_file_location("wh", tool)
+wh = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(wh)
+real = wh._member
+d, p = fresh("misplaced")
+open(p, "w").write('{"a": {}, "env": {}}')
+wh._member = lambda n, k: real(n, "a" if k == "env" else k)
+try:
+    wh.set_env("write", p, [MAX])
+    bad.append("a misplaced splice was written: %r" % open(p).read())
+except wh.Refused as e:
+    if "did not verify" not in str(e) or open(p).read() != '{"a": {}, "env": {}}':
+        bad.append("a misplaced splice: %s" % e)
+wh._member = real
+for b in bad:
+    print("QA-21a: " + b)
+sys.exit(1 if bad else 0)
+PY
+B16="$W21/bin" E16=""
+ADV21="install: handoff: BUDDY_HANDOFF_MAX not set in"
+CMD21="to set one: sh $ROOT/scripts/install.sh --set BUDDY_HANDOFF_MAX=<size>"
+sed 's/^{"hooks": {/{"env": {"BUDDY_HANDOFF_AT": "300k"}, "hooks": {/' "$WORK/settings.orig" > "$W21/at.json"
+grep -q BUDDY_HANDOFF_AT "$W21/at.json" || fail "QA-21b: the fixture declares no size"
+mkdir -p "$W21/b"
+cp "$W21/at.json" "$W21/b/settings.json"
+# Unflagged: a set size with no maximum is advised of, by the exact command,
+# and the run still ends in the bare done line; nothing is written.
+out=$(inst16 "$W21/b/settings.json" 2>&1) || fail "QA-21b: the unflagged install failed:
+$out"
+echo "$out" | grep -qF "$ADV21 $W21/b/settings.json" || fail "QA-21b: the unset maximum is not named:
+$out"
+case $ROOT in *[!A-Za-z0-9._/:@%+=,-]*) ;; *) echo "$out" | grep -qF "$CMD21" || fail "QA-21b: the command is not named:
+$out" ;; esac
+[ "$(echo "$out" | tail -n 1)" = "install: done" ] || fail "QA-21b: an unset maximum is advice, never ACTION NEEDED:
+$out"
+cmp -s "$W21/b/settings.json" "$W21/at.json" && [ "$(ls -A "$W21/b")" = settings.json ] || fail "QA-21b: the unflagged install wrote"
+# No size: no maximum to speak of.
+cp "$WORK/settings.orig" "$W21/none.json"
+out=$(inst16 "$W21/none.json" 2>&1) || fail "QA-21b: the install with no size failed:
+$out"
+if echo "$out" | grep -qF "BUDDY_HANDOFF_MAX"; then fail "QA-21b: no size declared, yet the maximum is named:
+$out"; fi
+# Flagged, the bin dir NOT $HOME/bin (--wire-hooks' refusal, not this flag's).
+E16="HOME=$W21/elsewhere"
+out=$(inst16 "$W21/b/settings.json" --set BUDDY_HANDOFF_MAX=500k 2>&1) || fail "QA-21c: --set failed:
+$out"
+E16=""
+sed 's/"BUDDY_HANDOFF_AT": "300k"/&, "BUDDY_HANDOFF_MAX": "500k"/' "$W21/at.json" > "$W21/want.json"
+cmp -s "$W21/b/settings.json" "$W21/want.json" || fail "QA-21c: the file written:
+$(cat "$W21/b/settings.json")"
+echo "$out" | grep -qF "install: settings: --set BUDDY_HANDOFF_MAX: \"500k\" added in the env block of $W21/b/settings.json" ||
+	fail "QA-21c: the write is not said:
+$out"
+if echo "$out" | grep -qF "$ADV21"; then fail "QA-21c: the maximum just set is called unset:
+$out"; fi
+if echo "$out" | grep -q 'hooks: --wire-hooks'; then fail "QA-21c: --set wired hooks:
+$out"; fi
+# Both spellings, an old value replaced and both said, beside --wire-hooks.
+out=$(inst16 "$W21/b/settings.json" --set=BUDDY_HANDOFF_AT=400k --wire-hooks --set BUDDY_CONTEXT_WINDOW=1M 2>&1) ||
+	fail "QA-21d: two --set beside --wire-hooks failed:
+$out"
+echo "$out" | grep -qF 'settings: --set BUDDY_HANDOFF_AT: "400k" REPLACES "300k" in' && echo "$out" | grep -qF 'hooks: --wire-hooks added buddy busy' ||
+	fail "QA-21d: the two writes are not both said:
+$out"
+python3 -I -c 'import json, sys
+s = json.load(open(sys.argv[1]))
+sys.exit(0 if s["env"] == {"BUDDY_HANDOFF_AT": "400k", "BUDDY_HANDOFF_MAX": "500k", "BUDDY_CONTEXT_WINDOW": "1M"} and "UserPromptSubmit" in s["hooks"] else 1)' \
+	"$W21/b/settings.json" || fail "QA-21d: the file holds:
+$(cat "$W21/b/settings.json")"
+# A refused argument or file installs nothing; the last run is the control.
+B16="$W21/e/bin"
+mkdir -p "$W21/e"
+cp "$W21/at.json" "$W21/e.json"
+no21() { # no21 <what the refusal says> <args...>
+	want21=$1; shift
+	if out=$(inst16 "$W21/e.json" "$@" 2>&1); then fail "QA-21e: $* ran:
+$out"; fi
+	echo "$out" | grep -qF -- "$want21" && echo "$out" | grep -q 'nothing installed$' || fail "QA-21e: $*: want '$want21' and nothing installed:
+$out"
+	[ ! -e "$B16/buddy" ] && cmp -s "$W21/e.json" "$W21/at.json" || fail "QA-21e: $* built or wrote"
+}
+no21 "is not a setting this writes" --set BUDDY_MEM_OK=1
+no21 "is not a setting this writes" --set BUDDY_HANDOFF_MAX=500k --set BUDDY_COMMIT_GATE=off
+no21 "is not a size buddy reads" --set BUDDY_HANDOFF_MAX=soon
+no21 "is given twice" --set BUDDY_HANDOFF_MAX=500k --set=BUDDY_HANDOFF_MAX=600k
+no21 "--set takes NAME=VALUE" --set "BUDDY_MEM_OK=a reason"
+no21 "--set takes NAME=VALUE" --set BUDDY_HANDOFF_MAX
+no21 "--set takes NAME=VALUE" --set=
+no21 "--set takes NAME=VALUE" --set BUDDY_HANDOFF_MAX=
+no21 "--set takes NAME=VALUE" --set --wire-hooks
+no21 "--set takes NAME=VALUE" --set "BUDDY_HANDOFF_MAX=*"
+no21 "--set needs NAME=VALUE" --set
+E16="BUDDY_PYTHON=/nonexistent/python3"
+no21 "--set needs /nonexistent/python3" --set BUDDY_HANDOFF_MAX=500k
+E16=""
+printf '{"env": ' > "$W21/e2.json"
+if out=$(inst16 "$W21/e2.json" --set BUDDY_HANDOFF_MAX=500k 2>&1); then fail "QA-21e: an unparseable file passed:
+$out"; fi
+echo "$out" | grep -q 'REFUSED, nothing written.*not JSON.*nothing installed$' && [ ! -e "$B16/buddy" ] || fail "QA-21e: the unparseable file:
+$out"
+# Refused only at step 6, the file broken while the binaries were built (a go
+# that breaks it, then is the fake one): the install fails at the END, with
+# everything else done.
+mkdir -p "$W21/go"
+printf '#!/bin/sh\nprintf "{" > "%s"\nexec "%s" "$@"\n' "$W21/e3.json" "$WORK/fakego/go" > "$W21/go/go"
+chmod 755 "$W21/go/go"
+cp "$W21/at.json" "$W21/e3.json"
+if out=$(env HOME="$W21/e" BUDDY_BIN_DIR="$B16" BUDDY_SKILL_DIR="$WORK/skill16" BUDDY_SETTINGS="$W21/e3.json" \
+	BUDDY_DAEMON=off BUDDY_SETUP_CLONE=off BUDDY_REPO_BIN=off BUDDY_MCP_JSON="$WORK/mcp.json" \
+	PATH="$W21/go:$WORK/fakego:$PATH" FAKE_STUBS="$WORK/stubs16" sh scripts/install.sh --set BUDDY_HANDOFF_MAX=500k 2>&1); then
+	fail "QA-21f: a write refused at step 6 passed:
+$out"
+fi
+echo "$out" | grep -q '^install: settings: --set REFUSED, nothing written' &&
+	echo "$out" | grep -qF 'install: FAILED — binaries installed; --set did not complete (above)' && [ -e "$B16/buddy" ] ||
+	fail "QA-21f: the refusal at step 6:
+$out"
+[ "$(cat "$W21/e3.json")" = "{" ] || fail "QA-21f: a refused write wrote"
+rm -f "$B16/buddy"
+out=$(inst16 "$W21/e.json" --set BUDDY_HANDOFF_MAX=500k 2>&1) || fail "QA-21e: the control failed:
+$out"
+[ -e "$B16/buddy" ] && grep -q BUDDY_HANDOFF_MAX "$W21/e.json" || fail "QA-21e: the control built or wrote nothing"
 pyc_after=$([ -e scripts/__pycache__ ] && echo yes || echo no)
 [ "$pyc_before" = yes ] || [ "$pyc_after" = no ] || fail "QA-14: the report wrote scripts/__pycache__ into the checkout"
 
@@ -2380,6 +2625,9 @@ echo "  QA-19 --refresh-hooks: a differing wired copy refreshed (mode kept, one 
 echo "  missing/unwired/custom/hard-linked skipped, unreadable wiring, symlink and directory refused, a failing self-test under the"
 echo "  wired interpreter and flags keeps the copy (each exit 1, FAILED then the block); the reader beside it; the ACTION NEEDED"
 echo "  records last, after a line counting them, none when nothing differs, one unforgeable record for a path with a line break;"
+echo "  QA-21 --set: each write the exact bytes expected, an old value replaced and both said, every other name or size and every"
+echo "  file refusal writing nothing and installing nothing (a good pair the control), refused at step 6 fails last; an unset"
+echo "  BUDDY_HANDOFF_MAX beside a set size advised of, never ACTION NEEDED;"
 echo "  QA-20 --global-commit-gate: a git older than 2.54 or unreadable writes nothing (2.54 and 3.0 the control), ours/partial/foreign judged,"
 echo "  install.sh unflagged writes no git config, flagged FAILS under 2.53 and writes under 2.54; commit-gate runs once per commit in"
 echo "  every hooks combination (disabled, overridden, foreign, elsewhere, \$HOME/bin, the committing git older), the uninstall exact)"

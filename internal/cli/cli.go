@@ -575,10 +575,11 @@ setup         init                  create the ledger for this repo
                                     below its floor;
                                     a refused session waits its turn with
                                     buddy mem admit <kind>... --wait 900 && { <command>; }
-              update [--dry-run] [--wire-hooks] [--refresh-hooks]   reinstall from the
-                                    checkout this buddy was installed from: says where it
-                                    stands (read locally, nothing fetched) and which git
-                                    commands you may want first, then runs its
+              update [--dry-run] [--wire-hooks] [--refresh-hooks] [--set NAME=VALUE]
+                                    reinstall from the checkout this buddy was
+                                    installed from: says where it stands (read
+                                    locally, nothing fetched) and which git commands
+                                    you may want first, then runs its
                                     scripts/install.sh; never pulls
               uninstall [--chat] [--dry-run]   remove what install.sh installed, from
                                     that checkout's scripts/uninstall.sh, and say what it

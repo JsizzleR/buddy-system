@@ -3838,7 +3838,8 @@ the operator launches, and nothing said whether it was set anywhere. The same fl
   session, the first orchestrator included. USAGE says so.
 - `install.sh` reports it in one line after the hook report: the size set there, or not set
   (with the line to add), or set while `buddy busy` is not wired, in which case no session is
-  ever told. Reported only; it never edits settings and never chooses a size.
+  ever told. Reported only; it never edits settings and never chooses a size. *Amended by
+  D-271*: under `--set` it writes the size the operator names.
 - Declared fleet-wide, the line reaches lanes too, so it no longer says "start your successor":
   it says "finish the round and hand off" and names both arms of the skill — a coordinator's
   "Hand off before you are full", and a lane's "Landing through an orchestrator" step 6, which
@@ -10099,7 +10100,7 @@ storing what is open: the slot's description is that, in the holder's words.
 
 **What was wrong** — install.sh never edited settings (D-050, D-120), so every line its report named missing, #71's included, was JSON pasted by hand.
 
-**The rule** — `sh scripts/install.sh --wire-hooks`; `buddy update --wire-hooks` forwards it only to an install.sh carrying the line `# buddy-install-accepts: --wire-hooks` (an older one ignored argv: it would install, wire nothing, exit 0). Unflagged, nothing changes; any other argument is refused first.
+**The rule** — `sh scripts/install.sh --wire-hooks`; `buddy update --wire-hooks` forwards it only to an install.sh carrying the line `# buddy-install-accepts: --wire-hooks` (an older one ignored argv: it would install, wire nothing, exit 0). Unflagged, nothing changes; any other argument is refused first. *Amended by D-271*: `--set NAME=VALUE` is another flag under which settings are edited, the `env` block only.
 - Which: the tokens step 6's grep names missing, in a snapshot the file must still match, and the #71 beats `browser_gone` names; never the Agent-model hook (D-120: wired without its copy, python3 exits 2, blocking every Agent call). One spelling, `gate-hook.py`'s table: `check-readme` holds README's block and USAGE's to it, `check-install.sh` the `wanted` list.
 - How (`scripts/wire-hooks.py`; *D-173 reads the same table in reverse, `unwire`, for uninstall*): each line a new entry after its event's last; a text splice, verified to decode to the old document plus exactly those entries (`json.dumps` would respell CRLF, `\u0061`, `1e0`); a 0600 backup, fsynced; a same-directory temp, the original's mode, renamed over it. One rename, so a refusal leaves the file as it was, and no failure leaves the gate's entry less wired (one after the rename, a directory fsync, says WROTE). A token present anywhere (a legacy gate, a permissions rule) is never added or fixed; a gate token outside any PreToolUse hook is said and fails the wiring.
 - Refused, nothing written: a symlink, a hard link, another user's or a read-only file, a non-hook entry, a bin dir not `~/bin`, over 1 MiB before or after, not UTF-8 JSON, a duplicate key, NaN, a non-object top or `hooks`, a non-list event, `disableAllHooks`, a changed snapshot. A preflight before step 1 stops a doomed wiring with nothing installed; a refusal at step 6 fails the install at the end.
@@ -19008,3 +19009,28 @@ L2 is the positive control: the gate was in the loop and R's brake armed. The ho
 - reports: `scripts/fleet-report.sh`, `scripts/model-report.sh` (each reads a list of schemas); `scripts/subagent-report.py`, `scripts/overhead-report.py` (each lists the verbs)
 - docs: USAGE, the handoff paragraphs and "Verbs in a fleet"; `docs/examples/fleet-conventions.md`; core skill lane step 5; fleet skill step 10, `resume.md` "Replacing a lane at its handoff size", `handoff.md`
 - index: CLAUDE.md "Handoff size" line; charter GIVENs 97, 102, 114
+
+## D-271 — `install.sh --set NAME=VALUE` writes a size the operator names into the settings `env` block; `buddy update --set` forwards it (amends D-135, D-110, D-064)
+
+2026-12-10 (UTC) · lane install-settings (Opus 5.5 at high, class code, tier lite) under orc-23, run r1210a, base 3fdf028. **The operator's word**, said in orc-23's pane at about 06:16Z, asked who would add `"BUDDY_HANDOFF_MAX": "500k"` to `~/.claude/settings.json`: "no  you do it but really should be an option as part of the update/install to auto do these things." The spelling, the names and the bounds are orc-23's advice and this lane's, not the operator's.
+
+**What was wrong.** The sizes buddy reads from the environment (D-055, D-064) reach every session only through the settings `env` block, and nothing wrote that block: each was JSON edited by hand, the step `--wire-hooks` (D-135) ended for the hook lines.
+
+**The rule** — `sh scripts/install.sh --set NAME=VALUE` (or `--set=`), repeatable; `buddy update --set NAME=VALUE` forwards each, as typed, only to an install.sh carrying the line `# buddy-install-accepts: --set`. Unflagged, nothing is written.
+- **NAME**: `BUDDY_HANDOFF_AT`, `BUDDY_HANDOFF_MAX`, `BUDDY_CONTEXT_WINDOW` (`wire-hooks.py`'s `SETTABLE`). Never a knob that loosens a gate (`BUDDY_MEM_OK`, `BUDDY_COMMIT_GATE*`, `BUDDY_OWN_CLAIM`, `BUDDY_MIGRATE`): in that block it would reach every session's hooks, so it stays a hand edit. `buddy update` holds no second list: an installed buddy's would be older than the checkout's install.sh, so its dry run forwards a name install.sh then refuses.
+- **VALUE**: the operator's, always; no default, none inferred (D-055). Digits, then optionally `k` or `m`, above zero and at most 2^40: a subset of what `declaredWindow` reads (a Go test runs both over one list), since buddy reads any other spelling as undeclared and says nothing.
+- **An old value is REPLACED, and the line says both.** Refusing was the alternative: it sends the operator back to the JSON, which the flag exists to end; the value typed is the newer word, and the line and the backup keep the old one. An old value that is an object or a list, or an `env` that is not an object, is refused. The same value again writes nothing.
+- **How**: D-135's writer: its refusals (`load`, `parse`, `shape`), a preflight before step 1 (a refused name, size or file installs nothing), a text splice that must decode to the old document plus exactly those values, a 0600 backup, a temp renamed over it. A refusal at step 6 fails the install at the end. No bin-dir test, which `--wire-hooks` has: every buddy reads the environment, wherever it was built.
+- **The report**: where `BUDDY_HANDOFF_AT` is set and `BUDDY_HANDOFF_MAX` is not, one `handoff:` line gives the exact command with `<size>` left open. Advice, never ACTION NEEDED: unset means no lane is given room past its size, a valid choice.
+
+**Not covered.** A session already running may not read the new value until it restarts (not measured); a project's settings or a process's own environment may say otherwise; a write inside the read-to-rename window is lost (D-135's); there is no unset (a hand edit); uninstall leaves the keys, as it leaves `BUDDY_CHAT` (D-173).
+
+**Test shape.** `check-install.sh` QA-21: (a) the writer, byte for byte (CRLF, an escaped key, a number, a decoy `env`, two pairs), the mode, one 0600 backup, idempotent; every refusal under check and write leaves the directory as it was, each family beside a pair it takes; a splice made to land elsewhere is refused by the re-decode. (b) install.sh: unflagged writes nothing and ends in the bare `install: done`; both spellings, beside `--wire-hooks`; eleven refused arguments and an unparseable file install nothing, a good pair the control; a file broken during the build fails the install last. `update_test.go`: the marker refusal, the argv, the size parity. Mutants in a private copy: see the commit.
+
+### Where it lives
+- code: `scripts/wire-hooks.py` (`set`), `scripts/install.sh` (the argument loop, the preflight, step 6, step 7's line), `internal/cli/update.go`
+- check: `scripts/check-install.sh` QA-21; `internal/cli/update_test.go`
+- index: CLAUDE.md "Install" line, Commands, the install.sh rule
+- GIVEN: 53 (stub and part `install`)
+- skill: core, "Upgrading buddy"; fleet, "Upgrading buddy itself"; USAGE "buddy update"
+- amends: D-135 (a third opt-in flag; settings edited under this one too), D-110 (update forwards it), D-064 (step 7 reported the size only)

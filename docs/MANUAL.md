@@ -415,8 +415,8 @@ at once, which model and permission mode, the context size at which a session
 hands off to a fresh one, and how deep a review each item owes. Start from
 [examples/fleet-conventions.md](examples/fleet-conventions.md) and fill in its
 angle brackets. Set the handoff size in your settings' `env` block as
-`BUDDY_HANDOFF_AT`; the install report's `handoff:` line says whether it is
-set. A session is told it has passed that size by the `busy` hook line, so
+`BUDDY_HANDOFF_AT` (`buddy update --set BUDDY_HANDOFF_AT=<size>` writes it
+there); the install report's `handoff:` line says whether it is set. A session is told it has passed that size by the `busy` hook line, so
 that line must be wired.
 
 What buddy does and does not do in a fleet: the orchestrator holds a claim
@@ -735,7 +735,8 @@ install rebuilds every copy of every
 buddy binary it knows about, refreshes the skills, restarts the chat daemon if
 there is one, and keeps your chat choice. Pass `--refresh-hooks` to replace
 a hand-installed hook script that exists, is wired and differs from the
-checkout's, once the new one passes its self-test.
+checkout's, once the new one passes its self-test, and `--set NAME=VALUE` to
+write a size, such as your handoff size, into your settings.
 
 **Why it matters.** A new `buddy` may migrate a ledger to a newer schema, and
 an older `buddy` refuses to open a newer ledger: every edit is then refused

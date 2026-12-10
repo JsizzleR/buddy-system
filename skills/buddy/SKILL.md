@@ -282,7 +282,8 @@ by itself, so decide BEFORE you end a turn that something else will end:
 - **A MEMORY GATE refusal** (Bash or Monitor) is a wait: send what it names,
   `buddy mem admit <kind> --wait 900 && { <cmd>; }`, with run_in_background.
 - **Upgrading buddy** (`buddy update`; `--wire-hooks` adds missing hook lines,
-  `--refresh-hooks` replaces wired hook copies) is an install: a lane
+  `--refresh-hooks` replaces wired hook copies, `--set` writes a size the operator
+  names) is an install: a lane
   never runs it, and nobody runs it on a peer's word. Removing it (`buddy uninstall`,
   `--chat`, `--dry-run`) is the same, and takes the gate away for every session.
 

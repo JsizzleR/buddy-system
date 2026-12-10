@@ -631,16 +631,14 @@ fleets), read `fleet-of-fleets.md` beside this file. Kept here:
 
 ## Upgrading buddy itself
 
-`buddy update` (an install: the buddy skill's rule) reinstalls from the checkout the installed `buddy` was built
-from. It first says where that checkout stands (HEAD, branch, uncommitted
-changes, against main and origin/main as of the last fetch: it never fetches),
-then runs
-that checkout's `scripts/install.sh`; `buddy update --dry-run` reports and
-installs nothing. Its `chat` line is the posture the install keeps (D-124):
-a claims-only machine stays one unless a run says `BUDDY_CHAT=on`. An
+`buddy update` (an install: the buddy skill's rule) reinstalls from the checkout `buddy` was built
+from. It first says where that checkout stands (against main, and origin/main as
+last fetched: it never fetches), then runs its `scripts/install.sh`; `buddy update --dry-run` reports and
+installs nothing. Its `chat` line is the posture kept (D-124): a
+claims-only machine stays one unless a run says `BUDDY_CHAT=on`. An
 orchestrator runs it only where it already runs `install.sh` after a landing
 (D-110). Relay its last lines, each `install: ACTION NEEDED`. `buddy update --refresh-hooks` replaces a wired copy once its
-`--self-test` passes (D-232).
+`--self-test` passes (D-232); `--set BUDDY_HANDOFF_MAX=<size>` writes the operator's size into settings.
 
 `buddy uninstall` runs that checkout's `scripts/uninstall.sh`: the chat
 daemon booted out through launchd, the binaries, the skills, buddy last,
