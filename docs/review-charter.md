@@ -204,11 +204,11 @@ ledger row entered through the CLI (D-006).
 
 27. **`buddy whose <path>` reports the claim registers first, then `DIRTY IN` (D-023, D-211).**
     `CLAIMED BY` is invariant 14 containment, the relation the gate reads; `HELD UNDER`
-    is a claim on a path inside it and reserves nothing about it; kept apart on purpose.
+    is a claim on a path inside it and reserves nothing about it; kept apart.
     The claim lookup consults NO FILESYSTEM (a claim under a
     not-yet-created directory must not read `(none)`), and reads ONE snapshot. `(none)`
-    prints, never omitted; an unrenewed claim carries D-090's holder words and "still
-    refuses", D-022's qualifier. Neither register is a lock: dirty rows stay observations
+    always prints; an unrenewed claim carries D-090's holder words ("yours" to its holder)
+    and "still refuses" (D-022). Neither register is a lock: dirty rows stay observations
     (invariant 10), and a gone worktree's are hidden, counted, never deleted (D-218). It was
     NOT renamed to `buddy dirty`.
 

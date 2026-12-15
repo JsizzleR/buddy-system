@@ -78,7 +78,7 @@ func statusReport(env Env, st *store.Store, rc repoContext, session string) erro
 	if err != nil {
 		return err
 	}
-	return sessionReport(env, st, rc, si, true, "", false)
+	return sessionReport(env, st, rc, si, true, "", false, session)
 }
 
 // cmdWho. With no argument it reports the caller, as `status` does, bar
@@ -131,7 +131,7 @@ func cmdWho(args []string, env Env) error {
 		if err != nil {
 			return err
 		}
-		return sessionReport(env, st, rc, si, true, "", *exitOnly)
+		return sessionReport(env, st, rc, si, true, "", *exitOnly, "")
 	}
 	if !*exitOnly {
 		ledgerLine(env, rc)
@@ -179,7 +179,7 @@ func cmdWho(args []string, env Env) error {
 	if t.Via == "slug" {
 		onSlug = t.Slug
 	}
-	return sessionReport(env, st, rc, si, me, onSlug, *exitOnly)
+	return sessionReport(env, st, rc, si, me, onSlug, *exitOnly, "")
 }
 
 // sessionReport renders every register the ledger holds about one session.
@@ -188,7 +188,7 @@ func cmdWho(args []string, env Env) error {
 // drops rows is indistinguishable from a smaller one. onSlug is the open
 // claim the target was named by, "" for any other name: WAITED ON then
 // speaks for that claim alone (D-092).
-func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInfo, me bool, onSlug string, exitOnly bool) error {
+func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInfo, me bool, onSlug string, exitOnly bool, asserted string) error {
 	top := rc.top
 	// exitOnly (--exit, #143): every register below is still READ, because
 	// the EXIT line is built from them, and printed nowhere; only the two that
@@ -258,7 +258,7 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 			held = append(held, c)
 		}
 	}
-	hs := readHolders(env, st)
+	hs := readHolders(env, st).readBy(asserted)
 	// none collects the registers that hold nothing, for the NONE row below.
 	var none []string
 	fmt.Fprintf(out, "CLAIMS HELD  %d\n", len(held))
@@ -267,7 +267,8 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 			fmt.Fprintf(out, "  ...and %d more not shown\n", len(held)-maxRows)
 			break
 		}
-		// The holder's words, not the renewal's (D-090).
+		// The holder's words, not the renewal's (D-090); its own, when it
+		// is the one reading (#195).
 		stale := hs.judge(now, c).rowNote(now)
 		scopes := scopeList(c.Scopes) // whole items, one token each, with a count of what was cut
 		fmt.Fprintf(out, "  %-24s held %-4s %s%sscopes: %s%s\n",

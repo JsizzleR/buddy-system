@@ -582,7 +582,7 @@ func cmdWhose(args []string, env Env) error {
 		label += "/  (everything under it)"
 	}
 	fmt.Fprintf(env.Stdout, "%s\n", label)
-	printClaimRegister(env, claimed, now, readHolders(env, st))
+	printClaimRegister(env, claimed, now, readHolders(env, st).readBy(""))
 	// A resource slot is never a file (D-035), so the dirty register and
 	// git's view of the tree have nothing to say about it, and their
 	// paragraphs were noise on 12 `whose .buddy/slot/...` calls on one fleet

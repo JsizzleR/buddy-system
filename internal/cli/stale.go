@@ -80,6 +80,7 @@ type staleness struct {
 	renewed time.Time // when the claim last renewed
 	seen    time.Time // when the holder was last seen
 	ended   time.Time // when the holder ended, if it did
+	mine    bool      // the reader IS the holder, by session id (readBy)
 }
 
 // holders is what one view reads, once, to judge every claim it prints: the
@@ -89,6 +90,33 @@ type staleness struct {
 type holders struct {
 	env   Env
 	procs map[string][]store.ProcRef
+	// reader is the session id the view is printed to, "" when nobody said
+	// (readBy). Only rowNote's words turn on it.
+	reader string
+}
+
+// readBy names the reader, so a row can tell its holder "yours" instead of
+// "ask the holder" (issue #195: about 640 such lines on two fleets' own
+// `status`, each reading as a blocker).
+//
+// BY SESSION ID, NEVER BY LABEL: two sessions may wear one label, and telling
+// a peer "yours" of a claim that refuses it is the one wrong answer here that
+// costs something. So only an id somebody said counts: the environment's, else
+// asserted (status's own --session, with nothing in the environment). An
+// environment that names ANOTHER session wins over the flag, ids that
+// disagree name nobody, and whoAmI's guess from the directory is not asked
+// for: all three print the peer's words, today's.
+func (h holders) readBy(asserted string) holders {
+	id, _, err := environmentSession(h.env)
+	switch {
+	case err != nil:
+		h.reader = ""
+	case id != "":
+		h.reader = id
+	default:
+		h.reader = asserted
+	}
+	return h
 }
 
 func readHolders(env Env, st *store.Store) holders {
@@ -135,7 +163,8 @@ func (h holders) allGone(sessionID string) bool {
 // judge is THE staleness rule (see the header). Every view calls it.
 func (h holders) judge(now time.Time, c store.ClaimInfo) staleness {
 	s := staleness{session: c.Owner.SessionID, renewed: c.Renewed, seen: c.Owner.LastSeen,
-		ended: c.Owner.Ended, holder: h.state(now, c.Owner)}
+		ended: c.Owner.Ended, holder: h.state(now, c.Owner),
+		mine: h.reader != "" && h.reader == c.Owner.SessionID}
 	// A holder with no session row is said whatever the claim's age: a claim
 	// renewed a minute ago otherwise prints as a plain row, and nothing would
 	// say its holder does not exist (Codex design pass, #126).
@@ -310,6 +339,11 @@ func (s staleness) refusalNote(now time.Time, msgTarget string) string {
 // rowNote is the tail of a claim row in `who`/`status` and `whose`. "still
 // refuses" rides both arms: `whose` is the first place a session looks to
 // decide whether it may write, and a bare STALE reads as permission (D-022).
+//
+// The holder itself is not told to ask the holder (#195): the claim is its
+// own, and what stays true for it is that peers are still refused. The quiet
+// arms keep one wording for every reader: they report what peers see of the
+// holder (its process GONE, not seen, ended), which its holder needs too.
 func (s staleness) rowNote(now time.Time) string {
 	switch s.kind {
 	case staleQuiet:
@@ -321,6 +355,9 @@ func (s staleness) rowNote(now time.Time) string {
 		}
 		return fmt.Sprintf("  STALE (claim unrenewed %s, %s; still refuses — ask the operator)", age(now, s.renewed), s.holderPhrase(now))
 	case staleUnrenewed:
+		if s.mine {
+			return fmt.Sprintf("  unrenewed %s (yours: still refuses peers until you release it)", age(now, s.renewed))
+		}
 		return fmt.Sprintf("  unrenewed %s, %s (still refuses — ask the holder)", age(now, s.renewed), s.holderPhrase(now))
 	}
 	return ""

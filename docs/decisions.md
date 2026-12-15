@@ -944,6 +944,8 @@ stays the only path. No change to what `ls --all` renders: a released claim's ro
 already labelled `released`, and the field report's confusion was reading that label as
 a live hold rather than the label being absent.
 
+*Amended 2026-12-15 (#195, lane owed-mail, run r1215a): the row's holder is not told to ask the holder.* `status`, `who` and `whose` printed "unrenewed 31m, holder seen 0s ago (still refuses — ask the holder)" (D-090's words) to the holder itself: about 640 such lines across two fleets' sessions (a survey of 2026-12-08..14), read as a blocker and paid for on every status. To the holder `rowNote` now says "unrenewed 31m (yours: still refuses peers until you release it)", which keeps this entry's "still refuses". The reader is a session id somebody said (`holders.readBy`): the environment's, else `status --session` when the environment names none; never a label, which two sessions may wear, nor `whoAmI`'s guess from the directory. An unknown reader, ids that disagree, and an environment naming another session beside the flag all read the peer's words, unchanged. The quiet arms (STALE, a missing row) keep one wording for every reader: they report what peers see. Words only (invariant 10). Test: `TestAHolderIsNotToldToAskItself`.
+
 ## D-023 — `whose` answers with BOTH registers, and the claim comes first
 
 2026-09-20 · issue #13, two sessions measured wrong on one day

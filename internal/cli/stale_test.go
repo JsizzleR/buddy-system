@@ -132,6 +132,8 @@ func TestEveryViewAsksTheHolderWhenTheHolderIsLive(t *testing.T) {
 		v["whose"] = rowWith(t, whose, "held")
 		status, _, _ := f.run(t, f.repo, "", "status", "--session", "sess-a")
 		v["status"] = rowWith(t, status, "held")
+		who, _, _ := f.run(t, f.repo, "", "who", "alpha")
+		v["who"] = rowWith(t, who, "held")
 		hello, _, _ := f.run(t, f.repo, hookJSON("sess-c", f.repo, "", ""), "hello", "--label", "gamma")
 		v["hello"] = rowWith(t, hello, "- held")
 		f.asSession("sess-b", func() { _, v["commit gate"], _ = f.run(t, f.wtB, "", "commit-gate") })
@@ -140,10 +142,12 @@ func TestEveryViewAsksTheHolderWhenTheHolderIsLive(t *testing.T) {
 
 	v := views()
 	for name, want := range map[string]string{
-		"refusal":     "claim unrenewed 31m; holder seen 0s ago; it still refuses, so ask the holder: buddy msg held",
-		"dry run":     "claim unrenewed 31m; holder seen 0s ago; it still refuses, so ask the holder: buddy msg held",
-		"whose":       "unrenewed 31m, holder seen 0s ago (still refuses — ask the holder)",
-		"status":      "unrenewed 31m, holder seen 0s ago (still refuses — ask the holder)",
+		"refusal": "claim unrenewed 31m; holder seen 0s ago; it still refuses, so ask the holder: buddy msg held",
+		"dry run": "claim unrenewed 31m; holder seen 0s ago; it still refuses, so ask the holder: buddy msg held",
+		"whose":   "unrenewed 31m, holder seen 0s ago (still refuses — ask the holder)",
+		"who":     "unrenewed 31m, holder seen 0s ago (still refuses — ask the holder)",
+		// The holder's own report (#195).
+		"status":      "unrenewed 31m (yours: still refuses peers until you release it)",
 		"commit gate": "(live, last seen 0s)",
 	} {
 		if !strings.Contains(v[name], want) {
@@ -171,6 +175,106 @@ func TestEveryViewAsksTheHolderWhenTheHolderIsLive(t *testing.T) {
 	} {
 		if !strings.Contains(v[name], want) {
 			t.Fatalf("GONE, %s: want %q in:\n%s", name, want, v[name])
+		}
+	}
+}
+
+// #195: a claim's own holder is not told to ask the holder. The reader is the
+// session id somebody said, so every case that is not that id (a peer, a
+// peer wearing the holder's label, a caller nobody named, ids that disagree,
+// an environment naming another session beside the flag) is the positive
+// control: the peer's words, unchanged.
+func TestAHolderIsNotToldToAskItself(t *testing.T) {
+	boundedParallel(t)
+	const (
+		yours = "  unrenewed 31m (yours: still refuses peers until you release it)"
+		peer  = "  unrenewed 31m, holder seen 0s ago (still refuses — ask the holder)"
+	)
+	f := newFixture(t)
+	f.initAndHello(t)
+	// sess-c wears the holder's label.
+	if _, errw, code := f.run(t, f.repo, hookJSON("sess-c", f.repo, "", ""), "hello", "--label", "alpha"); code != 0 {
+		t.Fatal(errw)
+	}
+	f.claimFor(t, "sess-a", "held", "holding", "internal/api")
+	f.clock = f.clock.Add(store.StaleAfter + time.Minute)
+	if _, errw, code := f.run(t, f.repo, hookJSON("sess-a", f.repo, "Read", filepath.Join(f.repo, "README")), "beat"); code != 0 {
+		t.Fatalf("beat: %s", errw)
+	}
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		args []string
+		want string
+	}{
+		{"status, the holder by its harness id", map[string]string{EnvClaudeSession: "sess-a"}, []string{"status"}, yours},
+		{"status, the holder by --session alone", nil, []string{"status", "--session", "sess-a"}, yours},
+		{"status --session naming the holder, from another session", map[string]string{EnvClaudeSession: "sess-b"}, []string{"status", "--session", "sess-a"}, peer},
+		{"status --session naming the holder, ids that disagree", map[string]string{EnvClaudeSession: "sess-a", EnvCodexThread: "sess-b"}, []string{"status", "--session", "sess-a"}, peer},
+		{"bare who, the holder", map[string]string{EnvSession: "sess-a"}, []string{"who"}, yours},
+		{"who by slug, the holder", map[string]string{EnvClaudeSession: "sess-a"}, []string{"who", "held"}, yours},
+		{"who by slug, a peer", map[string]string{EnvClaudeSession: "sess-b"}, []string{"who", "held"}, peer},
+		{"who by slug, a peer wearing the holder's label", map[string]string{EnvClaudeSession: "sess-c"}, []string{"who", "held"}, peer},
+		{"who by slug, nobody named", nil, []string{"who", "held"}, peer},
+		{"whose, the holder", map[string]string{EnvClaudeSession: "sess-a"}, []string{"whose", "internal/api/x.go"}, yours},
+		{"whose, the holder under Codex", map[string]string{EnvCodexThread: "sess-a"}, []string{"whose", "internal/api/x.go"}, yours},
+		{"whose on the directory above, the holder", map[string]string{EnvClaudeSession: "sess-a"}, []string{"whose", "internal"}, yours},
+		{"whose, a peer", map[string]string{EnvClaudeSession: "sess-b"}, []string{"whose", "internal/api/x.go"}, peer},
+		{"whose, a peer wearing the holder's label", map[string]string{EnvClaudeSession: "sess-c"}, []string{"whose", "internal/api/x.go"}, peer},
+		{"whose, nobody named", nil, []string{"whose", "internal/api/x.go"}, peer},
+	} {
+		f.env = tc.env
+		out, errw, code := f.run(t, f.repo, "", tc.args...)
+		if code != 0 {
+			t.Fatalf("%s: exit %d: %s", tc.name, code, errw)
+		}
+		if row := rowWith(t, out, "unrenewed 31m"); !strings.HasSuffix(row, tc.want) {
+			t.Errorf("%s: want the row to end %q, got:\n%s", tc.name, tc.want, row)
+		}
+	}
+
+	// The quiet arms keep one wording for every reader: the holder reads what
+	// its peers read of it.
+	f.clock = f.clock.Add(store.StaleAfter + time.Minute)
+	// BUDDY_SESSION, since a verb run under a harness id marks it seen.
+	f.env = map[string]string{EnvSession: "sess-a"}
+	out, _, _ := f.run(t, f.repo, "", "whose", "internal/api/x.go")
+	if row := rowWith(t, out, " held "); !strings.Contains(row, "STALE (claim unrenewed 1h, holder not seen 31m; still refuses — ask the operator)") {
+		t.Fatalf("a quiet holder's row is every reader's:\n%s", row)
+	}
+}
+
+// A caller nobody named (a human at a terminal) is taken for the directory's
+// sole live session so that `status` can answer at all, and says so on stderr.
+// That guess is not a reader: the row keeps the peer's words. Control: the
+// same two commands once the id is said.
+func TestAGuessedCallerIsNotTheHolder(t *testing.T) {
+	boundedParallel(t)
+	f := newFixture(t)
+	if _, errw, code := f.run(t, f.repo, "", "init"); code != 0 {
+		t.Fatal(errw)
+	}
+	if _, errw, code := f.run(t, f.repo, hookJSON("sess-a", f.repo, "", ""), "hello", "--label", "alpha"); code != 0 {
+		t.Fatal(errw)
+	}
+	f.claimFor(t, "sess-a", "held", "holding", "internal/api")
+	f.clock = f.clock.Add(store.StaleAfter + time.Minute)
+	if _, errw, code := f.run(t, f.repo, hookJSON("sess-a", f.repo, "Read", filepath.Join(f.repo, "README")), "beat"); code != 0 {
+		t.Fatalf("beat: %s", errw)
+	}
+	for _, verb := range []string{"status", "who"} {
+		f.env = nil
+		out, errw, code := f.run(t, f.repo, "", verb)
+		if code != 0 || !strings.Contains(errw, "assuming you are alpha") {
+			t.Fatalf("%s: want the guess, exit %d: %s", verb, code, errw)
+		}
+		if row := rowWith(t, out, " held "); !strings.Contains(row, "ask the holder") || strings.Contains(row, "yours") {
+			t.Errorf("%s: a guessed caller was told the claim is its own:\n%s", verb, row)
+		}
+		f.env = map[string]string{EnvClaudeSession: "sess-a"}
+		out, _, _ = f.run(t, f.repo, "", verb)
+		if row := rowWith(t, out, " held "); !strings.Contains(row, "(yours: ") {
+			t.Errorf("%s: control: the named holder reads its own words:\n%s", verb, row)
 		}
 	}
 }

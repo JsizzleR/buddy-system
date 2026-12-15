@@ -1405,7 +1405,7 @@ buddy who <target> --exit         # its EXIT line alone: a pipe (`| grep EXIT`) 
 # * repo/s-16c16a94  (16c16a94-…)  live  started 3h  seen 2m  idle 2m  pid 30479  pane tmux:%3
 # CLAIMS HELD  2
 #   api-work                 held 2h   scopes: internal/api
-#   docs-pass                held 20m  scopes: docs  unrenewed 40m, holder seen 2m ago (still refuses — ask the holder)
+#   docs-pass                held 20m  scopes: docs  unrenewed 40m (yours: still refuses peers until you release it)
 # DIRTY PATHS  3 recorded to this session (observations, not locks): internal/api/x.go, …
 # BASE         079dd6a7 (3 behind main, 12m ago), as of its last reported turn
 # INBOX        1 undelivered
@@ -1413,6 +1413,11 @@ buddy who <target> --exit         # its EXIT line alone: a pipe (`| grep EXIT`) 
 # JOBS         1 shell(s) running directly under its harness process (pid 30479) when sampled: pid 81311 12m — untracked by the ledger; closing its pane may end them
 # EXIT         2 claim(s) held; no wait declared; 1 shell(s) running under it (JOBS above) — ending now would leave the claim(s) held; `buddy release <slug>` first: api-work, docs-pass
 ```
+
+An unrenewed claim's note is written to its reader: "yours" when the session
+asking is the holder, by session id (the environment's, or `status --session`
+with none there), and "holder seen 2m ago (still refuses — ask the holder)" to
+anyone else, a caller nobody named included (#195; `whose` too).
 
 A session has four names — its id, its label, the `s-<8hex>` short form, and
 whatever claim slug peers address it by. `who` resolves any of them exactly as `msg` and `pause` do
