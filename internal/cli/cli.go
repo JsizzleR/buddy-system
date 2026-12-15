@@ -695,7 +695,7 @@ type hookInput struct {
 	ToolResponse json.RawMessage `json:"tool_response"`
 	// BackgroundTasks is a Claude Stop's list of the session's running
 	// background tasks, read by the owed-mail line alone (mailBlockOf,
-	// D-261 R3). RAW for the reason the three above are: the gate decodes
+	// D-261 R3; subagentWillWake, #194). RAW for the reason the three above are: the gate decodes
 	// this struct too.
 	BackgroundTasks json.RawMessage `json:"background_tasks"`
 }

@@ -207,7 +207,7 @@ const stopLead = "BUDDY: mail reached you as this turn ended, so the Stop hook k
 func stopTurn(st *store.Store, h hookInput, env Env, since, fence time.Time) error {
 	owed := ""
 	if !h.StopHookActive {
-		owed = owedLine(env, h.SessionID, st, mailBlockOf(h.BackgroundTasks))
+		owed = owedLine(env, h.SessionID, st, h.BackgroundTasks)
 	}
 	return stopTurnOwed(st, h, env, since, fence, owed)
 }
@@ -308,7 +308,7 @@ const owedHintCoordinator = owedLead + " You hold the coordination claim, so arm
 // reaches a resting session), and the line on msg's result alone, which
 // misses a coordinator that reads a READY and sends nothing: the incident's
 // shape.
-func owedLine(env Env, id string, st *store.Store, tasks taskRead) string {
+func owedLine(env Env, id string, st *store.Store, tasks json.RawMessage) string {
 	return owedOf(env, id, st, nil, tasks).line(true, false)
 }
 
@@ -322,9 +322,9 @@ type owedState struct {
 	home, fleet bool // the ledger owes (OwesMail)
 	// quiet: a read failed or a live wait is declared in EITHER ledger (a
 	// mail wait only while its block runs, when the Stop's input can say:
-	// waitWillWake), or the session's own running job will wake it
-	// (jobWillWake), so the line never prints. A wait silences whatever the
-	// fence: the safe direction for a view.
+	// waitWillWake), or the session's own running subagent or job will wake
+	// it (subagentWillWake, jobWillWake), so the line never prints. A wait
+	// silences whatever the fence: the safe direction for a view.
 	quiet bool
 	// coordinator: the session holds the coordination claim (coordinates), so
 	// its own job does not silence the line and the words are its own form.
@@ -337,9 +337,10 @@ type owedState struct {
 // D-099's (invariant 2's chat-hook register: a view never costs the hook).
 // The job sample is read last, only for a session the line would otherwise
 // be printed to, and the other way round: it silences only on a positive
-// reading (jobWillWake). tasks is the Stop input's background_tasks
-// (mailBlockOf); every caller without one passes taskUnknown, today's answer.
-func owedOf(env Env, id string, st, fleet *store.Store, tasks taskRead) owedState {
+// reading (jobWillWake). tasks is the Stop input's background_tasks, raw: two
+// questions are asked of it (mailBlockOf, subagentWillWake), and a caller
+// without one passes nil, which answers both as before either was asked.
+func owedOf(env Env, id string, st, fleet *store.Store, tasks json.RawMessage) owedState {
 	now := nowOf(env)
 	var o owedState
 	var err error
@@ -354,18 +355,19 @@ func owedOf(env Env, id string, st, fleet *store.Store, tasks taskRead) owedStat
 	if !o.home && !o.fleet {
 		return o
 	}
+	block := mailBlockOf(tasks)
 	for _, s := range []*store.Store{st, fleet} {
 		if s == nil {
 			continue
 		}
-		if w, armed, err := s.ArmedWait(id, now); err != nil || (armed && waitWillWake(w, tasks)) {
+		if w, armed, err := s.ArmedWait(id, now); err != nil || (armed && waitWillWake(w, block)) {
 			return owedState{quiet: true}
 		}
 	}
 	// Read once: the answer that keeps the line for a coordinator is the one
 	// that picks its words (#193), so the two cannot disagree.
 	o.coordinator = coordinates(id, st, fleet)
-	if !o.coordinator && jobWillWake(env, id, st) {
+	if !o.coordinator && (subagentWillWake(tasks) || jobWillWake(env, id, st)) {
 		return owedState{quiet: true}
 	}
 	return o
@@ -416,7 +418,8 @@ const (
 // the declared mail wait's block is running; the sample (jobWillWake, read
 // after), whether ANOTHER job of the session's will wake it. A dead mail wait
 // under a running test is therefore still quiet for a session that
-// coordinates nobody, by the sample, as a session with no wait is (D-263).
+// coordinates nobody, by the sample, as a session with no wait is (D-263);
+// and so is one under a running subagent, by subagentWillWake (#194).
 //
 // OPEN. The command was seen at 41 characters only: whether a long one is
 // truncated is unmeasured, hence isMailBlock's two tokens; one cut before
@@ -459,6 +462,51 @@ func mailBlockOf(raw json.RawMessage) taskRead {
 		}
 	}
 	return read
+}
+
+// subagentWillWake reports that a subagent of the session's own is running and
+// its notice will open the next turn, so a lane's owed-mail line has nothing
+// to add (#194, amending D-263, whose sample sees shells and so kept the line
+// for "a session with only a subagent running").
+//
+// WHAT WAS WRONG. The line fired at every Stop of a lane resting on its
+// subagents, up to 54 times in one session, each a held turn near 300k.
+//
+// MEASURED (2026-12-15, Claude Code 2.1.347, one `claude -p` run): a running
+// background Agent call is listed as {type "subagent", status "running",
+// agent_type} with no command; its notice opened a turn, and that turn's Stop
+// listed `[]`. An interactive or `--bg` session was not measured.
+//
+// ONLY ON A POSITIVE READING, failing toward telling, as jobWillWake does:
+// those two strings exactly. A list mailBlockOf cannot read, a subagent entry
+// anywhere in it whose status is not a string,
+// another status and another `type` (a workflow, a teammate, a monitor: their
+// shapes and their notices are unmeasured) all answer false, and the line is
+// judged as before. No minimum age: the list holds the session's tasks, not
+// the hook's own shells that jobMinAge exists for.
+//
+// NEVER ASKED FOR A COORDINATOR (owedOf), for jobWillWake's reason. The
+// entry's description is the session's own text: read past, never printed.
+//
+// OPEN: a subagent that never ends reads as one that will wake the session.
+func subagentWillWake(raw json.RawMessage) bool {
+	if mailBlockOf(raw) == taskUnknown {
+		return false
+	}
+	var tasks []map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &tasks) // mailBlockOf has just decoded it
+	running := false
+	for _, t := range tasks {
+		if typ, _ := jsonString(t["type"]); typ != "subagent" {
+			continue
+		}
+		status, ok := jsonString(t["status"])
+		if !ok {
+			return false
+		}
+		running = running || status == "running"
+	}
+	return running
 }
 
 // jsonString is a raw value that is a JSON string, and false for anything
@@ -513,8 +561,9 @@ const jobMinAge = time.Second
 // sample of the session's own registered harness process (ownShells, the
 // JOBS line's reading) names a shell at least jobMinAge old. A sample that
 // cannot say (no registered process, a reused pid, an unreadable table or
-// register), a session with only a subagent running (no shell to see), and
-// no shell all answer false, and the line is judged as before.
+// register), and no shell all answer false, and the line is judged as before.
+// A subagent leaves no shell to see: the Stop's own list names it, and
+// subagentWillWake reads that first.
 //
 // NEVER ASKED FOR A COORDINATOR (owedOf, coordinates). A session holding the coordination claim (D-101:
 // a scope under .buddy/slot/orc-, in either ledger) keeps the line: that is
@@ -657,8 +706,11 @@ const owedSendNoteCoordinator = "no wait declared: if this response ends your tu
 // not owing, so a turn a Stop already continued is still told (its Stop is
 // silent: D-242's Recorded open (1)). A send has no Stop input, so a mail
 // wait whose block is gone silences the clause as before D-261 R3 and only
-// the Stop's line catches it (taskUnknown). Judged AFTER the insert: the send is
-// usually what makes clause 2 true. Every read or open error prints nothing,
+// the Stop's line catches it (no list: taskUnknown). For the same reason a
+// lane whose subagent runs is still told here what its Stop will not say
+// (#194), the one case where the two differ that way. Left so: no ledger row
+// names a subagent, and the clause is conditional ("to rest for a reply").
+// Judged AFTER the insert: the send is usually what makes clause 2 true. Every read or open error prints nothing,
 // as at the Stop.
 //
 // NEVER UNDER CODEX: its `idle` is unsupported, so no Stop holds and a line
@@ -701,7 +753,7 @@ func owedAtSend(st *store.Store, rc repoContext, env Env) string {
 		defer fb.close()
 		fleet = fb.st
 	}
-	o := owedOf(env, id, home, fleet, taskUnknown)
+	o := owedOf(env, id, home, fleet, nil)
 	v := o.verb(true, true)
 	if v == "" {
 		return ""

@@ -291,3 +291,155 @@ func TestStopBothReadsBackgroundTasks(t *testing.T) {
 		})
 	}
 }
+
+// #194: a running subagent of a lane's own silences the owed-mail line, read
+// from the same list. Its entry is the one Claude Code 2.1.347 sent, its
+// description swapped for the marker no output may carry.
+const (
+	runningSubagent  = `{"id":"a74028441a815295f","type":"subagent","status":"running","description":"` + taskMarker + `","agent_type":"general-purpose"}`
+	finishedSubagent = `{"id":"a74028441a815295f","type":"subagent","status":"completed","description":"` + taskMarker + `","agent_type":"general-purpose"}`
+)
+
+func TestSubagentWillWake(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string // "" the key absent
+		want bool
+		mail taskRead // mailBlockOf's answer, which the new reading moves nowhere
+	}{
+		{"a running subagent alone", "[" + runningSubagent + "]", true, taskNoMailBlock},
+		{"beside a running shell, the measured first Stop", "[" + shellTask("running", "sleep 50") + "," + runningSubagent + "]", true, taskNoMailBlock},
+		{"beside the mail wait's block", "[" + runningSubagent + "," + shellTask("running", mailBlockCmd) + "]", true, taskMailBlock},
+		{"beside a finished one, after it", "[" + runningSubagent + "," + finishedSubagent + "]", true, taskNoMailBlock},
+		{"beside a type nobody measured", `[{"type":"workflow","status":"running"},` + runningSubagent + "]", true, taskNoMailBlock},
+		// The positive reading, or nothing.
+		{"the key absent", "", false, taskUnknown},
+		{"null", "null", false, taskUnknown},
+		{"an object, not a list", runningSubagent, false, taskUnknown},
+		{"an empty list", "[]", false, taskNoMailBlock},
+		{"a running shell alone", "[" + shellTask("running", "sleep 50") + "]", false, taskNoMailBlock},
+		{"a finished subagent", "[" + finishedSubagent + "]", false, taskNoMailBlock},
+		{"a status nobody measured", `[{"type":"subagent","status":"pending"}]`, false, taskNoMailBlock},
+		{"a status in another case", `[{"type":"subagent","status":"Running"}]`, false, taskNoMailBlock},
+		{"an unknown type", `[{"type":"agent","status":"running"}]`, false, taskNoMailBlock},
+		{"a teammate, a workflow, a monitor", `[{"type":"teammate","status":"running"},{"type":"workflow","status":"running"},{"type":"monitor","status":"running"}]`, false, taskNoMailBlock},
+		{"no status", `[{"type":"subagent"}]`, false, taskNoMailBlock},
+		{"a null status", `[{"type":"subagent","status":null}]`, false, taskNoMailBlock},
+		{"a status that is not a string", `[{"type":"subagent","status":["running"]}]`, false, taskNoMailBlock},
+		// A shell or subagent entry that does not read, or one with no
+		// type, spoils the list, in either order.
+		{"a running one, then one with no status", "[" + runningSubagent + `,{"type":"subagent"}]`, false, taskNoMailBlock},
+		{"one with no status, then a running one", `[{"type":"subagent"},` + runningSubagent + "]", false, taskNoMailBlock},
+		{"a running one, then an entry with no type", "[" + runningSubagent + ",{}]", false, taskUnknown},
+		{"a running one, then a shell with no command", "[" + runningSubagent + `,{"type":"shell","status":"running"}]`, false, taskUnknown},
+		{"a running one, then null", "[" + runningSubagent + ",null]", false, taskUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var raw json.RawMessage
+			if tc.raw != "" {
+				raw = json.RawMessage(tc.raw)
+			}
+			if got := subagentWillWake(raw); got != tc.want {
+				t.Fatalf("subagentWillWake(%s) = %v, want %v", tc.raw, got, tc.want)
+			}
+			if got := mailBlockOf(raw); got != tc.mail {
+				t.Fatalf("mailBlockOf(%s) = %d, want %d", tc.raw, got, tc.mail)
+			}
+		})
+	}
+}
+
+// Through the real Stop, on one ledger and on two. No harness process is
+// registered, so D-263's sample says nothing and the list alone decides. The
+// `[]` rows are the positive control of every silence: the same session, held.
+func TestStopSkipsTheOwedLineUnderARunningSubagent(t *testing.T) {
+	one := "[" + runningSubagent + "]"
+	cases := []struct {
+		name        string
+		coordinator bool
+		wait        bool // a pending mail wait, its block not in the list
+		tasks       string
+		held        bool
+	}{
+		{"a lane, nothing running: held", false, false, "[]", true},
+		{"a lane, its subagent running: quiet", false, false, one, false},
+		{"a lane, its subagent finished: held", false, false, "[" + finishedSubagent + "]", true},
+		{"a lane, an unknown type running: held", false, false, `[{"type":"workflow","status":"running","description":"` + taskMarker + `"}]`, true},
+		{"a lane, a malformed entry beside it: held", false, false, "[" + runningSubagent + `,{"type":"subagent"}]`, true},
+		{"a lane, the key absent: held", false, false, "", true},
+		// D-261 R3's dead mail wait: quiet now by this reading, as it was
+		// under a running test by the sample.
+		// The first row proves the wait is pending: no list, and it silences
+		// (Codex code pass: a refused declaration passed the other three).
+		{"a lane, its mail wait pending, the key absent: quiet", false, true, "", false},
+		{"a lane, its mail wait dead, nothing running: held", false, true, "[]", true},
+		{"a lane, its mail wait dead, its subagent running: quiet", false, true, one, false},
+		// A coordinator keeps its line, in its own words (#193).
+		{"a coordinator, its subagent running: held", true, false, one, true},
+		{"a coordinator, its mail wait dead, its subagent running: held", true, true, one, true},
+	}
+	for _, fleet := range []bool{false, true} {
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("fleet=%v/%s", fleet, tc.name), func(t *testing.T) {
+				boundedParallel(t)
+				slug := "item"
+				if tc.coordinator {
+					slug = "orc-proj"
+				}
+				claim := []string{"claim", slug, "--desc", "d", "--scope", ".buddy/slot/" + slug}
+				wait := []string{"wait", "--for-mail", "--until", "2h"}
+				var out, errw string
+				var code int
+				verb := "buddy wait"
+				if fleet {
+					verb = "buddy fleet wait"
+					fe, _ := bothEnv(t)
+					if _, errw, code := fe.hook(t, "hello", "sess-x", fe.repo); code != 0 {
+						t.Fatal(errw)
+					}
+					fe.as(t, "sess-x", fe.repo, append([]string{"fleet"}, claim...)...)
+					fe.as(t, "sess-x", fe.repo, "fleet", "msg", "orc-1", "READY")
+					if tc.wait {
+						if _, errw, code := fe.as(t, "sess-x", fe.repo, append([]string{"fleet"}, wait...)...); code != 0 {
+							t.Fatal(errw)
+						}
+					}
+					out, errw, code = fe.run(t, fe.repo, stopPayloadTasks("sess-x", fe.repo, tc.tasks), "idle")
+				} else {
+					f := newFixture(t)
+					f.initAndHello(t)
+					f.asSession("sess-b", func() {
+						steps := [][]string{claim, {"msg", "alpha", "READY"}}
+						if tc.wait {
+							steps = append(steps, wait)
+						}
+						for _, args := range steps {
+							if _, errw, code := f.run(t, f.wtB, "", args...); code != 0 {
+								t.Fatal(errw)
+							}
+						}
+					})
+					out, errw, code = f.run(t, f.wtB, stopPayloadTasks("sess-b", f.wtB, tc.tasks), "idle")
+				}
+				if code != 0 {
+					t.Fatalf("idle: exit %d: %s", code, errw)
+				}
+				if strings.Contains(out+errw, taskMarker) {
+					t.Fatalf("task text reached the output:\n%s\n%s", out, errw)
+				}
+				want := fmt.Sprintf(owedHint, verb)
+				if tc.coordinator {
+					want = fmt.Sprintf(owedHintCoordinator, verb)
+				}
+				reason, blocked := stopBlock(t, out)
+				if tc.held && reason != want {
+					t.Fatalf("want the hint alone as the reason, got blocked=%v:\n%q", blocked, reason)
+				}
+				if !tc.held && blocked {
+					t.Fatalf("want no hold, got:\n%s", reason)
+				}
+			})
+		}
+	}
+}

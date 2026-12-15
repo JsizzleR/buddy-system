@@ -14,6 +14,12 @@ import (
 // bravo, then runs bravo's Stop with nothing declared in between: the clause
 // is on the send's line if and only if the Stop holds for owedHint. The first
 // case is the positive control for every silence after it.
+//
+// ONE EXCEPTION (#194), and these cases send none of it: the Stop reads its
+// input's background_tasks and a send has no such input, so under a running
+// subagent the send still carries the clause and a lane's Stop does not hold
+// (TestMsgOwedClauseCannotSeeASubagent). D-261 R3's dead mail wait is the same
+// gap the other way: the send is silent and the Stop holds.
 
 // D-262 (#185): the clause is conditional. It said "in this same response run
 // ... --for-mail --block" outright; a lane reads it on its STARTED, and a mail
@@ -356,6 +362,32 @@ func TestMsgOwedClauseSkipsForAJobOfItsOwn(t *testing.T) {
 		}
 		if got := strings.Contains(out, note); got == job {
 			t.Fatalf("job running=%v: want the clause %v, got:\n%s", job, !job, out)
+		}
+	}
+}
+
+// #194's exception to "if and only if", held so a change of either side is
+// seen: the same lane, the same moment, told by msg and not held by a Stop
+// whose input lists its running subagent. Control: the Stop with `[]` holds.
+func TestMsgOwedClauseCannotSeeASubagent(t *testing.T) {
+	for tasks, held := range map[string]bool{"[]": true, "[" + runningSubagent + "]": false} {
+		f := newFixture(t)
+		f.initAndHello(t)
+		f.asSession("sess-b", func() {
+			if _, errw, code := f.run(t, f.wtB, "", "claim", "item", "--desc", "d", "--scope", "pkg"); code != 0 {
+				t.Fatal(errw)
+			}
+			out, errw, code := f.run(t, f.wtB, "", "msg", "alpha", "READY")
+			if code != 0 || !strings.HasSuffix(out, "; "+fmt.Sprintf(owedSendNote, "buddy wait")+"\n") {
+				t.Fatalf("msg: exit %d, want the clause: %s\n%s", code, errw, out)
+			}
+		})
+		out, errw, code := f.run(t, f.wtB, stopPayloadTasks("sess-b", f.wtB, tasks), "idle")
+		if code != 0 {
+			t.Fatalf("idle: exit %d: %s", code, errw)
+		}
+		if _, blocked := stopBlock(t, out); blocked != held {
+			t.Fatalf("background_tasks %s: held=%v, want %v:\n%s", tasks, blocked, held, out)
 		}
 	}
 }

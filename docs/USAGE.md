@@ -1306,7 +1306,10 @@ an entry whose type, status or command is not a string silences as before,
 while a valid `[]` does not (D-261 R3; `msg`, with no Stop input, judges as
 before); and so does a shell at least 1 s old under
 the session's own registered harness process, unless it holds a `.buddy/slot/orc-`
-claim; a sample that cannot say keeps the line (D-263). The holder of that claim,
+claim; a sample that cannot say keeps the line (D-263). Under the same exception,
+a `background_tasks` entry of type `subagent` and status `running` silences it
+too; another type or status, or an entry that does not read, does not, and
+`msg` cannot see one, so its clause still prints (#194). The holder of that claim,
 a coordinator, gets its own wording: arm ONE mail wait now, its own job running
 or not, because the job's notice comes when the job ends, not when a lane's mail
 does (#193). Broadcasts, operator mail, adapter
