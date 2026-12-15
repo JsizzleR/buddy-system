@@ -277,7 +277,22 @@ func stopTurnOwed(st *store.Store, h hookInput, env Env, since, fence time.Time,
 // scripts/overhead-report.py counts the hold by it (HOOK_KINDS, wait-owed),
 // and a reworded one would empty F and V4 for every week after, reading as
 // the change having worked (TestOwedHintFitsTheStopBudget holds it).
-const owedHint = "BUDDY: you hold a claim and a live peer has exchanged mail with you this session, but no wait is declared, so a reply sent while you rest wakes nothing. A background job or subagent of yours still running will wake you, and that turn takes your mail: arm nothing, end the turn. Otherwise arm ONE wait, then end the turn: `%[1]s --for-mail --block` under run_in_background, or `%[1]s --until 2h` if idle on purpose (D-242).\n"
+const owedHint = owedLead + " A background job or subagent of yours still running will wake you, and that turn takes your mail: arm nothing, end the turn. Otherwise arm ONE wait, then end the turn: `%[1]s --for-mail --block` under run_in_background, or `%[1]s --until 2h` if idle on purpose (D-242).\n"
+
+// owedLead is the first sentence both forms open with: one literal, so the
+// report's count cannot miss the coordinator's.
+const owedLead = "BUDDY: you hold a claim and a live peer has exchanged mail with you this session, but no wait is declared, so a reply sent while you rest wakes nothing."
+
+// owedHintCoordinator is the line for a holder of the coordination claim
+// (issue #193, D-263 amended). D-263 keeps the line firing for a coordinator
+// while its own job runs, because a lane's READY must not wait out a tier, and
+// then printed owedHint, whose second sentence says such a job needs no wait
+// and to arm nothing. Coordinators did as the text said: about 85 replies of
+// "my job will wake me, no mail wait" across 15 coordinator sessions of one
+// fleet (2026-12-08..14), one handing it on as a rule. So this form says the
+// opposite for that case, and names the mail wait alone: a timer silences the
+// line and leaves the READY where it was.
+const owedHintCoordinator = owedLead + " You hold the coordination claim, so arm ONE mail wait now, then end the turn, even with a job or subagent of yours still running: its notice comes when it ends, not when a lane's mail does. `%[1]s --for-mail --block` under run_in_background (D-242, D-263).\n"
 
 // owedLine is owedHint for a session on st alone, or "" when it is not owed
 // mail or a wait can still wake it. Its Stop's fence is StopTurn's: the line
@@ -311,6 +326,9 @@ type owedState struct {
 	// (jobWillWake), so the line never prints. A wait silences whatever the
 	// fence: the safe direction for a view.
 	quiet bool
+	// coordinator: the session holds the coordination claim (coordinates), so
+	// its own job does not silence the line and the words are its own form.
+	coordinator bool
 }
 
 // owedOf reads both halves (fleet nil for a session on one ledger). Owes are
@@ -344,7 +362,10 @@ func owedOf(env Env, id string, st, fleet *store.Store, tasks taskRead) owedStat
 			return owedState{quiet: true}
 		}
 	}
-	if jobWillWake(env, id, st, fleet) {
+	// Read once: the answer that keeps the line for a coordinator is the one
+	// that picks its words (#193), so the two cannot disagree.
+	o.coordinator = coordinates(id, st, fleet)
+	if !o.coordinator && jobWillWake(env, id, st) {
 		return owedState{quiet: true}
 	}
 	return o
@@ -495,7 +516,7 @@ const jobMinAge = time.Second
 // register), a session with only a subagent running (no shell to see), and
 // no shell all answer false, and the line is judged as before.
 //
-// NEVER FOR A COORDINATOR. A session holding the coordination claim (D-101:
+// NEVER ASKED FOR A COORDINATOR (owedOf, coordinates). A session holding the coordination claim (D-101:
 // a scope under .buddy/slot/orc-, in either ledger) keeps the line: that is
 // D-242's incident (a coordinator that reads a READY and sends nothing), and
 // there the line works (22 of 24 coordinators' holds that week armed a mail
@@ -507,12 +528,7 @@ const jobMinAge = time.Second
 // OPEN (D-263): a shell that never ends (a server started in the background)
 // reads as a job that will wake the session, and it does not; mail then waits
 // for the wake msg names, or the session's next turn.
-func jobWillWake(env Env, id string, st, fleet *store.Store) bool {
-	for _, s := range []*store.Store{st, fleet} {
-		if s != nil && holdsCoordination(s, id) {
-			return false
-		}
-	}
+func jobWillWake(env Env, id string, st *store.Store) bool {
 	si, known, err := st.SessionByID(id)
 	if err != nil || !known || !si.Live() {
 		return false
@@ -524,6 +540,19 @@ func jobWillWake(env Env, id string, st, fleet *store.Store) bool {
 	now := nowOf(env)
 	for _, sh := range shells {
 		if now.Sub(time.UnixMicro(sh.Born)) >= jobMinAge {
+			return true
+		}
+	}
+	return false
+}
+
+// coordinates is THE coordinator test of the owed-mail line: id holds the
+// coordination claim in either ledger (fleet nil for a session on one). It
+// decides both that the session's own job does not silence the line (D-263)
+// and which words the line and msg's clause use (#193).
+func coordinates(id string, st, fleet *store.Store) bool {
+	for _, s := range []*store.Store{st, fleet} {
+		if s != nil && holdsCoordination(s, id) {
 			return true
 		}
 	}
@@ -561,9 +590,17 @@ func holdsCoordination(st *store.Store, id string) bool {
 // fleet does, since a home mail wait does not wake on fleet mail.
 func (o owedState) line(homeAdmitted, fleetAdmitted bool) string {
 	if v := o.verb(homeAdmitted, fleetAdmitted); v != "" {
-		return fmt.Sprintf(owedHint, v)
+		return fmt.Sprintf(o.hint(), v)
 	}
 	return ""
+}
+
+// hint is the line's form for this session.
+func (o owedState) hint() string {
+	if o.coordinator {
+		return owedHintCoordinator
+	}
+	return owedHint
 }
 
 // verb is the wait verb the line names, or "" when no line prints: the one
@@ -592,9 +629,15 @@ func (o owedState) verb(homeAdmitted, fleetAdmitted bool) string {
 // needs no wait: its own tool calls drain its mail.
 const owedSendNote = "no wait declared: if this response ends your turn to rest for a reply, run `%s --for-mail --block` under run_in_background in it; working on, arm nothing (D-247)"
 
+// owedSendNoteCoordinator is the clause for a holder of the coordination claim
+// (#193). "To rest for a reply" reads, with a tier of its own running, as "not
+// you: you rest on the job", and the Stop that follows then holds the turn for
+// the wait this clause exists to have declared already.
+const owedSendNoteCoordinator = "no wait declared: if this response ends your turn, a job of yours running or not, run `%s --for-mail --block` under run_in_background in it; working on, arm nothing (D-247)"
+
 // owedAtSend is the owed-mail line's condition judged as a send returns
-// (D-247, amending D-242): the verb the Stop would name if the session ended
-// its turn now, or "". The session declares the wait in the response it is
+// (D-247, amending D-242): the clause naming the verb the Stop would name if
+// the session ended its turn now, or "". The session declares the wait in the response it is
 // already writing, so the Stop finds nothing to hold.
 //
 // WHY. #149/#152: wait-only requests per 1,000 rose from 2.8 to 26.0 in four
@@ -658,7 +701,15 @@ func owedAtSend(st *store.Store, rc repoContext, env Env) string {
 		defer fb.close()
 		fleet = fb.st
 	}
-	return owedOf(env, id, home, fleet, taskUnknown).verb(true, true)
+	o := owedOf(env, id, home, fleet, taskUnknown)
+	v := o.verb(true, true)
+	if v == "" {
+		return ""
+	}
+	if o.coordinator {
+		return fmt.Sprintf(owedSendNoteCoordinator, v)
+	}
+	return fmt.Sprintf(owedSendNote, v)
 }
 
 // gitEnvLeft reports a variable scrubHookGitEnv unsets still set in this
@@ -673,12 +724,13 @@ func gitEnvLeft() bool {
 }
 
 // reserve is the bytes a Stop's drain leaves for the line before the fences
-// say which form prints: the longer form whenever any form can.
+// say which verb prints: the session's own form with the longer verb, whenever
+// any can.
 func (o owedState) reserve() int {
 	if o.quiet || (!o.home && !o.fleet) {
 		return 0
 	}
-	return len(fmt.Sprintf(owedHint, "buddy fleet wait"))
+	return len(fmt.Sprintf(o.hint(), "buddy fleet wait"))
 }
 
 // holdOwed holds a turn that took no mail for owedHint alone: the idle mark

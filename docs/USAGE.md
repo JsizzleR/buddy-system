@@ -1306,7 +1306,10 @@ an entry whose type, status or command is not a string silences as before,
 while a valid `[]` does not (D-261 R3; `msg`, with no Stop input, judges as
 before); and so does a shell at least 1 s old under
 the session's own registered harness process, unless it holds a `.buddy/slot/orc-`
-claim; a sample that cannot say keeps the line (D-263). Broadcasts, operator mail, adapter
+claim; a sample that cannot say keeps the line (D-263). The holder of that claim,
+a coordinator, gets its own wording: arm ONE mail wait now, its own job running
+or not, because the job's notice comes when the job ends, not when a lane's mail
+does (#193). Broadcasts, operator mail, adapter
 mail and a peer that said bye do not count. On a home and a fleet ledger it
 counts either, and names `buddy fleet wait` when only the fleet owes. A read
 error prints nothing. `msg` says it first (D-247): a send after which this
@@ -1314,7 +1317,8 @@ Stop would hold for the line, judged over the same ledgers, ends its result
 line with "no wait declared: if this response ends your turn to rest for a
 reply, run `buddy wait --for-mail --block` under run_in_background in it;
 working on, arm nothing (D-247)" (`buddy fleet wait`
-when only the fleet owes; never under Codex, whose Stop holds nothing).
+when only the fleet owes; "a job of yours running or not" in place of "to rest
+for a reply" for a coordinator; never under Codex, whose Stop holds nothing).
 
 **Mail under Code Mode (D-195).** Claude Code's experimental Code Mode runs
 hooks on background code's output, and when that output lands after the

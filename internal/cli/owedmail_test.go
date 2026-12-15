@@ -233,6 +233,100 @@ func TestOwedHintNamesTheRunningJobFirst(t *testing.T) {
 	}
 }
 
+// #193: the coordinator's form. The first sentence is owedHint's to the byte
+// (the overhead report counts by it), nothing in it says a running job needs
+// no wait, and it names ONE wait, the mail one: a timer would silence the line
+// and leave a lane's READY where it was. Sizes pinned as owedHint's are.
+func TestOwedHintCoordinatorFormArmsUnderItsOwnJob(t *testing.T) {
+	for verb, size := range map[string]int{"buddy wait": 415, "buddy fleet wait": 421} {
+		hint, std := fmt.Sprintf(owedHintCoordinator, verb), fmt.Sprintf(owedHint, verb)
+		const counted = "no wait is declared, so a reply sent while you rest wakes nothing."
+		c := strings.Index(hint, counted)
+		if c < 0 || !strings.HasPrefix(std, hint[:c+len(counted)]) {
+			t.Fatalf("the first sentence is owedHint's to the byte:\n%s", hint)
+		}
+		arm := strings.Index(hint, "arm ONE mail wait now")
+		job := strings.Index(hint, "even with a job or subagent of yours still running")
+		wait := strings.Index(hint, "`"+verb+" --for-mail --block` under run_in_background")
+		if arm < c || job < arm || wait < job {
+			t.Fatalf("want the arm, the running job, then the mail wait (%d %d %d):\n%s", arm, job, wait, hint)
+		}
+		for _, not := range []string{"arm nothing", "will wake you", "--until"} {
+			if strings.Contains(hint, not) {
+				t.Fatalf("a coordinator is told %q:\n%s", not, hint)
+			}
+		}
+		if strings.Count(hint, "\n") != 1 || !strings.HasSuffix(hint, "(D-242, D-263).\n") {
+			t.Fatalf("one line, ending in its decisions:\n%q", hint)
+		}
+		if len(hint) != size {
+			t.Fatalf("the coordinator's form is %d bytes with %q, want %d", len(hint), verb, size)
+		}
+	}
+}
+
+// #193 on both ledgers: the coordination claim in EITHER one picks the form,
+// whichever owes, and the verb stays the owing ledger's; and it keeps the line
+// with a job of the session's own running (Codex code pass: a guard that read
+// the home's claims alone passed every test). Control: the same mail and
+// claims with an ordinary slot in its place get owedHint, or with the job
+// nothing.
+func TestStopBothCoordinatorForm(t *testing.T) {
+	for _, tc := range []struct {
+		name, slot           string
+		slotFleet, fleetOwes bool
+		form, verb           string
+	}{
+		{"coordinates in the fleet, the home owes", "orc-proj", true, false, owedHintCoordinator, "buddy wait"},
+		{"coordinates in the home, only the fleet owes", "orc-proj", false, true, owedHintCoordinator, "buddy fleet wait"},
+		{"another slot in the fleet, the home owes", "main", true, false, owedHint, "buddy wait"},
+		{"another slot in the home, only the fleet owes", "main", false, true, owedHint, "buddy fleet wait"},
+	} {
+		for _, job := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s,job=%v", tc.name, job), func(t *testing.T) {
+				boundedParallel(t)
+				fe, _ := bothEnv(t)
+				fe.asProcess(500, 1, func() {
+					if _, errw, code := fe.hook(t, "hello", "sess-x", fe.repo); code != 0 {
+						t.Fatal(errw)
+					}
+				})
+				fe.procs = []procEntry{{PID: 500, PPID: 1, Comm: "claude", Born: 1}}
+				if job {
+					fe.procs = append(fe.procs, procEntry{PID: 20, PPID: 500, Comm: "zsh", Born: fe.clock.Add(-time.Hour).UnixMicro()})
+				}
+				in := func(fleet bool, args ...string) {
+					t.Helper()
+					if fleet {
+						args = append([]string{"fleet"}, args...)
+					}
+					if _, errw, code := fe.as(t, "sess-x", fe.repo, args...); code != 0 {
+						t.Fatalf("%v: %s", args, errw)
+					}
+				}
+				in(tc.slotFleet, "claim", tc.slot, "--desc", "d", "--scope", ".buddy/slot/"+tc.slot)
+				in(tc.fleetOwes, "claim", "item", "--desc", "d", "--scope", ".buddy/slot/item")
+				peer := "alpha"
+				if tc.fleetOwes {
+					peer = "orc-1"
+				}
+				in(tc.fleetOwes, "msg", peer, "GO")
+				out, errw, code := fe.run(t, fe.repo, stopPayload("sess-x", fe.repo, false, ""), "idle")
+				if code != 0 {
+					t.Fatalf("idle: %d %s", code, errw)
+				}
+				want := fmt.Sprintf(tc.form, tc.verb)
+				if job && tc.form == owedHint {
+					want = ""
+				}
+				if reason, _ := stopBlock(t, out); reason != want {
+					t.Fatalf("want %q, got:\n%q", want, reason)
+				}
+			})
+		}
+	}
+}
+
 // A session on both ledgers (D-193): owed if either owes, silenced by a live
 // wait in either, and the line names `buddy fleet wait` when only the fleet
 // owes, since a home mail wait would not wake it for fleet mail.
@@ -378,6 +472,10 @@ func TestOwedLineCountsOnlyAdmittedLedgers(t *testing.T) {
 		{owedState{home: true}, false, true, ""},
 		{owedState{home: true, quiet: true}, true, true, ""},
 		{owedState{}, true, true, ""},
+		{owedState{home: true, coordinator: true}, true, true, fmt.Sprintf(owedHintCoordinator, "buddy wait")},
+		{owedState{home: true, fleet: true, coordinator: true}, false, true, fmt.Sprintf(owedHintCoordinator, "buddy fleet wait")},
+		{owedState{home: true, coordinator: true}, false, true, ""},
+		{owedState{home: true, coordinator: true, quiet: true}, true, true, ""},
 	}
 	for i, tc := range cases {
 		if got := tc.o.line(tc.hAdm, tc.fAdm); got != tc.want {
@@ -386,6 +484,10 @@ func TestOwedLineCountsOnlyAdmittedLedgers(t *testing.T) {
 	}
 	if (owedState{home: true}).reserve() != len(fleet) || (owedState{}).reserve() != 0 || (owedState{fleet: true, quiet: true}).reserve() != 0 {
 		t.Fatal("reserve is the longer form whenever a form can print, else 0")
+	}
+	// The drain gives up the bytes of the form that prints (#193).
+	if n := (owedState{home: true, coordinator: true}).reserve(); n != len(fmt.Sprintf(owedHintCoordinator, "buddy fleet wait")) {
+		t.Fatalf("a coordinator's reserve is its own form's length, got %d", n)
 	}
 }
 
@@ -590,6 +692,11 @@ func TestStopSkipsTheOwedLineOnlyForAJobOfItsOwn(t *testing.T) {
 		{unbound, func(now time.Time) []procEntry {
 			return []procEntry{{PID: 20, PPID: 500, Comm: "zsh", Born: now.Add(-time.Hour).UnixMicro()}}
 		}, nil, true},
+		{"a coordinator with no job: held", nil, func(t *testing.T, f *fixture) {
+			if _, errw, code := f.run(t, f.wtB, "", "claim", "orc-proj", "--session", "sess-b", "--desc", "d", "--scope", ".buddy/slot/orc-proj"); code != 0 {
+				t.Fatal(errw)
+			}
+		}, true},
 		{"a coordinator with its own job: held", func(now time.Time) []procEntry {
 			return []procEntry{{PID: 20, PPID: 500, Comm: "zsh", Born: now.Add(-time.Hour).UnixMicro()}}
 		}, func(t *testing.T, f *fixture) {
@@ -651,7 +758,11 @@ func TestStopSkipsTheOwedLineOnlyForAJobOfItsOwn(t *testing.T) {
 				t.Fatalf("idle: exit %d: %s", code, errw)
 			}
 			reason, blocked := stopBlock(t, out)
-			if tc.held && reason != hint {
+			want := hint
+			if strings.HasPrefix(tc.name, "a coordinator") {
+				want = fmt.Sprintf(owedHintCoordinator, "buddy wait") // #193
+			}
+			if tc.held && reason != want {
 				t.Fatalf("want the hint alone as the reason, got blocked=%v:\n%q", blocked, reason)
 			}
 			if !tc.held && blocked {
@@ -693,21 +804,21 @@ func TestJobWillWakeNeedsAReadTable(t *testing.T) {
 		return Env{Now: func() time.Time { return f.clock }, ProcAlive: func(store.ProcRef) bool { return true },
 			ProcTable: func() ([]procEntry, int, bool) { return table, 0, read }}
 	}
-	if !jobWillWake(env(true), "sess-c", st, nil) {
+	if !jobWillWake(env(true), "sess-c", st) {
 		t.Fatal("control: a read table naming its own old shell must say the job will wake it")
 	}
-	if jobWillWake(env(false), "sess-c", st, nil) {
+	if jobWillWake(env(false), "sess-c", st) {
 		t.Fatal("an unread table must keep the hold")
 	}
 	// A session the ledger does not know is not one whose job was seen,
 	// whatever the table holds (owedOf never asks for one: it owes nothing).
-	if jobWillWake(env(true), "sess-nobody", st, nil) {
+	if jobWillWake(env(true), "sess-nobody", st) {
 		t.Fatal("an unknown session must keep the hold")
 	}
 
 	// The coordination claim held only in the OTHER ledger (a fleet beside
-	// the home) keeps the hold too (Codex code pass). Control: that ledger
-	// read before the claim exists does not.
+	// the home) makes it a coordinator too (Codex code pass, D-263). Control:
+	// that ledger read before the claim exists does not.
 	g := newFixture(t)
 	if _, errw, code := g.run(t, g.repo, "", "init"); code != 0 {
 		t.Fatal(errw)
@@ -720,14 +831,14 @@ func TestJobWillWakeNeedsAReadTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	if !jobWillWake(env(true), "sess-c", st, other) {
-		t.Fatal("control: no coordination claim in either ledger, so the seen job will wake it")
+	if coordinates("sess-c", st, other) || coordinates("sess-c", st, nil) {
+		t.Fatal("control: no coordination claim in either ledger")
 	}
 	if _, errw, code := g.run(t, g.repo, "", "claim", "orc-proj", "--session", "sess-c", "--desc", "d", "--scope", ".buddy/slot/orc-proj"); code != 0 {
 		t.Fatal(errw)
 	}
-	if jobWillWake(env(true), "sess-c", st, other) {
-		t.Fatal("a coordination claim in the other ledger must keep the hold")
+	if !coordinates("sess-c", st, other) {
+		t.Fatal("a coordination claim in the other ledger makes the session a coordinator")
 	}
 
 	// A claim list that cannot be read counts as holding the claim: the

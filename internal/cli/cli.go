@@ -7178,8 +7178,8 @@ func cmdMsg(args []string, env Env) error {
 	// A wait the Stop would hold the turn to ask for (D-242), named now, so
 	// it is declared in the response being written (D-247). After the wake,
 	// which stays byte-identical and is still found by its own grep.
-	if v := owedAtSend(st, rc, env); v != "" {
-		line += "; " + fmt.Sprintf(owedSendNote, v)
+	if note := owedAtSend(st, rc, env); note != "" {
+		line += "; " + note
 	}
 	fmt.Fprintln(env.Stdout, line)
 	// AND on stderr (issue #42): a sender that treats the result line as a

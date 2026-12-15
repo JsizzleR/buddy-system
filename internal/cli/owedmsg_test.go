@@ -36,6 +36,65 @@ func TestOwedSendNoteArmsNothingUnderWork(t *testing.T) {
 	}
 }
 
+// #193: a coordinator's clause. "To rest for a reply" reads as another case
+// than resting on its own tier, so its form drops that and names the job; the
+// rest is owedSendNote's. End to end: the same send, with and without a job
+// running, carries it for a holder of the coordination claim, where a session
+// holding any other slot gets owedSendNote or, with the job, nothing.
+func TestMsgOwedClauseForACoordinator(t *testing.T) {
+	for verb, size := range map[string]int{"buddy wait": 180, "buddy fleet wait": 186} {
+		note := fmt.Sprintf(owedSendNoteCoordinator, verb)
+		if !strings.HasPrefix(note, "no wait declared: if this response ends your turn, a job of yours running or not, run `"+verb+" --for-mail --block` under run_in_background") ||
+			!strings.HasSuffix(note, "working on, arm nothing (D-247)") || strings.Contains(note, "\n") || len(note) != size {
+			t.Fatalf("one clause of %d bytes, got %d:\n%q", size, len(note), note)
+		}
+	}
+	for _, slot := range []string{"orc-proj", "main"} {
+		for _, job := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s,job=%v", slot, job), func(t *testing.T) {
+				boundedParallel(t)
+				f := newFixture(t)
+				if _, errw, code := f.run(t, f.repo, "", "init"); code != 0 {
+					t.Fatal(errw)
+				}
+				if _, errw, code := f.run(t, f.repo, hookJSON("sess-a", f.repo, "", ""), "hello", "--label", "alpha"); code != 0 {
+					t.Fatal(errw)
+				}
+				f.asProcess(500, 1, func() {
+					if _, errw, code := f.run(t, f.wtB, hookJSON("sess-b", f.wtB, "", ""), "hello", "--label", "bravo"); code != 0 {
+						t.Fatal(errw)
+					}
+				})
+				f.procs = []procEntry{{PID: 500, PPID: 1, Comm: "claude", Born: 1}}
+				if job {
+					f.procs = append(f.procs, procEntry{PID: 20, PPID: 500, Comm: "zsh", Born: f.clock.Add(-time.Hour).UnixMicro()})
+				}
+				var out, errw string
+				var code int
+				f.asSession("sess-b", func() {
+					if _, errw, code = f.run(t, f.wtB, "", "claim", slot, "--desc", "d", "--scope", ".buddy/slot/"+slot); code != 0 {
+						t.Fatal(errw)
+					}
+					out, errw, code = f.run(t, f.wtB, "", "msg", "alpha", "GO")
+				})
+				if code != 0 {
+					t.Fatalf("msg: exit %d: %s", code, errw)
+				}
+				want := ""
+				switch {
+				case slot == "orc-proj":
+					want = "; " + fmt.Sprintf(owedSendNoteCoordinator, "buddy wait") + "\n"
+				case !job:
+					want = "; " + fmt.Sprintf(owedSendNote, "buddy wait") + "\n"
+				}
+				if (want == "" && strings.Contains(out, "no wait declared")) || !strings.HasSuffix(out, want) {
+					t.Fatalf("want the clause %q, got:\n%s", want, out)
+				}
+			})
+		}
+	}
+}
+
 func TestMsgNamesTheOwedWaitExactlyWhenTheStopWouldHold(t *testing.T) {
 	note := "; " + fmt.Sprintf(owedSendNote, "buddy wait")
 	hint := fmt.Sprintf(owedHint, "buddy wait")

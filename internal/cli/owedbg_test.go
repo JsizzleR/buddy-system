@@ -240,8 +240,12 @@ func TestStopDeadMailWaitThenTheJobSample(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("idle: exit %d: %s", code, errw)
 			}
+			want := hint
+			if tc.coordinator {
+				want = fmt.Sprintf(owedHintCoordinator, "buddy wait") // #193
+			}
 			reason, blocked := stopBlock(t, out)
-			if tc.held && reason != hint {
+			if tc.held && reason != want {
 				t.Fatalf("want the hint alone as the reason, got blocked=%v:\n%q", blocked, reason)
 			}
 			if !tc.held && blocked {
