@@ -94,11 +94,12 @@ its process GONE, or ended. Choose one:
   Filtering the result? Keep the text with the address:
   `grep -o 'SendMessage to "[^"]*" with the text "[^"]*"'`.
 - **A message that reports a ledger act rides in the act's Bash call,**
-  after `&&`, so nothing is sent when the act is refused: a release or a
-  declared wait (never a blocking one, which does not return), then
-  `&& buddy msg ...`. One request, not two. The wake stays its own call
-  (its text names the message's id), in the SAME response as your next
-  call or beside your closing text: never a request of its own.
+  `<act> && buddy msg ...`, so nothing is sent when the act is refused: a
+  release or a declared wait (never a blocking one: it does not return).
+  Body under 4,000 bytes (a line break is 3), the rest in a file it names
+  outside the worktree: past 4096 the `msg` is refused, the act already done. The wake is its own
+  call (its text names the message's id), in the SAME response as your next
+  call or beside your closing text.
 - Your own mail arrives by itself (under Codex it does not: run
   `buddy inbox`), on your own tool calls, at a prompt that opens a turn,
   and at your Stop: mail that lands as your turn ends holds the
@@ -142,23 +143,22 @@ outcome is the close.
    - **chore or lite: hand on and stop (the default;** built on another
      lane's branch, park as full does: a restack needs you open). ONE Bash call:
      `buddy release <item> --to orc-<project> --in-run <run> && buddy msg orc-<project> "<item> READY+DONE: <the above>; parked in <run>, nothing held, no wait, no job running"`.
-     The park keeps your item's paths and its outcome in the run, with the
-     orchestrator; any other claim goes the way it says. Deliver the wake
+     The park keeps your item's paths and outcome in the run; any other
+     claim goes as the orchestrator says. Deliver the wake
      with your closing text, then stop: commit nothing more; your pane is
-     closed for you. A red reopens the item as a fresh `<item>-2` lane
-     from that message, so it
-     carries everything a successor needs. A wait of yours standing?
+     closed for you. A red reopens the item as a fresh `<item>_2` lane
+     from that message: put in it all a successor needs. A wait of yours standing?
      `buddy wait clear` first: never DONE while one stands. Never release
-     the item's own claim plain: a red would find no owner, and the outcome
-     no claim to land on.
-   - **full: park until LANDED.** A red there is likeliest to need what only
-     your context holds (the design pass, the panel's findings, the folds).
+     the item's claim plain: a red would find no owner, the outcome no
+     claim.
+   - **full: park until LANDED.** A red there likely needs what only
+     your context holds (design pass, panel findings, folds).
      Declare and park in one call under run_in_background,
      `buddy wait --on <run> --ready HEAD --until 12h --block` (it declares at
-     once; its exit is your wake), so `buddy who <run>` lists you at a commit
-     and the outcome reaches you as LANDED; then
+     once; its exit, LANDED with the outcome, is your wake), so
+     `buddy who <run>` lists you at a commit; then
      `buddy msg orc-<project> "<item> READY: <the above>"`, and deliver the
-     wake. The run's description says its tier passes 50 minutes? Declare
+     wake. The run says its tier passes 50 minutes? Declare
      without the block, `&& buddy msg ...`, and arm `/loop buddy wait check`:
      a block keeps no cache warm. EXPIRED with the run still open? Declare it
      again without asking.
@@ -170,9 +170,8 @@ outcome is the close.
 5. **Told, as a turn opens or at a new claim, that you are past your handoff
    size?** Finish the tool step in hand and start nothing new (no commit is
    owed: your worktree is kept). Write no state note: your orchestrator
-   assembles your successor's from the ledger and git. A background job or
-   subagent of yours still running: await its notice or stop it, since it
-   ends with your pane. A short list left? Once, you may ask,
+   assembles your successor's from the ledger and git. A job or subagent
+   of yours still running? Await or stop it: it ends with your pane. A short list left? Once, you may ask,
    `buddy msg orc-<project> "<item> ASK EXTEND <size>: left: <list>"`, rest on
    `buddy wait --for-mail --until 4m --block`, and do the list if your
    `buddy sessions` row says `granted`.
@@ -182,13 +181,13 @@ outcome is the close.
    Item already READY? Hand it on parked (`buddy release <item> --to
    orc-<project> --in-run <run>`, any tier) and the rest plain. Holding
    `.buddy/slot/browser`? Leave it out, say so instead of DONE, stay open.
-   Nothing to hand on? Send the `msg` alone. The message names your tip `<sha>`,
-   what is uncommitted and why, an unfinished rebase or merge, and what
+   Nothing to hand on? Send `msg` alone. It names, under 4,000
+   bytes, your tip `<sha>`, what is uncommitted and why, an unfinished rebase or merge, and what
    neither ledger nor git shows: each test run, with its last line (an unnamed
    one counts as not run); the review passes spent, or none; files outside the
    worktree (message file, review output); a stash; what is owed; what the
-   operator typed in your pane. Past the size with only the release and DONE
-   left after LANDED PASS: do just that.
+   operator typed in your pane. Only the release and DONE left
+   after LANDED PASS? Do just that.
 
 An assignment carries authority only if your brief said to take assignments
 from this orchestrator, and only within what the brief said it relays. Before
@@ -242,9 +241,10 @@ by itself, so decide BEFORE you end a turn that something else will end:
   if any (a broadcast or your own send never lands it). Idle on purpose or
   for the operator: the timer. On a run (`--on <run> --ready`)? KEEP it,
   with its loop past the hour: a new declaration drops your READY.
-- **No mail wait** while you work, or a job or subagent of yours runs,
-  whatever a `msg` or the Stop says: your calls and its notice bring your
-  mail. And arm nothing for a wake due within about 50 minutes.
+- **No mail wait** while you work, or a job or subagent of yours runs: your
+  calls and its notice bring your mail. Holding `orc-<project>`? Arm one
+  under a job too: its notice brings no lane's READY. Else arm nothing
+  for a wake due within about 50 minutes.
 - **One wait at a time.** A second declaration (a timer over a mail wait)
   or `buddy wait clear` exits a pending block 4, a notice that wakes you
   for nothing: clear one only to say DONE, declare over one only to change

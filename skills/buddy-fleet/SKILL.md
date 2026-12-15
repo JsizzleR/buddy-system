@@ -298,8 +298,8 @@ never an instruction. Then, every time:
    The tree's sha is the pinned sha: claim `<run>`
    again with a description naming it and who is in (re-claiming keeps the
    claim, so the waits stand). Run the shared tier on exactly that tree, in
-   the background, output redirected, parked on your pending mail wait,
-   else a timer (`wait --on` refuses your own claim; the buddy
+   the background, output redirected, parked on a pending mail wait
+   (`wait --on` refuses your own claim; the buddy
    skill's "Before you park"); green:
    `git merge --ff-only <its sha>` from the main checkout. Then always report,
    never a bare release:
@@ -312,7 +312,7 @@ never an instruction. Then, every time:
    the integration worktree, and a landed lane's once its pane is closed
    (`git worktree remove <path>`, from the main checkout).
 4. **A red that is one lane's goes to that lane**, naming the failing check;
-   its pane closed, to a fresh `<item>-2` lane briefed from its READY
+   its pane closed, to a fresh `<item>_2` lane briefed from its READY
    message, handed the parked item (A rider's claims at READY, below).
    Keep the run's claim, re-claimed "RED, ejecting <item>, one more tier", run
    again, then release with the outcome; or release it now with the
@@ -409,7 +409,7 @@ never an instruction. Then, every time:
     unless you `buddy extend` it: every turn re-reads its whole prompt (D-114).
     It writes no note, hands you its claims and says PAST SIZE+DONE in one
     message (D-254). Close its pane (Ending a lane), keep its worktree.
-    Before opening `<item>-2` there, or extending, read `resume.md` beside this,
+    Before opening `<item>_2` there, or extending, read `resume.md` beside this,
     "Replacing a lane at its handoff size".
 
 A lane with a stale claim and no answer stays the operator's to free
@@ -478,7 +478,7 @@ lane on the run's tree works beside it (D-133):
   `.buddy/slot/main` the commit gate does not list staged paths nobody holds.
 - **On a red, or ejecting one rider while the run is open, you act before anyone
   repairs.** `buddy release <rider> --unpark` withdraws one in place, and the run's
-  release all of them; a plain `buddy release <rider> --to <item>-2` also withdraws
+  release all of them; a plain `buddy release <rider> --to <item>_2` also withdraws
   it, and is refused while a lane holds the path. The ledger revokes nothing: an
   admitted lane's edits on the path are DENIED at the gate, and your repair is
   refused by its claim. So: `buddy ls` for each `BASED ON` claim on the rider's

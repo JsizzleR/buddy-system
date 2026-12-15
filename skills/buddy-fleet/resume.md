@@ -45,7 +45,7 @@ on the machine is resuming too, so other repositories' lanes count.
    a build battery), the one you were in, and wait for it before the next;
    say in your RESUMED report what you re-ran and what is still owed.
 5. **A lane past its handoff size is not resumed.** Resuming it loads its
-   whole context to say what git already shows. Write `<lane>-2`'s brief as
+   whole context to say what git already shows. Write `<lane>_2`'s brief as
    steps 2 and 3 below say (Replacing a lane at its handoff size), its claims
    read from `buddy who <its id>`, adding, for what no message told you, the
    tail of its transcript (what it was running, what it promised, its last
@@ -98,10 +98,14 @@ Otherwise:
    lane) and `buddy bye` it. A thin or missing message is asked for once, by
    `buddy msg`, while the pane is open, never guessed at: git shows no scratch
    file, and the ledger no promise. A message with no DONE (a browser slot)
-   leaves the pane open. Keep its worktree, which `<item>-2` works in: until
+   leaves the pane open. Keep its worktree, which `<item>_2` works in: until
    the item lands, nobody resets, cleans, stashes in or removes it.
-2. **Write `<item>-2`'s brief**, in a file outside every worktree (claims are
-   worktree-relative, so one lane's claim on it would refuse every lane's):
+2. **Write `<item>_2`'s brief**, in a file outside every worktree (claims are
+   worktree-relative, so one lane's claim on it would refuse every lane's).
+   `<item>_2` is its LABEL, the one after it `<item>_3`, with `_` and never
+   `-`: you now hold the old lane's claims, lanes often name a second claim
+   with a `-2`, and a label that is another session's open, unparked slug is
+   refused (D-206). Not `.` either: herdr refuses it in an agent name. The brief holds:
    - The item's own brief, by path, with its base, tier, round ceiling, model
      and claim description tokens, and every relay or assignment you sent the
      lane since (`buddy sent`), an operator's decision keeping its mark and
@@ -135,7 +139,7 @@ Otherwise:
    item: the successor reads it before it edits.
 4. **Open it** (Opening lanes) with its working directory that worktree, and
    after its first report hand it the claims in one call:
-   `buddy release <slugs> --to <item>-2`. Not an item it handed you parked
+   `buddy release <slugs> --to <item>_2`. Not an item it handed you parked
    in a run, which stays parked (a red reopens it), and not a slot no work
    needs now: release that.
 

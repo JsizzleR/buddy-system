@@ -564,7 +564,7 @@ ledger row entered through the CLI (D-006).
     coordination claim. A full-tier lane's READY is `wait --on <run> --ready HEAD` plus a message;
     LANDED is the release's outcome plus words that end the lane's work. A chore or
     lite lane ends at READY: `release <item> --to orc-<project> --in-run <run> && msg` READY+DONE, no wait;
-    a red reopens it as `<item>-2` from that message (D-161, amending D-133's park after the pin).
+    a red reopens it as `<item>_2` from that message (D-161, amending D-133's park after the pin).
     The orchestrator owes an answer to every READY, every `msg` result's wake line delivered,
     the landing said in the same turn, a red routed to its lane, the new main to every lane
     still working, and `who` on every lane before handoff.

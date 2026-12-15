@@ -194,8 +194,15 @@ func TestExpiredSaysAskExceptOfAReadyWait(t *testing.T) {
 func TestWaitBlockRefusesATimer(t *testing.T) {
 	boundedParallel(t)
 	b := newBatchFx(t)
-	if errw := b.refused(t, "sess-c", "a blocked timer is a sleep", "wait", "--until", "1h", "--block"); !strings.Contains(errw, "nothing was recorded") {
-		t.Fatalf("the refusal says nothing was recorded:\n%s", errw)
+	errw := b.refused(t, "sess-c", "a blocked timer is a sleep", "wait", "--until", "1h", "--block")
+	// On the LAST line, the reason: the usage block above it names every flag
+	// already, and nine refusals surveyed did not get that read (#198).
+	lines := strings.Split(strings.TrimSpace(errw), "\n")
+	last := lines[len(lines)-1]
+	for _, w := range []string{"refused: ", "add --for-mail to rest for a message", "--on <slug> to wait for a claim", "nothing was recorded"} {
+		if !strings.Contains(last, w) {
+			t.Fatalf("the refusal's last line does not say %q:\n%s", w, errw)
+		}
 	}
 	st, _, err := openRepo(b.repo, Env{Getenv: func(string) string { return "" }})
 	if err != nil {

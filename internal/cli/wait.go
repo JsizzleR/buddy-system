@@ -144,7 +144,10 @@ func cmdWaitDeclare(args []string, env Env) error {
 	if *block && len(on) == 0 && !*forMail {
 		// A timer never lands, so a blocked timer is a sleep that ends in
 		// EXPIRED: the harness's own timer does that without a ledger.
-		return usageRefusal("--block waits for a claim to land, and a wait with no --on is a timer that only expires; nothing was recorded", usageWait)
+		// Both remedies are named because the reader wants one of them: of
+		// the refusals surveyed, every one (9 of 9, #198) was meant to wait
+		// for mail, and the text spoke only of claims and --on.
+		return usageRefusal("a wait with neither --for-mail nor --on is a timer that only expires, so --block has nothing to wait for: add --for-mail to rest for a message, or --on <slug> to wait for a claim; nothing was recorded", usageWait)
 	}
 	if n := renderedLen(*note); n > maxWaitNote {
 		return fmt.Errorf("--note renders to %d bytes and the cap is %d, so %d would be cut silently (a line break renders as ⏎, which is 3 bytes)",

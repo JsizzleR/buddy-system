@@ -97,7 +97,7 @@ skill).
   (`BUDDY_HANDOFF_AT`) and on each lane's tab (`--env BUDDY_HANDOFF_AT=<n>`).
   A lane at its size with work left hands its claims to the orchestrator in
   one report and writes no state note; the orchestrator briefs a fresh session
-  `<item>-2` from the ledger and git and hands it the claims with
+  `<item>_2` from the ledger and git and hands it the claims with
   `buddy release --to`. The lane is not kept going, unless the orchestrator
   extends it (`buddy extend`) to finish a short list, to at most <500k>
   (`BUDDY_HANDOFF_MAX`, beside the size).

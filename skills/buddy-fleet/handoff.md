@@ -55,9 +55,11 @@ it.
      the run (D-131). A `buddy wait --on` on a claim it is about to be handed is
      not refused, and its check reads LANDED, handed to it (D-093).
   4. `buddy msg` it anything since the file, and wake it, then arm a clock:
-     `buddy wait --until 5m --block` under run_in_background; its notice opens
-     a turn that drains your mail. None there: `buddy msg` it once asking for
-     its report and wake it; still none, say so in your pane for the operator.
+     `buddy wait --for-mail --until 5m --block` under run_in_background; its
+     notice, at the first message or the deadline, opens a turn that drains
+     your mail. Another session's message? Arm it again for what is
+     left of the 5 minutes. EXPIRED: `buddy msg`
+     it once asking for its report and wake it; still none, say so in your pane for the operator.
      `buddy wait clear` before the hand-on. When its message
      arrives (an answer said only in its own pane never reaches you, and both
      of you then wait on the other: D-192), hand it every claim you hold in ONE call (all or nothing, one notice):

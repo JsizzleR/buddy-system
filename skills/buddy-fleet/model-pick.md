@@ -75,7 +75,7 @@ default lane model, and the report's cells are the baseline.
   grows mid-item is judged again the same way. `tier=` describes an item; it
   never makes one eligible.
 - **Reds stay on the model that made them.** A red on a trial item reopens
-  as `<item>-2` on the SAME model, so the cell keeps the red. To escalate,
+  as `<item>_2` on the SAME model, so the cell keeps the red. To escalate,
   release the trial item `--outcome fail` and open a fresh slug on the
   default.
 - **The stop rule.** The trial ends at the earlier of the cap's floor of
