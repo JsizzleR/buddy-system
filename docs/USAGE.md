@@ -2117,7 +2117,12 @@ run_in_background (the braces keep every statement behind the admit).
 `admit` holds a PENDING place in line, re-judged every 15 s, which later
 arrivals count in full, so smaller starts cannot starve it; it exits 0 admitted
 (or with the slot off), 3 still refused, 1 on an error. The gate does not judge
-that tail again when the kinds admitted cover it. A script that starts heavy
+that tail again when the kinds admitted cover it (which kind a command needs:
+the table in `skills/buddy/memory.md`). An admit with nothing behind it reserves
+nothing for the next call: its booking fades over 90 s, and that call is judged
+afresh on top of it. So a Codex review, foreground only, waits in two steps,
+the admit alone in the background and then the review
+(`skills/buddy/review.md`). A script that starts heavy
 work inside asks `admit` itself; `.githooks/pre-push` asks
 `buddy mem admit tier --wait 1800` where the slot is on, the local script
 otherwise. `buddy mem status` prints free, booked, floor, pressure, swap, the

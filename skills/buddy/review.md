@@ -26,6 +26,24 @@ ceiling on review rounds. Run what it owes:
   A second-model CLI backgrounded under an agent harness can wedge with no
   output at all, and an empty output file looks the same as a live run. If
   the repo names a flag for reviews of the code your diff touches, pass it.
+- **The MEMORY GATE refused the review?** Its text names one backgrounded call,
+  the admit with the command behind it. Never that form for the review: take
+  two steps.
+  1. `buddy mem admit codex --wait 900`, alone, under run_in_background. Its
+     notice opens a turn. Exit 0: admitted. Exit 3: not admitted, nothing
+     booked: send it once more, and a second exit 3 is for your orchestrator or
+     the operator, with its output (some machines can never admit it). Exit 1:
+     the slot could not judge it, or you mistyped it; its output says which.
+  2. On exit 0, that turn's first call is the review, bare, in the foreground
+     with its long timeout.
+
+  The admit is no pass: the gate judges the review afresh, on top of the
+  admit's own booking (it fades to nothing over 90 s) and of others waiting in
+  line. Refused again? Waiting the same way can repeat that for ever. Make
+  step 1 `buddy mem admit codex --wait 900 && sleep 90`, also in the
+  background, so that booking is gone when the review is judged. Do not squeeze
+  a short `--wait` and the review into one foreground call: each call that
+  gives up loses its place in line.
 - **Stop at the round ceiling.** Fold what the last round raised that you can
   fold narrowly; answer the rest in the commit message and record it open.
   Folding findings makes new defects: on one repo's gate work, every fold

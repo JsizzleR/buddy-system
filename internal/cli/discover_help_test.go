@@ -173,6 +173,7 @@ var skillFiles = []string{
 	"../../skills/buddy/SKILL.md", "../../skills/buddy-fleet/SKILL.md", "../../skills/buddy-lead/SKILL.md",
 	"../../skills/buddy/codex.md",
 	"../../skills/buddy/landed.md",
+	"../../skills/buddy/memory.md",
 	"../../skills/buddy/refused.md",
 	"../../skills/buddy/review.md",
 	"../../skills/buddy/verbs.md",

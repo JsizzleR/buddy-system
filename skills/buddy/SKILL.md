@@ -281,7 +281,8 @@ by itself, so decide BEFORE you end a turn that something else will end:
   on disk. The copy in your context may be stale. Read the file again before
   quoting it or acting on it.
 - **A MEMORY GATE refusal** (Bash or Monitor) is a wait: send what it names,
-  `buddy mem admit <kind> --wait 900 && { <cmd>; }`, with run_in_background.
+  `buddy mem admit <kind> --wait 900 && { <cmd>; }`, with run_in_background
+  (the review script never: `review.md`). The kinds: `memory.md` beside this file.
 - **Upgrading buddy** (`buddy update`; `--wire-hooks` adds missing hook lines,
   `--refresh-hooks` replaces wired hook copies, `--set` writes a size the operator
   names) is an install: a lane
