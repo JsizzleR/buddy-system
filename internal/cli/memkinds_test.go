@@ -166,3 +166,113 @@ func TestMemReviewAfterABareAdmit(t *testing.T) {
 		}
 	}
 }
+
+// What the refusal for memory that is short NOW tells a session to do (#199).
+//
+// THE FAILURE. review.md had the two steps for a Codex pass and the refusal
+// still said, for every kind, to put the admit and the command in one
+// backgrounded call. A session that had not loaded the skill had only the
+// refusal, and it contradicted the foreground rule (D-157).
+//
+// oneCall is the text every other kind keeps, written out here and compared
+// whole: it was copied from the code before #199 and must not be built from it.
+func TestMemRefusalNeverBackgroundsACodexPass(t *testing.T) {
+	const (
+		oneCall = "To wait your turn (it holds your place, so smaller starts cannot starve you), send `buddy mem admit KINDS --wait 900 && { <the same command>; }` and HOW (the braces keep every statement of it behind the admit). Or lower the cost: one package, not ./...; no -race until the plain run is green."
+		monitor = "send that as the Monitor's command with timeout_ms past the wait and the run (a Monitor runs in the background already; its timeout_ms defaults to 300000, at most 1800000)"
+		review  = "sh scripts/codex-review.sh prompt.md out.md"
+		steps   = "(1) `buddy mem admit codex --wait 900` and nothing after it, STEP1 (it holds your place, so smaller starts cannot starve you); (2) once that exits 0, the pass by itself, one to a call, no `&` and no admit in front, STEP2, as the first call of the turn its notice opens. Refused again at (2)? Make (1) `buddy mem admit codex --wait 900 && sleep 90`, so that the admit's own booking is gone."
+		alone   = "A Codex pass is never run in the background, so wait in two steps: " + steps
+		split   = "This call mixes a Codex pass, never run in the background, with other heavy work: split it. The pass waits in two steps: " + steps + " The rest goes in a call of its own; refused too, it is told its own wait."
+	)
+	for _, tc := range []struct {
+		name, cmd string
+		starts    string // "It starts <this>"
+		want      string // the advice
+	}{
+		// The control: every kind but codex, and several at once.
+		{"tier", "sh scripts/check.sh", "tier (8.0 GB)", strings.ReplaceAll(oneCall, "KINDS", "tier")},
+		{"goall", "go test ./...", "goall (6.0 GB)", strings.ReplaceAll(oneCall, "KINDS", "goall")},
+		{"race", "go test -race ./x", "race (5.0 GB)", strings.ReplaceAll(oneCall, "KINDS", "race")},
+		{"vm", "podman machine start", "vm (4.0 GB)", strings.ReplaceAll(oneCall, "KINDS", "vm")},
+		{"gotest", "go test ./x", "gotest (3.0 GB)", strings.ReplaceAll(oneCall, "KINDS", "gotest")},
+		{"check", "sh scripts/check-docs.sh", "check (3.0 GB)", strings.ReplaceAll(oneCall, "KINDS", "check")},
+		{"lane", "herdr agent start lane-a", "lane (1.0 GB)", strings.ReplaceAll(oneCall, "KINDS", "lane")},
+		{"two at once", "go test ./x & herdr agent start a & wait", "gotest, lane (4.0 GB)", strings.ReplaceAll(oneCall, "KINDS", "gotest lane")},
+
+		{"the review script", review + " > log 2>&1", "codex (0.5 GB)", alone},
+		{"codex exec", "codex exec 'look at it'", "codex (0.5 GB)", alone},
+		{"detached", "nohup " + review + " &", "codex (0.5 GB)", alone},
+		{"one admitted, one not", "buddy mem admit codex --wait 900 && codex exec a; codex exec b", "codex (0.5 GB)", alone},
+		{"two passes at once", review + " & codex exec x & wait", "codex, codex (1.0 GB)", alone},
+
+		{"mixed, at once", "go test ./x & " + review + " & wait", "gotest, codex (3.5 GB)",
+			split},
+		// One after the other, the cost is the larger part's alone and names no
+		// codex: the walk's own count is what finds the pass.
+		{"mixed, in turn", "go test ./... && " + review, "goall (6.0 GB)",
+			split},
+		{"mixed, the rest already admitted", "buddy mem admit gotest --wait 900 && go test ./x; " + review, "codex (0.5 GB)",
+			split},
+		// Its first part keeps the cost, race codex codex: an admit made of what
+		// is left without the passes, race, would not cover the goall behind it.
+		{"mixed, the rest hidden in the cost", "{ go test -race ./x & codex exec a & codex exec b & wait; }; go test ./...", "race, codex, codex (6.0 GB)", split},
+	} {
+		for _, tool := range shellTools {
+			t.Run(tc.name+"/"+tool, func(t *testing.T) {
+				boundedParallel(t)
+				dir := t.TempDir()
+				f, m := memSlotFixture(t, 30)
+				m.Level = 13 // 4.2 GB of 32; the floor is 4, so no kind fits
+				reason, denied := gateVerdict(t, f, dir, toolHookJSON(tool, "lane", dir, tc.cmd))
+				if !denied {
+					t.Fatalf("`%s` fits under the floor", tc.cmd)
+				}
+				fill := strings.NewReplacer("HOW", "run it with run_in_background",
+					"STEP1", "with run_in_background", "STEP2", "in the foreground with a long tool timeout")
+				if tool == "Monitor" {
+					fill = strings.NewReplacer("HOW", monitor,
+						"STEP1", "as the Monitor's command with timeout_ms past the wait (it defaults to 300000)",
+						"STEP2", "in the foreground with the Bash tool and a long timeout, never a Monitor")
+				}
+				head := "MEMORY GATE: nothing in this call ran. It starts " + tc.starts + " and the machine cannot hold that now: "
+				tail := ". Two hard freezes came from starts that each looked fine, landing together. " + fill.Replace(tc.want) +
+					" `buddy mem status` shows what is booked. Do not retry the bare command in a loop; an override is the operator's word only."
+				// Between the two stand the measured figures.
+				why, ok := strings.CutPrefix(reason, head)
+				why, ok2 := strings.CutSuffix(why, tail)
+				if !ok || !ok2 || !strings.HasPrefix(why, "free 4.2 GB - ") || !strings.HasSuffix(why, "under the 4.0 GB floor") {
+					t.Errorf("the refusal of `%s`:\n got %s\nwant %s<figures>%s", tc.cmd, reason, head, tail)
+				}
+				if rows := memRows(t, f); len(rows) != 0 {
+					t.Errorf("a refusal books nothing: %+v", rows)
+				}
+			})
+		}
+	}
+}
+
+// An admit that does not cover what follows it is refused with the admit that
+// does, waiting up to 900 s in front of it: longer than a foreground call may
+// last, so a Codex pass is kept out of that form too (#199).
+func TestMemUncoveredAdmitKeepsACodexPassOut(t *testing.T) {
+	boundedParallel(t)
+	f, _ := memSlotFixture(t, 30)
+	dir := t.TempDir()
+	const (
+		ends  = ", or split the call."
+		added = " Leave the Codex pass out of that: it is never run in the background, so send it in a call of its own, bare, in the foreground."
+	)
+	for cmd, want := range map[string]string{
+		"buddy mem admit lane --wait 900 && go test ./x":                                            ends, // the control: as before
+		"buddy mem admit lane --wait 900 && { go test ./x; sh scripts/codex-review.sh p.md o.md; }": ends + added,
+		"buddy mem admit codex && { codex exec a & codex exec b & wait; }":                          ends + added,
+		// The pass stands behind a later admit, which the pricing does not reach.
+		"buddy mem admit lane && go test ./x && buddy mem admit codex && codex exec a": ends + added,
+	} {
+		reason, denied := gateVerdict(t, f, dir, bashHook("lane", dir, cmd, cmd, nil))
+		if !denied || !strings.HasSuffix(reason, want) {
+			t.Errorf("`%s`: denied %v, want it to end %q: %s", cmd, denied, want, reason)
+		}
+	}
+}

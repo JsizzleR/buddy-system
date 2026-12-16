@@ -575,6 +575,7 @@ setup         init                  create the ledger for this repo
                                     below its floor;
                                     a refused session waits its turn with
                                     buddy mem admit <kind>... --wait 900 && { <command>; }
+                                    (a Codex pass: the admit alone, then the pass)
               update [--dry-run] [--wire-hooks] [--refresh-hooks] [--set NAME=VALUE]
                                     reinstall from the checkout this buddy was
                                     installed from: says where it stands (read

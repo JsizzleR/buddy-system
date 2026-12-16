@@ -680,7 +680,8 @@ name one) over it, so run `install.sh` rather than an older binary's init.
 for a call the machine can never hold, and the one below for a slot that
 cannot read its own state, say what to do instead). It starts
 `MEMORY GATE: nothing in this call ran` and names the command to send
-instead, run in the background:
+instead, run in the background (for a Codex review it names two steps: the
+wait alone in the background, then the review in the foreground):
 
 ```sh
 buddy mem admit <kind> --wait 900 && { <the same command>; }
@@ -859,7 +860,7 @@ Each entry starts with the words you will see.
   ledger unavailable`**. The session is in, or was started for, a fleet
   ledger: section 13.2 says what a fleet refuses and what each line means.
 - **`MEMORY GATE: nothing in this call ran ...`** The memory slot refused a
-  heavy start. It is a wait: send the `buddy mem admit ... --wait 900 &&`
+  heavy start. It is a wait: send the `buddy mem admit ... --wait 900`
   form the refusal names (section
   [14](#14-many-sessions-on-one-machine-the-memory-slot)).
 - **A refusal ending `refused: <reason>`** is a usage refusal: an unknown

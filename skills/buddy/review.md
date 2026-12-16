@@ -26,9 +26,10 @@ ceiling on review rounds. Run what it owes:
   A second-model CLI backgrounded under an agent harness can wedge with no
   output at all, and an empty output file looks the same as a live run. If
   the repo names a flag for reviews of the code your diff touches, pass it.
-- **The MEMORY GATE refused the review?** Its text names one backgrounded call,
-  the admit with the command behind it. Never that form for the review: take
-  two steps.
+- **The MEMORY GATE refused the review?** It is a wait, in the two
+  steps its text names. Never one backgrounded call, the admit with the review
+  behind it: that form is for every other kind. Split a call that mixes the
+  review with other heavy work.
   1. `buddy mem admit codex --wait 900`, alone, under run_in_background. Its
      notice opens a turn. Exit 0: admitted. Exit 3: not admitted, nothing
      booked: send it once more, and a second exit 3 is for your orchestrator or

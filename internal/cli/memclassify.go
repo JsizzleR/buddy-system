@@ -172,6 +172,9 @@ func memKindGB(kind string, limit float64) float64 {
 // loop still book twelve) and where the walk counts that it met a kind.
 func (w *memWalker) kindCost(kind string, detached bool) memCost {
 	w.leaves++
+	if kind == "codex" {
+		w.codex++
+	}
 	gbs := memKindGB(kind, w.limit)
 	if detached {
 		return memCost{det: gbs, detKinds: []string{kind}}
@@ -189,6 +192,11 @@ type memWalker struct {
 	// LIGHT call. Not "books nothing": a covered admit books nothing too, and
 	// whether it covers its tail is a question the cap changes (D-239).
 	leaves int
+	// codex counts those of them that are a Codex pass, for the refusal's
+	// WORDS alone (#199): a cost cannot say it, because seq keeps only the
+	// larger of two foreground parts, so `go test ./x && codex exec p` costs
+	// "gotest" and the refusal would tell that session to background the pass.
+	codex int
 	// override is the first literal, non-empty BUDDY_MEM_OK assignment at a
 	// command position (memslot.go says how it is honored).
 	override string
@@ -480,11 +488,25 @@ func (w *memWalker) andChain(x *syntax.BinaryCmd, depth int) memCost {
 		if tail.total() > covered && w.under == "" {
 			w.under = fmt.Sprintf("its `buddy mem admit %s` covers %s GB, and the commands chained after it start %s GB (%s). Admit what they start, `buddy mem admit %s --wait 900 && ...` (lane starts: one admit per start), or split the call",
 				strings.Join(kinds, " "), gb(covered), gb(tail.total()), strings.Join(tail.kinds(), ", "), strings.Join(tail.kinds(), " "))
+			w.countRest(ops[j:], depth)
 			return seq(c, tail)
 		}
 		i = j - 1
 	}
 	return c
+}
+
+// countRest walks what stands behind an uncovered admit's tail for w.codex
+// alone: the chain's pricing ends there, so a pass behind a LATER admit of it
+// was not met, and the refusal did not say to leave it out (#199, Codex code
+// pass). The call is refused whatever this finds, its costs are dropped, and a
+// panic stops here: one that reached classifyRecovered would book nothing, and
+// allow the call.
+func (w *memWalker) countRest(ops []*syntax.Stmt, depth int) {
+	defer func() { _ = recover() }()
+	for _, o := range ops {
+		w.stmt(o, depth)
+	}
 }
 
 // admitSubsts: the substitutions in an admit statement's redirections and its

@@ -185,7 +185,7 @@ const (
 const usageMem = "usage: buddy mem init [--floor-gb <n>|auto] [--reset]   (the OPERATOR's act: turn the machine-wide memory slot on, ~/.buddy/mem, fitted to this machine: the floor is 1/6 of its memory, 1 to 8 GB, or the <n> GB named, and one start books at most 1/3 of that memory (never under 1 GB); a config an earlier init wrote keeps its floor and uncapped costs until --floor-gb is given; --reset clears every booking)\n" +
 	"       buddy mem status                    free memory, what is booked and pending, the floor and where it came from\n" +
 	"       buddy mem admit <kind>... [--wait <secs>]   book a heavy start before running it; with --wait, hold a place in line (exit 0 admitted, 3 still refused, 1 an error; 0 with nothing booked when the slot is off)\n" +
-	"       (kinds: tier goall race vm gotest check lane codex; `buddy mem admit K --wait 900 && { <cmd>; }` is not judged again by the gate. Refused by the gate: wait that way, run_in_background; a Monitor: as its command, timeout_ms past the wait)"
+	"       (kinds: tier goall race vm gotest check lane codex; `buddy mem admit K --wait 900 && { <cmd>; }` is not judged again by the gate. Refused by the gate: wait that way, run_in_background; a Monitor: as its command, timeout_ms past the wait; a Codex pass: the admit alone there, then the pass, bare, in the foreground)"
 
 // memReading is one sample of the machine's memory, filled by a reader
 // (memread_*.go) and judged only after Env.memReading has checked it.
@@ -843,7 +843,13 @@ func gateMemory(h hookInput, env Env, slot memSlot, started time.Time) string {
 		return refuse(p.cfgErr.Error())
 	}
 	if w.under != "" {
-		return "MEMORY GATE: nothing in this call ran: " + fence.Line(w.under, 1024) + "."
+		out := "MEMORY GATE: nothing in this call ran: " + fence.Line(w.under, 1024) + "."
+		if w.codex > 0 {
+			// The admit it names waits up to 900 s in front of the pass,
+			// longer than a foreground call may last (#199).
+			out += " Leave the Codex pass out of that: it is never run in the background, so send it in a call of its own, bare, in the foreground."
+		}
+		return out
 	}
 	call := memCallOf(h)
 	now := nowOf(env)
@@ -911,22 +917,58 @@ func gateMemory(h hookInput, env Env, slot memSlot, started time.Time) string {
 	dropReplaced(&book, call, cost)
 	why, _ := memVerdict(m, floor, book.booked(nil, now, m.freeGB(), floor), need)
 	if len(why) > 0 {
-		// Monitor has no run_in_background field and needs none: it runs in
-		// the background already (#157, Codex design pass). Its timeout_ms
-		// defaults to 300000, under the admit's 900 s wait, so a Monitor sent
-		// with the default could be stopped mid-wait (the fail-closed panel).
-		how := "run it with run_in_background"
-		if h.ToolName == "Monitor" {
-			how = "send that as the Monitor's command with timeout_ms past the wait and the run (a Monitor runs in the background already; its timeout_ms defaults to 300000, at most 1800000)"
-		}
-		return fmt.Sprintf("MEMORY GATE: nothing in this call ran. It starts %s (%s GB) and the machine cannot hold that now: %s. Two hard freezes came from starts that each looked fine, landing together. To wait your turn (it holds your place, so smaller starts cannot starve you), send `buddy mem admit %s --wait 900 && { <the same command>; }` and %s (the braces keep every statement of it behind the admit). Or lower the cost: one package, not ./...; no -race until the plain run is green. `buddy mem status` shows what is booked. Do not retry the bare command in a loop; an override is the operator's word only.",
-			fence.Line(strings.Join(kinds, ", "), 256), gb(need), fence.Line(strings.Join(why, "; "), 1024), fence.Line(strings.Join(kinds, " "), 256), how)
+		return fmt.Sprintf("MEMORY GATE: nothing in this call ran. It starts %s (%s GB) and the machine cannot hold that now: %s. Two hard freezes came from starts that each looked fine, landing together. %s `buddy mem status` shows what is booked. Do not retry the bare command in a loop; an override is the operator's word only.",
+			fence.Line(strings.Join(kinds, ", "), 256), gb(need), fence.Line(strings.Join(why, "; "), 1024), memWaitAdvice(kinds, w, h.ToolName == "Monitor"))
 	}
 	bookCall(&book, call, cost, now)
 	if err := writeMemBook(slot.dir, book); err != nil {
 		return refuse("the booking could not be written: " + err.Error())
 	}
 	return ""
+}
+
+// memWaitAdvice is the part of a short-of-memory refusal that says how to wait.
+//
+// One backgrounded call, the admit with the command behind it, for everything
+// but a Codex pass. A backgrounded pass has wedged with nothing to show for it
+// (D-157), so its refusal teaches the two steps of skills/buddy/review.md: a
+// session that never loaded the skill has only this text to go by, and it said
+// to background the review (#199). Words only: what is refused and what is
+// booked were decided before this is asked.
+//
+// A call that mixes a pass with other heavy work is told to split: one call
+// backgrounds the pass, two steps put a Go run in the foreground. The rest is
+// sent bare, with no admit named for it: the cost of the whole call cannot
+// give one, because seq keeps the kinds of the larger part WITH its passes,
+// and what is left of them can cover less than the rest starts (Codex code
+// pass). Refused in its turn, the rest gets its own kinds in its own refusal.
+func memWaitAdvice(kinds []string, w *memWalker, monitor bool) string {
+	const holds = "(it holds your place, so smaller starts cannot starve you)"
+	if w.codex == 0 {
+		// Monitor has no run_in_background field and needs none: it runs in
+		// the background already (#157, Codex design pass). Its timeout_ms
+		// defaults to 300000, under the admit's 900 s wait, so a Monitor sent
+		// with the default could be stopped mid-wait (the fail-closed panel).
+		how := "run it with run_in_background"
+		if monitor {
+			how = "send that as the Monitor's command with timeout_ms past the wait and the run (a Monitor runs in the background already; its timeout_ms defaults to 300000, at most 1800000)"
+		}
+		return fmt.Sprintf("To wait your turn %s, send `buddy mem admit %s --wait 900 && { <the same command>; }` and %s (the braces keep every statement of it behind the admit). Or lower the cost: one package, not ./...; no -race until the plain run is green.",
+			holds, fence.Line(strings.Join(kinds, " "), 256), how)
+	}
+	step1, step2 := "with run_in_background", "in the foreground with a long tool timeout"
+	if monitor {
+		step1 = "as the Monitor's command with timeout_ms past the wait (it defaults to 300000)"
+		step2 = "in the foreground with the Bash tool and a long timeout, never a Monitor"
+	}
+	// "By itself", not "the same command": that one may carry the `&` or the
+	// waiting admit this forbids (Codex code pass).
+	steps := fmt.Sprintf("(1) `buddy mem admit codex --wait 900` and nothing after it, %s %s; (2) once that exits 0, the pass by itself, one to a call, no `&` and no admit in front, %s, as the first call of the turn its notice opens. Refused again at (2)? Make (1) `buddy mem admit codex --wait 900 && sleep 90`, so that the admit's own booking is gone.",
+		step1, holds, step2)
+	if w.leaves > w.codex {
+		return "This call mixes a Codex pass, never run in the background, with other heavy work: split it. The pass waits in two steps: " + steps + " The rest goes in a call of its own; refused too, it is told its own wait."
+	}
+	return "A Codex pass is never run in the background, so wait in two steps: " + steps
 }
 
 // bookCall adds one call's rows: its foreground part (released when the call
