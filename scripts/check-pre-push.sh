@@ -348,8 +348,8 @@ python3 -I -c 'import fcntl, os, sys, time
 f = open(sys.argv[1], "a")
 fcntl.flock(f, fcntl.LOCK_EX)
 open(sys.argv[2], "w").close()
-t0 = time.time()
-while not os.path.exists(sys.argv[3]) and time.time() - t0 < 30:
+t0 = time.monotonic() # not time.time(): a machine asleep here spent the 30 s and gave the lock up (#200)
+while not os.path.exists(sys.argv[3]) and time.monotonic() - t0 < 30:
     time.sleep(0.05)' "$STATE8/lock" "$WORK/q14-held" "$WORK/q14-release" &
 holder=$!
 i=0

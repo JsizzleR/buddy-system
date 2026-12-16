@@ -1596,12 +1596,30 @@ fi
 # stopped at BUDDY_MCP_TIMEOUT, its process group with it, and named left;
 # the run goes on to done (D-176). U-4 is the control: the same removals,
 # claude exiting, both said removed.
+#
+# awake_secs: whole seconds on a clock that STOPS while the machine sleeps.
+# `date +%s` counted 1533 s of sleep as the bound's and failed a tier on a
+# correct tree (#200). Not time.monotonic(), which looks like the portable
+# spelling: macOS's own python3 (3.9.6) counts it from its own process's start, so two
+# calls read 0 and 0 and this case could never fail (measured). macOS's
+# CLOCK_UPTIME_RAW "does not increment while the system is asleep" and its
+# CLOCK_MONOTONIC does (clock_gettime(3)); Linux has no such name, and its
+# CLOCK_MONOTONIC "does not count time that the system is suspended"
+# (clock_gettime(2)).
+awake_secs() { python3 -I -c 'import time; print(int(time.clock_gettime(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))))'; }
 label=U-14q; setup; XENV="FAKE_CLAUDE_HANG=1 BUDDY_MCP_TIMEOUT=1"
-t0=$(date +%s)
+t0=$(awake_secs) || t0=
 out=$(un 2>&1) || fail "U-14q: a hung claude must not fail the run:
 $out"
-t1=$(date +%s)
+t1=$(awake_secs) || t1=
 XENV=
+# No reading is no pass: the shell takes an empty t0 and t1 for 0 - 0. Two
+# claudes held 1 s each take 2 s at least, so a smaller figure is a clock that
+# does not run, not a fast bound.
+for t in "$t0" "$t1"; do
+	case $t in '' | *[!0-9]*) fail "U-14q: the clock read '$t', so the bound was not measured" ;; esac
+done
+[ $((t1 - t0)) -ge 2 ] || fail "U-14q: the clock says $((t1 - t0))s for two claudes stopped at 1 s each: it does not run, so the bound was not measured"
 [ $((t1 - t0)) -lt 40 ] || fail "U-14q: the run took $((t1 - t0))s with a 1 s bound on each claude: the bound did not hold"
 [ "$(wc -l < "$FAKE/claude-calls")" -eq 2 ] || fail "U-14q: claude was not tried for both registrations:
 $(cat "$FAKE/claude-calls")"
