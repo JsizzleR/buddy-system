@@ -2733,6 +2733,8 @@ guarantee; `who` shows notes only once someone is READY; the no-outcome caveat r
 riders only; no guidance for a red run, a rider after FAIL, work changing after `--ready`,
 leaving, or a 3h default deadline a hold plus a 65-minute tier can outlast.
 
+*Amended 2026-12-16 (two-wordings, run r1216b, issue #202):* an expired READY is declared again unasked while its run is open, and since 2026-12-10 the EXPIRED line says so for a wait declared `--ready`. A deliverable that is not code has no commit to name, so its READY is a plain `wait --on <run>` with the note `READY: <path> <version word>`, and the line told that lane to ask. It now says "declare it again, with its READY note, on what is still open, without asking" when the note starts `READY:` and a target is still open. Nothing else in the row tells such a lane from a rider still working (`--note "done in 10"`). The note is the waiter's own words and picks only the advice the waiter is shown: no verdict, exit code or landing rule turns on it, and the views print it as before. Every other wait prints as before.
+
 ## D-050 — One install/upgrade script rebuilds every binary the machine runs
 
 2026-09-26 · operator request, right after D-049's schema bump

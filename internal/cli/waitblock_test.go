@@ -129,23 +129,35 @@ func TestWaitBlockExitsWithTheVerdict(t *testing.T) {
 // An expired READY wait is declared again unasked (the core skill's lane step
 // 3), so its line must not say to ask, in `wait check` and at --block's exit
 // alike; every other wait's line still does. Each READY case stands beside
-// the same wait without --ready.
+// the same wait without --ready. A READY with no commit is the documented note
+// (#202): the rider still working beside it is the same wait, its note aside.
 func TestExpiredSaysAskExceptOfAReadyWait(t *testing.T) {
 	boundedParallel(t)
 	const (
 		ask   = "(schedule no further check), and ask before waiting longer"
 		again = "(schedule no further check), and declare --ready again on what is still open, without asking"
+		noted = "(schedule no further check), and declare it again, with its READY note, on what is still open, without asking"
+		ready = "READY: notes/q3.md draft 2"
 	)
 	for _, tc := range []struct {
 		name  string
 		args  []string
 		tail  string
-		close bool // the run closes once a check has closed the wait EXPIRED
+		close bool   // the run closes once a check has closed the wait EXPIRED
+		open  string // what that check said, the run still open
 	}{
 		{name: "ready", args: []string{"--on", "herm", "--ready", "HEAD"}, tail: again},
 		{name: "a claim wait", args: []string{"--on", "herm"}, tail: ask},
 		{name: "a mail wait", args: []string{"--for-mail"}, tail: ask},
-		{name: "ready, its run closed since", args: []string{"--on", "herm", "--ready", "HEAD"}, tail: ask, close: true},
+		{name: "ready, its run closed since", args: []string{"--on", "herm", "--ready", "HEAD"}, tail: ask, close: true, open: again},
+		{name: "ready by its note", args: []string{"--on", "herm", "--note", ready}, tail: noted},
+		{name: "ready by its note, its run closed since", args: []string{"--on", "herm", "--note", ready}, tail: ask, close: true, open: noted},
+		{name: "ready at a commit, with the note too", args: []string{"--on", "herm", "--ready", "HEAD", "--note", ready}, tail: again},
+		{name: "a rider not done yet", args: []string{"--on", "herm", "--note", "done in 10"}, tail: ask},
+		{name: "a note that only speaks of READY", args: []string{"--on", "herm", "--note", "not READY: two sections left"}, tail: ask},
+		{name: "a note with the word and no colon", args: []string{"--on", "herm", "--note", "READY soon"}, tail: ask},
+		{name: "a timer with the note", args: []string{"--note", ready}, tail: ask},
+		{name: "a mail wait with the note", args: []string{"--for-mail", "--note", ready}, tail: ask},
 	} {
 		args := append([]string{"wait", "--until", "2m"}, tc.args...)
 		verdict := func(t *testing.T, out string) {
@@ -169,13 +181,16 @@ func TestExpiredSaysAskExceptOfAReadyWait(t *testing.T) {
 				verdict(t, b.ok(t, "sess-c", "wait", "check"))
 			})
 		}
+		if tc.args[0] == "--note" {
+			continue // a timer: --block refuses one
+		}
 		t.Run("block/"+tc.name, func(t *testing.T) {
 			b := newBatchFx(t)
 			b.form(t)
 			out, code := b.runBlocking(t, "sess-c", time.Minute, func(n int) {
 				if tc.close && n == 2 {
 					got := b.ok(t, "sess-c", "wait", "check")
-					if !strings.Contains(got, again) { // the control: while it was open
+					if !strings.Contains(got, tc.open+"\n") { // the control: while it was open
 						t.Fatalf("the check, the run still open:\n%s", got)
 					}
 					b.ok(t, "sess-a", "release", "herm")

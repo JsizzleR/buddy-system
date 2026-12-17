@@ -394,12 +394,25 @@ func landedLines(now time.Time, w store.Wait, label, stop, bin string) string {
 	return b.String()
 }
 
+// readyNote opens the note of a READY that names no commit, as the skills
+// write it: --note "READY: <path> <version word>". Nothing else in the row
+// tells it from a rider still working (`--note "done in 10"`): same verb, same
+// target, no sha. The note is the waiter's own words and picks only the advice
+// the waiter itself is shown, never a verdict, an exit code or a listing, so a
+// note that says READY of something else costs its writer one line of advice.
+// Exact, as documented: a near miss keeps the older, more cautious words.
+const readyNote = "READY:"
+
 // A wait declared --ready is a lane's READY on a run (D-049), and the skill
 // has it declared again unasked while the run is open, so this line must not
 // say to ask. Any other wait's does, and so does a READY's whose run has
 // closed since (a block can read a row another check closed as expired):
 // there is no run left to be ready for. "On what is still open", never "the
 // same wait": a target closed or handed to the waiter refuses that (Codex).
+//
+// A deliverable that is not code has no commit for --ready to name: its READY
+// is a plain wait whose note starts readyNote (#202), and it is never told
+// --ready, which needs a commit it must not fake.
 func expiredLines(now time.Time, w store.Wait, stop string) string {
 	var b strings.Builder
 	still, next := "", "ask before waiting longer"
@@ -407,6 +420,8 @@ func expiredLines(now time.Time, w store.Wait, stop string) string {
 		still = " with " + targetsPhrase(now, open) + " still open"
 		if w.ReadySHA != "" {
 			next = "declare --ready again on what is still open, without asking"
+		} else if strings.HasPrefix(w.Note, readyNote) {
+			next = "declare it again, with its READY note, on what is still open, without asking"
 		}
 	}
 	fmt.Fprintf(&b, "EXPIRED: the deadline passed %s ago%s — the wait is over after %s; %s, and %s\n",
