@@ -128,7 +128,7 @@
 #     know the fences exist).
 set -eu
 
-MODEL=${CODEX_MODEL:-gpt-6-astra}
+MODEL=${CODEX_MODEL:-gpt-6.3-astra}
 # Not a knob (3, D-272): a caller who could set it could hand the reviewer the sandbox's
 # way out, and no review needs one.
 APPROVAL=never

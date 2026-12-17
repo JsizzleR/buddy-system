@@ -906,7 +906,7 @@ ledger row entered through the CLI (D-006).
     allowed at any tier. The receipt names each layer, each second-model pass with its own
     effort, the cross-check by its model (`review: full (panel + codex@xhigh design +
     codex@xhigh code + fable + codex@xhigh reverify)`). Lanes run on the operator's default
-    model, full items included (D-111 amends the model clause, GIVEN 112); no shipped skill
+    model, full items included (D-111, GIVEN 112); no shipped skill
     names it (D-114, GIVEN 115). Do not propose a tier column in the ledger, a receipt check
     before receipts follow the shape, or model names as constants in the skill.
 
@@ -1196,7 +1196,7 @@ ledger row entered through the CLI (D-006).
 136. **codex-review.sh: prompt on stdin, never argv (D-196).** Do not propose: argv. (full text: `CODEX_CHARTER=process`)
 137. **Native errors, ids handled at source (D-198, D-199, D-200, D-202, D-205, D-207).** Do not propose: sink fences. (full text: `CODEX_CHARTER=adapter`)
 138. **The ledger creates a session row only for an id `fence.ValidSessionID` admits, checked in hello's and `lifecycle begin`'s new-row arms alone (D-201).** A refresh, a revival, a lookup and the gate never check it. Do not propose: a migration, a gate-time check, or an alias recipe for a native id, or one typed again (D-204). Labels: ValidLabel at write, Slot at slots (D-206).
-139. **`codex-review.sh` requests tier `fast` until UTC 2027-01-01, then `default`, by date; `CODEX_SLOTS` defaults to 8 (D-269).** Do not propose: a revert commit.
+139. **`codex-review.sh` defaults: model `gpt-6.3-astra` (D-273); tier `fast` before UTC 2027-01-01, else `default`; `CODEX_SLOTS` 8 (D-269).** Do not propose: a revert commit.
 
 ## Environment facts (measured, do not re-derive)
 

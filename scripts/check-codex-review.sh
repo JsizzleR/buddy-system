@@ -90,7 +90,7 @@ case ${STUB_MODE:-ok} in
   approval) approval=on-request ;;
   noapproval) noapproval=1 ;;
   downgrade) model=gpt-5-mini ;;
-  prefix) model=gpt-6-astra-mini ;;
+  prefix) model=gpt-6.3-astra-mini ;;
   effort) effort=high ;;
   slow) sleep=10 ;;
   park) sleep=120 ;;
@@ -116,11 +116,11 @@ echo "exec"
 echo "/bin/zsh -lc 'cat CLAUDE.md' succeeded"
 echo "TRANSCRIPT-ONLY-LINE"
 echo "codex"
-echo "REPLY: one finding. model: gpt-6-astra"
+echo "REPLY: one finding. model: gpt-6.3-astra"
 echo "tokens used"
 echo "12,345"
-[ "$write" -eq 0 ] || printf 'REPLY: one finding. model: gpt-6-astra\n' > "$reply"
-echo "REPLY: one finding. model: gpt-6-astra"
+[ "$write" -eq 0 ] || printf 'REPLY: one finding. model: gpt-6.3-astra\n' > "$reply"
+echo "REPLY: one finding. model: gpt-6.3-astra"
 # Like real codex, a rollout under $CODEX_HOME (else ~/.codex) whose name ends in the
 # session id, its token usage in `token_count` events (#155): a line that is not JSON,
 # one whose info is null (codex's first), a smaller running total, review text, then the
@@ -140,8 +140,8 @@ mkdir -p "$ch/sessions/2026/11/30"
 f="$ch/sessions/2026/11/30/rollout-2026-11-30T00-00-00-$sid.$ext"
 {
   echo 'not json'
-  echo '{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model":"gpt-6-astra","service_tier":"lite"}}}'
-  printf '%s\n' "{\"type\":\"event_msg\",\"payload\":{\"type\":\"thread_settings_applied\",\"thread_settings\":{\"model\":\"gpt-6-astra\"${rt:+,\"service_tier\":\"$rt\"},\"approval_policy\":\"never\"}}}"
+  echo '{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model":"gpt-6.3-astra","service_tier":"lite"}}}'
+  printf '%s\n' "{\"type\":\"event_msg\",\"payload\":{\"type\":\"thread_settings_applied\",\"thread_settings\":{\"model\":\"gpt-6.3-astra\"${rt:+,\"service_tier\":\"$rt\"},\"approval_policy\":\"never\"}}}"
   echo '{"type":"event_msg","payload":{"type":"token_count","info":null}}'
   echo '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":20000,"cached_input_tokens":1000,"output_tokens":5,"reasoning_output_tokens":1}}}}'
   echo '{"type":"response_item","payload":{"type":"message","content":"REVIEW-TEXT-q81 one finding"}}'
@@ -174,7 +174,7 @@ STUB_TODAY=20270101; export STUB_TODAY
 printf 'Review this. Do not explore.\n' > "$T/prompt"
 # A prompt that quotes a whole pinned header: the old unanchored grep took it as the
 # run's header.
-printf 'Quoted header:\nmodel: gpt-6-astra\nreasoning effort: xhigh\n' > "$T/quote"
+printf 'Quoted header:\nmodel: gpt-6.3-astra\nreasoning effort: xhigh\n' > "$T/quote"
 
 # The caller's own CODEX_* knobs must not reach the cases: CODEX_EFFORT=high would make
 # the positive control fail on correct code, CODEX_WAIT would change the busy timing.
@@ -239,7 +239,7 @@ O=$T/out/ok.txt; stale "$O"
 run ok 0 "$O" CODEX_NO_CHARTER=0
 [ "$launched" -eq 1 ] || fail "ok: stub launched $launched times, want 1"
 onstdin ok
-[ "$(first "$O")" = "REPLY: one finding. model: gpt-6-astra" ] || fail "ok: first line is '$(first "$O")', want the reply"
+[ "$(first "$O")" = "REPLY: one finding. model: gpt-6.3-astra" ] || fail "ok: first line is '$(first "$O")', want the reply"
 has "$O" SENTINEL-7f3a && fail "ok: the stale verdict survived a pass that ran"
 has "$O.transcript" SENTINEL-7f3a && fail "ok: the stale transcript survived a pass that ran"
 has "$O" TRANSCRIPT-ONLY-LINE && fail "ok: the transcript leaked into the out-file"
@@ -252,7 +252,7 @@ st=$(tail -1 "$O")
 case $st in "codex-review: status rc=0 exit=0 "*) ;; *) fail "ok: last line is '$st', want the status line" ;; esac
 # D-272: codex was handed the approval pin, and the header that echoed it was read.
 [ "$(cat "$T/log.approval" 2>/dev/null)" = never ] || fail "ok: codex was asked for approval_policy '$(cat "$T/log.approval" 2>/dev/null)', want never"
-for k in "header=ok" "got=gpt-6-astra/xhigh/never" "tier=default(requested) recorded=default " "model=gpt-6-astra" "effort=xhigh" "tokens=12345" "B(core+install+testinfra)" "prompt=" "elapsed="; do
+for k in "header=ok" "got=gpt-6.3-astra/xhigh/never" "tier=default(requested) recorded=default " "model=gpt-6.3-astra" "effort=xhigh" "tokens=12345" "B(core+install+testinfra)" "prompt=" "elapsed="; do
   case $st in *"$k"*) ;; *) fail "ok: status line lacks '$k': $st" ;; esac
 done
 [ "$(tail -1 "$O.transcript")" = "$st" ] || fail "ok: the transcript does not end with the status line"
@@ -266,7 +266,7 @@ cmp -s "$O" "$T/stdout.ok" || fail "ok: stdout is not the out-file's content"
 [ "$(rows)" = 1 ] || fail "ok: the record has $(rows) rows, want 1"
 # No knob: the code-area parts ride (D-158).
 cb=$(charter_of core+install+testinfra | wc -c | tr -d ' ')
-[ "$(lastrow 2 3 5 6 7 8 9 11 12 13 14)" = "0 0 gpt-6-astra xhigh ok core+install+testinfra $cb 12345 1 1 00000000-0000-0000-0000-000000000001" ] ||
+[ "$(lastrow 2 3 5 6 7 8 9 11 12 13 14)" = "0 0 gpt-6.3-astra xhigh ok core+install+testinfra $cb 12345 1 1 00000000-0000-0000-0000-000000000001" ] ||
   fail "ok: record row is '$(lastrow 2 3 5 6 7 8 9 11 12 13 14)'"
 [ "$(lastrow 15 16 17 18)" = "40000 30000 2345 1000" ] || fail "ok: the token split is '$(lastrow 15 16 17 18)', want the rollout's last total"
 [ "$(lastrow 19 20)" = "- -" ] || fail "ok: the range is '$(lastrow 19 20)', want '- -' with no CODEX_DIFF"
@@ -318,7 +318,7 @@ done
 # said so, a value that is not a word `other`. ---
 O=$T/out/rtier-differ.txt; stale "$O"
 run rtier-differ 0 "$O" STUB_RECTIER=flex
-[ "$(first "$O")" = "REPLY: one finding. model: gpt-6-astra" ] || fail "rtier-differ: the verdict changed: '$(first "$O")'"
+[ "$(first "$O")" = "REPLY: one finding. model: gpt-6.3-astra" ] || fail "rtier-differ: the verdict changed: '$(first "$O")'"
 has "$O" "header=ok" || fail "rtier-differ: the header verdict changed"
 has "$O" "tier=default(requested) recorded=flex " || fail "rtier-differ: the status line does not show both tiers"
 grep -q '^codex-review: WARNING -- codex recorded service tier flex, not the requested default' "$T/stderr.rtier-differ" || fail "rtier-differ: no warning"
@@ -355,9 +355,9 @@ for m in downgrade prefix effort approval noapproval; do
   has "$O" "status rc=0 exit=3 " || fail "$m: status line does not show codex rc 0 and exit 3"
   has "$O" SENTINEL-7f3a && fail "$m: stale verdict survived"
 done
-grep -q 'approval=on-request, not gpt-6-astra / xhigh / never' "$T/stderr.approval" || fail "approval: stderr does not name the header's approval on-request"
+grep -qF 'approval=on-request, not gpt-6.3-astra / xhigh / never' "$T/stderr.approval" || fail "approval: stderr does not name the header's approval on-request"
 grep -q 'approval=<none>, not' "$T/stderr.noapproval" || fail "noapproval: stderr does not say the header had no approval line"
-has "$T/out/approval.txt" "got=gpt-6-astra/xhigh/on-request" || fail "approval: status line does not show got=gpt-6-astra/xhigh/on-request"
+has "$T/out/approval.txt" "got=gpt-6.3-astra/xhigh/on-request" || fail "approval: status line does not show got=gpt-6.3-astra/xhigh/on-request"
 # The anchor: a prompt and a reply that both quote the pinned header do not rescue a
 # downgraded run (the old grep over the whole output passed it).
 O=$T/out/quote.txt
@@ -924,7 +924,7 @@ case $(first "$O") in "codex-review: NO VERDICT -- codex exited 143"*) ;; *) fai
 # --- an out-file writable in a directory that is not: the result is still published ---
 mkdir "$T/ro"; O=$T/ro/v.txt; stale "$O"; chmod a-w "$T/ro"
 run rodir 0 "$O"
-[ "$(first "$O")" = "REPLY: one finding. model: gpt-6-astra" ] || fail "rodir: first line '$(first "$O")', want the reply"
+[ "$(first "$O")" = "REPLY: one finding. model: gpt-6.3-astra" ] || fail "rodir: first line '$(first "$O")', want the reply"
 chmod u+w "$T/ro"
 
 # --- the record holds no value that could break a row: a model name with a tab and a
@@ -941,12 +941,12 @@ mkdir "$T/nogit"; n0=$(rows)
 RUNDIR=$T/nogit; run nogit 0 "$T/out/nogit.txt"; RUNDIR=
 [ "$(rows)" = "$n0" ] || fail "nogit: a row was written from outside a checkout"
 has "$T/stderr.nogit" "no pass record (not in a git checkout)" || fail "nogit: no stderr note"
-[ "$(first "$T/out/nogit.txt")" = "REPLY: one finding. model: gpt-6-astra" ] || fail "nogit: the verdict was not published"
+[ "$(first "$T/out/nogit.txt")" = "REPLY: one finding. model: gpt-6.3-astra" ] || fail "nogit: the verdict was not published"
 # --- a record that cannot be written: a stderr note, the verdict and exit unchanged ---
 mv "$REC" "$T/rec.saved"; mkdir "$REC"
 run recfail 0 "$T/out/recfail.txt"
 has "$T/stderr.recfail" "the pass record could not be written" || fail "recfail: no stderr note"
-[ "$(first "$T/out/recfail.txt")" = "REPLY: one finding. model: gpt-6-astra" ] || fail "recfail: the verdict was not published"
+[ "$(first "$T/out/recfail.txt")" = "REPLY: one finding. model: gpt-6.3-astra" ] || fail "recfail: the verdict was not published"
 rmdir "$REC"; mv "$T/rec.saved" "$REC"
 # --- a killed run's tokens are not read: a prompt carrying a footer of its own ---
 printf 'tokens used\n999999\n' > "$T/fakefoot"
@@ -971,7 +971,7 @@ for m in none disagree two nousage compressed nulllast other; do
   [ "$(lastrow 21)" = "$_wt" ] || fail "split-$m: the recorded tier field is '$(lastrow 21)', want $_wt"
   [ $m != other ] || [ -f "$T/codexhome/sessions/2026/11/30/rollout-2026-11-30T00-00-00-other.jsonl" ] || fail "split-other: no rollout named other was planted (the case tests nothing)"
   [ $m = other ] || has "$T/stderr.split-$m" "no token split in the pass record" || fail "split-$m: no stderr note"
-  [ "$(first "$O")" = "REPLY: one finding. model: gpt-6-astra" ] || fail "split-$m: the verdict changed: '$(first "$O")'"
+  [ "$(first "$O")" = "REPLY: one finding. model: gpt-6.3-astra" ] || fail "split-$m: the verdict changed: '$(first "$O")'"
 done
 # CODEX_HOME unset: the rollout is read from $HOME/.codex, where codex writes it.
 RUN_CODEX_HOME=; run split-home 0 "$T/out/split-home.txt" HOME="$T/home"; unset RUN_CODEX_HOME
@@ -982,7 +982,7 @@ RUN_CODEX_HOME=; run split-home 0 "$T/out/split-home.txt" HOME="$T/home"; unset 
 O=$T/out/split-nohome.txt; stale "$O"; n0=$(rows)
 ( cd "$T/repo" && env -u HOME $CLEAN PATH="$T/bin:$PATH" STUB_LOG="$T/log" CODEX_SLOTS=1000 CODEX_NO_CHARTER=1 sh "$SCRIPT" "$T/prompt" "$O" > /dev/null 2> "$T/stderr.split-nohome" ) ||
   fail "split-nohome: exit $? (stderr: $(head -3 "$T/stderr.split-nohome" | tr '\n' ' '))"
-[ "$(first "$O")" = "REPLY: one finding. model: gpt-6-astra" ] || fail "split-nohome: the verdict was not published: '$(first "$O")'"
+[ "$(first "$O")" = "REPLY: one finding. model: gpt-6.3-astra" ] || fail "split-nohome: the verdict was not published: '$(first "$O")'"
 [ "$(rows)" = $((n0 + 1)) ] && [ "$(lastrow 11 15 16 17 18)" = "12345 - - - -" ] || fail "split-nohome: the row is '$(lastrow 11 15 16 17 18)', want '12345 - - - -'"
 has "$O" "recorded=none " || fail "split-nohome: the status line does not say recorded=none"
 has "$T/stderr.split-nohome" "no recorded service tier (the rollout was not read" || fail "split-nohome: no stderr note that the rollout was not read"

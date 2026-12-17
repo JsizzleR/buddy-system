@@ -19168,3 +19168,52 @@ L2 is the positive control: the gate was in the loop and R's brake armed. The ho
 - check: `scripts/check-codex-review.sh` (the stub's approval, `ok`, `approval`, `noapproval`)
 - index: CLAUDE.md "Review, models" line
 - charter: Review conventions, the "cannot build or test" line
+
+*Amended 2026-12-17 (D-273, model-pin, run r1216d, issue #211):* the pin is `gpt-6.3-astra`, so the status line reads `got=gpt-6.3-astra/xhigh/never`; the approval rule is unchanged.
+
+## D-273 — The Codex review pin moves from `gpt-6-astra` to `gpt-6.3-astra`: replaying six past code passes, it found more real defects, two material ones only it raised, at about 1.3x the time and 1.44x the uncached input (issue #211; amends D-272)
+
+2026-12-17 (UTC) · lane model-pin (Opus 5.5 at high, class code, tier lite) under orc-26, run r1216d, base 9c5ee93. **The operator's word**, in session s-a0d02867's pane on 2026-12-16 at about 23:50 local: "lets also do issue 211, we should be on the latest model". That session then ran the issue's trial; it is this entry's evidence.
+
+**Why it came up.** Codex 0.178.0's bundled model catalog calls `gpt-6-astra` "Previous generation" and made `gpt-6.3-astra` the default for new chats. The default never reached a review, because `scripts/codex-review.sh` names its model, and has since its first commit (e448599, 2026-09-07; no entry recorded the pin). The catalog's wording is not evidence; the trial is.
+
+**The trial** (2026-12-17; the raw evidence is on the operator's machine under `~/.buddy/work/trial211/`: `meta.json` names each pass's base, tree, landed commit and original figures, `KEY.json` the shuffle, `blind-scores.jsonl` the scores, `<item>-astra6.out` and `<item>-astra63.out` the replies with their status lines).
+- *What was replayed.* Six landed lite code passes, rebuilt from the pass record (D-146): pass-tree-191, handoff-192, owed-mail, refusals, mem-recipes and two-fixes. Each ran in an isolated clone holding the reviewed tree on its base with no later commit, so no fix, receipt or entry could hand the reviewer the answer (D-264's method).
+- *How.* Each pass's original prompt, its charter included, came from its Codex rollout and went through `codex-review.sh` with `CODEX_NO_CHARTER=1`, at xhigh on the fast tier (D-269): once with `CODEX_MODEL=gpt-6-astra` and once with `CODEX_MODEL=gpt-6.3-astra`. All 12 headers were verified. Both ran under the approval policy before D-272 (`on-request` with `auto_review`), alike.
+- *Scoring.* One blind Opus 5.5 reader per item scored three replies, shuffled as R1 to R3: the December original (gpt-6-astra), today's gpt-6-astra replay and today's gpt-6.3-astra replay. It checked every finding against the clone and the lane's landed commit, and was told length is not merit.
+
+Sums over the six items, re-added for this entry from `blind-scores.jsonl` through `KEY.json`:
+
+| | findings | material | minor | false | addressed by landed | unique real | usefulness /30 | ranked first |
+|---|---|---|---|---|---|---|---|---|
+| gpt-6.3-astra | 62 | 12 | 43 | 7 | 23 | 24 | 26 | 5 of 6 |
+| gpt-6-astra, December original | 28 | 10 | 18 | 0 | 23 | 4 | 23 | 1 of 6 |
+| gpt-6-astra, replay | 26 | 9 | 17 | 0 | 17 | 1 | 20 | 0 of 6 |
+
+- *Only gpt-6.3-astra raised two material defects.* In handoff-192, `extend` was missing from two report scripts' verb lists, which would have failed the hermetic tier; the lane found it another way. In two-fixes, `check-fleet-report.sh` ages its fixture by 7,200 s and expects `2h0[0-9]m`, so a sleep of 10 minutes or more fails a correct tree. That one is still on main, filed as #214, and is not this item.
+- *Cost, the replay pair.* Elapsed and tokens are summed from the six status lines; uncached input (input less cached) and output from the six pass records:
+
+| | elapsed, six passes | longest | tokens | uncached input | output |
+|---|---|---|---|---|---|
+| gpt-6-astra | 661 s | 137 s | 599,218 | 564,286 | 34,932 |
+| gpt-6.3-astra | 871 s | 201 s | 855,483 | 814,102 | 41,381 |
+
+So the newer model takes about 1.3x the time and 1.44x the uncached input. Its longest pass is well under the script's 540 s watchdog.
+
+**Limits.** Six items, one blind reader each and one replay per model: that is no rate. The reader may favour longer replies, and the newer model's were longer. 7 of its 62 findings were false, so a lane has more to answer. Both replays ran under the old approval policy, not D-272's `never`. The first pass on the new pin under `never` is this lane's own code pass (below).
+
+**To re-run.** Per item, from `meta.json`: clone the repository and check out `commit` (its parent is `base`, its tree `tree`, the tree the pass record names), with no later commit. Take the original prompt from the Codex rollout of the session the pass record names at `ts`. In the clone, run `CODEX_NO_CHARTER=1 CODEX_TIER=fast CODEX_MODEL=<model> sh scripts/codex-review.sh <prompt> <out>` in the foreground, once per model (`CODEX_TIER=fast` named, because the default tier is `default` from 2027-01-01, D-269). Then give one blind reader the item's `blind/<item>.md`, the replies shuffled as `KEY.json` says.
+
+**The rule.** `MODEL=${CODEX_MODEL:-gpt-6.3-astra}`; `CODEX_MODEL` still overrides it. Header verification is unchanged: the header's `model:` line must equal the pin whole, so `gpt-6.3-astra-mini` is a MISMATCH, as `gpt-6-astra-mini` was. Texts that record a past pass on `gpt-6-astra` stay as written: plans, earlier entries, and `check-cost-report.sh`'s fixture rows, which carry a model only as data. So does the header-anchoring comment in the script, whose examples describe the failure it fixed. The operator's own `~/.codex/config.toml` still names `gpt-6-astra` for unpinned Codex use. A review still loads that file, but `-m` overrides its model and the header check holds the pin; the file is the operator's to change.
+
+**Rejected:** staying on `gpt-6-astra`, which costs less by the figures above: the operator chose the newest model, and the trial found it raised more real defects.
+
+**Tests and mutants.** `scripts/check-codex-review.sh`: the stub codex's reply, its rollout's `thread_settings_applied` events and the quoted-header trap name the new pin, and every expectation follows, the `prefix` case as `gpt-6.3-astra-mini`; GREEN. Three mutants in a private rsync'd copy, each killed: the default set back to `gpt-6-astra` (`ok` fails on its status line and record row), a header match that strips `-mini` (`prefix` exits 0), and an unanchored, last-match header read (`quote` and `nomodel` pass).
+
+**The code pass**, this lane's one, through this worktree's script and so on the new pin under `never`: `codex-review: status rc=0 exit=0 elapsed=57s model=gpt-6.3-astra effort=xhigh header=ok got=gpt-6.3-astra/xhigh/never tier=fast(requested) recorded=fast charter=54509B(core) prompt=57472B tokens=56976`. It raised six; five folded: a `grep -q` over the new name, whose `.` matched any byte, became `grep -qF`; the re-run recipe names `commit` rather than the bare `tree` and pins `CODEX_TIER=fast`; the config sentence no longer says a review does not read the file; this paragraph, which the Limits promised. Answered: the `quote` case's guard (`reasoning effort: xhigh` is in the real header too, so it holds without the quoted prompt) predates this item and is unchanged by it.
+
+### Where it lives
+- code: `scripts/codex-review.sh` (`MODEL`)
+- check: `scripts/check-codex-review.sh` (the stub codex, the quoted header, the expectations)
+- index: CLAUDE.md § Decisions, the "Review, models" line
+- GIVEN: 139, the script's defaults (`scripts/charter-areas.tsv`: area `review`), paid for by a trim in GIVEN 105 (net -12 B)
