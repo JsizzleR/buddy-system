@@ -38,6 +38,11 @@
 #     it: STALE for an unrenewed claim whose holder is quiet or ended,
 #     "unrenewed with the holder seen" for a live holder's, nothing for a
 #     live holder's slot or a fresh claim; a drained message is not counted.
+#   - Every STALE line's age is exactly the report's clock (its one
+#     `date +%s`, recorded by a shim) less the claim's renewed, so a sleep
+#     between the ageing and the report changes nothing (the planted-id
+#     ledger is aged as if read 1,533 s late, #214). Positive control: each
+#     STALE line alone, printed 1h00m or 47h59m, must FAIL.
 #   - The WAL is read. One claim is aged by a connection that is still OPEN
 #     with autocheckpoint off while the report runs, so its committed frames
 #     exist only in buddy.db-wal: a report that read the main file alone (or
@@ -185,8 +190,11 @@ as "$P" "$SIDP" claim p-work --desc x --scope p >/dev/null
 as "$P" "$SIDP" claim p-cid --desc x --scope q >/dev/null
 as "$P" "$SIDP" claim p-long --desc x --scope r >/dev/null
 (cd "$P" && buddy pause "$SIDP" --note n >/dev/null)
+# Its claims are 1,533 s older than two hours: a report read after the
+# ageing with a laptop asleep between, #200's sleep. An age the check expects
+# as 2h0Xm fails here on every run, not only on a machine that slept (#214).
 db "$P" "UPDATE sessions SET last_seen = last_seen - 7200;
-	UPDATE claims SET renewed = renewed - 7200;
+	UPDATE claims SET renewed = renewed - 8733;
 	UPDATE claim_scopes SET claim_id = 'PLANTCID' || char(10) || 'x'
 		WHERE claim_id = (SELECT claim_id FROM claims WHERE slug = 'p-cid');
 	UPDATE claims SET claim_id = 'PLANTCID' || char(10) || 'x' WHERE slug = 'p-cid';
@@ -377,9 +385,39 @@ in:
 $(cut -c1-200 "$1")"
 }
 
+# age <seconds> — the report's age() of one figure. A claim's age is the
+# report's own clock less the claim's renewed: the report reads `date +%s`
+# once, and a shim on its PATH records that reading, so each STALE line's age
+# is computed exactly, never assumed to be "two hours and a few seconds". A
+# fixed 2h0[0-9]m failed a correct tree after ten minutes asleep (#214); a
+# bracket of the check's own clock before and after the run accepted a minute
+# either side, and an hour more when the machine slept inside it (Codex).
+age() {
+	awk -v s="$1" 'BEGIN {
+		if (s < 0) s = 0
+		if (s < 60) print s "s"
+		else if (s < 3600) print int(s / 60) "m"
+		else if (s < 172800) printf "%dh%02dm\n", int(s / 3600), int(s % 3600 / 60)
+		else print int(s / 86400) "d" }'
+}
+mkdir "$WORK/clock"
+realdate=$(command -v date)
+cat >"$WORK/clock/date" <<EOF
+#!/bin/sh
+[ "\$*" = +%s ] || exec "$realdate" "\$@"
+s=\$("$realdate" +%s) || exit
+echo "\$s" >>"$WORK/report-now"
+echo "\$s"
+EOF
+chmod +x "$WORK/clock/date"
+
 BUDDY_HANDOFF_AT=300k
 export BUDDY_HANDOFF_AT
-res=$(run scripts/fleet-report.sh "$WORK/out1") || fail "the WAL-holding runner failed"
+res=$(PATH="$WORK/clock:$PATH" run scripts/fleet-report.sh "$WORK/out1") || fail "the WAL-holding runner failed"
+[ "$(wc -l <"$WORK/report-now" 2>/dev/null)" -eq 1 ] 2>/dev/null || fail "the report's clock was not recorded once (date +%s through the shim):
+$(cat "$WORK/report-now" 2>&1)"
+rn=$(cat "$WORK/report-now")
+case $rn in '' | *[!0-9]*) fail "the report's clock read '$rn'" ;; esac
 [ "$res" = "0 same" ] || fail "want exit 0 and the source ledger's files unchanged, got '$res':
 $(cat "$WORK/out1")"
 why=$(gate "$WORK/out1") || fail "the gate refused the report: $why"
@@ -404,9 +442,39 @@ $(grep '^  over handoff' "$o")"
 grep -A6 -xF -- "== no live session (schema 22): -b" "$o" | grep -qxF "  handoff: 0 not ended at or past 300k $over" ||
 	fail "-b's ended session is not past the handoff size:
 $(cat "$o")"
-for id in $(db "$A" "SELECT claim_id FROM claims WHERE slug IN ('b-work', 'c-work') ORDER BY slug;"); do
-	grep -q "^  STALE claim $id  holder s-[bc]\{8\}  unrenewed 2h0[0-9]m$" "$o" || fail "the STALE line for claim $id:
-$(cat "$o")"
+# one_age <out-file> <repo> <slug> <holder8> — one claim's STALE line, by its id.
+one_age() {
+	id=$(db "$2" "SELECT claim_id FROM claims WHERE slug = '$3';")
+	r=$(db "$2" "SELECT renewed FROM claims WHERE slug = '$3';")
+	grep -qxF "  STALE claim $id  holder s-$4  unrenewed $(age $((rn - r)))" "$1" ||
+		{ echo "the STALE line for $3 ($id), unrenewed $(age $((rn - r))):"; grep '^  STALE claim ' "$1"; return 1; }
+}
+# stale_ages <out-file> — every STALE line's age, exactly: age(rn - renewed)
+# for each of the six claims, A's two and -b's one by claim id, the
+# planted-id ledger's (aged as if read after a sleep) by its hex id and, for
+# the two that print as (id not hex), as a pair. Prints why on failure.
+stale_ages() {
+	[ "$(grep -c '^  STALE claim ' "$1")" = 6 ] || { echo "want six STALE lines:"; grep '^  STALE claim ' "$1"; return 1; }
+	one_age "$1" "$A" b-work bbbbbbbb && one_age "$1" "$A" c-work cccccccc && one_age "$1" "$B" d-work dddddddd || return 1
+	sb=$(grep -A16 -xF -- "== no live session (schema 22): $P" "$1" | sed 1d | sed '/^==/,$d')
+	r=$(db "$P" "SELECT renewed FROM claims WHERE slug = 'p-work';")
+	printf '%s\n' "$sb" | grep -Eqx "  STALE claim [0-9a-f]{16}  holder s-\(id not hex\)  unrenewed $(age $((rn - r)))" ||
+		{ echo "a planted session id must print as s-(id not hex), unrenewed $(age $((rn - r))):"; printf '%s\n' "$sb"; return 1; }
+	got=$(printf '%s\n' "$sb" | sed -n 's/^  STALE claim (id not hex)  holder s-(id not hex)  unrenewed //p' | sort)
+	exp=$(for r in $(db "$P" "SELECT renewed FROM claims WHERE slug IN ('p-cid', 'p-long');"); do age $((rn - r)); done | sort)
+	[ -n "$exp" ] && [ "$got" = "$exp" ] ||
+		{ echo "both planted claim ids (newline, and 600 hex) must print as (id not hex), unrenewed" $exp":"; printf '%s\n' "$sb"; return 1; }
+}
+why=$(stale_ages "$o") || fail "$why"
+# Positive control: each STALE line alone, its age made wrong (1h00m: every
+# claim here is past two hours; 47h59m), must fail stale_ages. One that
+# passes is a line nothing checks.
+for n in $(grep -n '^  STALE claim ' "$o" | cut -d: -f1); do
+	for wrong in 1h00m 47h59m; do
+		awk -v n="$n" -v w="$wrong" 'NR == n { sub(/unrenewed [^ ]*$/, "unrenewed " w) } 1' "$o" >"$WORK/out-wrong"
+		cmp -s "$o" "$WORK/out-wrong" && fail "the age control rewrote nothing on line $n"
+		stale_ages "$WORK/out-wrong" >/dev/null && fail "the age check passed a report printing $wrong on line $n: $(sed -n "${n}p" "$o")"
+	done
 done
 for id in $(db "$A" "SELECT msg_id FROM inbox WHERE NOT EXISTS (SELECT 1 FROM inbox_delivery d WHERE d.msg_id = inbox.msg_id);"); do
 	grep -q "^  undelivered #$id  " "$o" || fail "the undelivered line for #$id:
@@ -429,12 +497,6 @@ for l in "  sessions: 0 live, 3 quiet (not ended, not seen 30m+), 0 ended today"
 	printf '%s\n' "$pb" | grep -qxF -- "$l" || fail "the planted-id ledger: want '$l' in:
 $pb"
 done
-printf '%s\n' "$pb" | grep -q '^  STALE claim [0-9a-f]\{16\}  holder s-(id not hex)  unrenewed 2h0[0-9]m$' ||
-	fail "a planted session id must print as s-(id not hex):
-$pb"
-[ "$(printf '%s\n' "$pb" | grep -c '^  STALE claim (id not hex)  holder s-(id not hex)  unrenewed 2h0[0-9]m$')" = 2 ] ||
-	fail "both planted claim ids (newline, and 600 hex) must print as (id not hex):
-$pb"
 printf '%s\n' "$pb" | grep -q '^  paused #[0-9]*  s-(id not hex)  ' || fail "a pause on a planted session id:
 $pb"
 printf '%s\n' "$pb" | grep -q '^  paused #[0-9]*  s-eeeeeeee  ' || fail "a pause on a UUID whose row is gone prints its short id:

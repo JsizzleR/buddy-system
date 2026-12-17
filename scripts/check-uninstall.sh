@@ -119,9 +119,12 @@ echo "$(pwd -P)|$*" >> "$FAKE_DIR/claude-calls"
 # FAKE_CLAUDE_HANG: a wedged claude (U-14q). It ignores TERM, and so does the
 # child it leaves (claude is node, with children of its own), so only a KILL
 # to its process group ends both. Bounded at 60 s, so a mutant without the
-# bound fails the check's elapsed test instead of hanging it.
+# bound fails the check's elapsed test instead of hanging it. Each one's
+# start goes to hang-starts in milliseconds on U-14q's awake clock (see
+# awake_secs there), so the check can time one claude, not only the run.
 if [ -n "${FAKE_CLAUDE_HANG:-}" ]; then
 	trap '' TERM
+	python3 -I -c 'import time; print(int(time.clock_gettime(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC)) * 1000))' >> "$FAKE_DIR/hang-starts"
 	sleep 60 &
 	echo "$! $$" >> "$FAKE_DIR/hang-pids"
 	wait
@@ -233,7 +236,7 @@ GCG_LINE="commit gate: removed: hook.buddy-commit-gate.event pre-commit and hook
 # byte-identical. cp to NEW paths only (never over a running Mach-O).
 R=$WORK/case
 setup() {
-	rm -rf "$R" "$FAKE/calls" "$FAKE/claude-calls" "$FAKE/hang-pids" "$FAKE/loaded" "$FAKE/loaded."* "$FAKE/on-print.rc" "$FAKE/on-print.out"
+	rm -rf "$R" "$FAKE/calls" "$FAKE/claude-calls" "$FAKE/hang-pids" "$FAKE/hang-starts" "$FAKE/loaded" "$FAKE/loaded."* "$FAKE/on-print.rc" "$FAKE/on-print.out"
 	cp -Rp "$P" "$R"
 	LA=$R/home/Library/LaunchAgents
 	mkdir -p "$R/co/scripts" "$R/co/bin" "$R/daemon" "$LA" "$R/home/.buddylist" "$R/home/.codex" "$R/proj" "$R/proj3" "$R/oscar" "$R/ergo"
@@ -1607,10 +1610,12 @@ fi
 # CLOCK_MONOTONIC "does not count time that the system is suspended"
 # (clock_gettime(2)).
 awake_secs() { python3 -I -c 'import time; print(int(time.clock_gettime(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))))'; }
+awake_ms() { python3 -I -c 'import time; print(int(time.clock_gettime(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC)) * 1000))'; }
 label=U-14q; setup; XENV="FAKE_CLAUDE_HANG=1 BUDDY_MCP_TIMEOUT=1"
 t0=$(awake_secs) || t0=
 out=$(un 2>&1) || fail "U-14q: a hung claude must not fail the run:
 $out"
+e1=$(awake_ms) || e1=
 t1=$(awake_secs) || t1=
 XENV=
 # No reading is no pass: the shell takes an empty t0 and t1 for 0 - 0. Two
@@ -1621,6 +1626,26 @@ for t in "$t0" "$t1"; do
 done
 [ $((t1 - t0)) -ge 2 ] || fail "U-14q: the clock says $((t1 - t0))s for two claudes stopped at 1 s each: it does not run, so the bound was not measured"
 [ $((t1 - t0)) -lt 40 ] || fail "U-14q: the run took $((t1 - t0))s with a 1 s bound on each claude: the bound did not hold"
+# The run's 40 s passed a bound broken to 10 s (about 26 s with the TERM
+# grace, #214), so each claude is timed too, in ms on the same clock: the
+# first from its start (the fake stamps it, TERM already ignored) to the
+# second's, the second from its start to the run's end. Each is its 1 s
+# bound, uninstall.sh's 3 s TERM grace (the fake ignores TERM, so the grace
+# is waited out) and a few interpreter starts: 4.3 s for the first here, and
+# 11 s for the whole run. A 10 s wait is 13 s before anything else runs, so
+# under 12 s kills it, on either claude, and leaves about 7 s for a loaded
+# machine; a sleep is not counted. At least the 1 s bound, or the stamps are
+# not timing claude.
+[ "$(wc -l < "$FAKE/hang-starts")" -eq 2 ] || fail "U-14q: want two start stamps from the hung claudes, got:
+$(cat "$FAKE/hang-starts")"
+s0=$(sed -n 1p "$FAKE/hang-starts") s1=$(sed -n 2p "$FAKE/hang-starts")
+for t in "$s0" "$s1" "$e1"; do
+	case $t in '' | *[!0-9]*) fail "U-14q: a stamp read '$t', so a claude was not timed" ;; esac
+done
+for d in "first $((s1 - s0))" "second $((e1 - s1))"; do
+	[ "${d#* }" -ge 1000 ] || fail "U-14q: the ${d% *} claude took ${d#* } ms, inside its 1 s bound: the stamps do not time claude"
+	[ "${d#* }" -lt 12000 ] || fail "U-14q: the ${d% *} claude took ${d#* } ms with a 1 s bound and a 3 s TERM grace: the bound did not hold"
+done
 [ "$(wc -l < "$FAKE/claude-calls")" -eq 2 ] || fail "U-14q: claude was not tried for both registrations:
 $(cat "$FAKE/claude-calls")"
 for want in "mcp: left: the user-wide buddylist MCP registration, since claude mcp remove did not exit within 1s and was stopped (BUDDY_MCP_TIMEOUT); remove it by hand: claude mcp remove buddylist --scope user" \
