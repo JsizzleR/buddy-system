@@ -183,8 +183,10 @@ var skillFiles = []string{
 	"../../skills/buddy-fleet/model-pick.md",
 	"../../skills/buddy-fleet/not-code.md",
 	"../../skills/buddy-fleet/outside-git.md",
+	"../../skills/buddy-fleet/red.md",
 	"../../skills/buddy-fleet/restack.md",
 	"../../skills/buddy-fleet/resume.md",
+	"../../skills/buddy-fleet/upgrade.md",
 	"../../skills/model-router/SKILL.md",
 	"../../skills/model-router/reference.md",
 	"../../skills/model-router/router.py",
@@ -503,7 +505,7 @@ func TestSkillSplitPointsAtTheFleetSkill(t *testing.T) {
 		md, min   int // min: the reference files its split moved out
 	}{
 		{"core skill", "../../skills/buddy/", 0, 5},
-		{"fleet skill", "../../skills/buddy-fleet/", 1, 6},
+		{"fleet skill", "../../skills/buddy-fleet/", 1, 8},
 	} {
 		named := map[string]bool{}
 		for _, m := range pointer.FindAllStringSubmatch(bodies[sk.md], -1) {
@@ -543,6 +545,34 @@ func TestSkillSplitPointsAtTheFleetSkill(t *testing.T) {
 	}
 	if skills < 4 {
 		t.Errorf("read %d SKILL.md frontmatters, want the four that ship", skills)
+	}
+}
+
+// The rules whose breach loses work before a coordinator would open red.md
+// stay in the fleet SKILL.md itself (D-171's note of 2026-12-16). The other
+// tests of these rules read the skill whole (fleetSkill), so one dropped from
+// SKILL.md while red.md still has it passes them, and the coordinator that has
+// not opened red.md never reads it.
+func TestFleetSkillKeepsTheRedRulesInItsBody(t *testing.T) {
+	body := strings.Join(strings.Fields(readSkills(t)[1]), " ")
+	for _, want := range []string{
+		"--scope <every scope it holds> --job <pid>`",
+		"Name the tier's own process and never a wrapper's",
+		"The declared job reading GONE on `buddy who <run>`, with no final status line from that very invocation, is a FAILED run, not a slow one",
+		"Check on a schedule",
+		"The integrated tree's tier is the one that counts",
+		"Before anyone repairs, have each lane `BASED ON` the run narrow off the rider's paths or hand you its claim (narrow or release that before the rider goes to a fixer), and withdraw the rider",
+		"`<base>..<fix>`, then `<fix>..<tip>`. Never squash the rest on `<base>`",
+		"After a killed job, keep the run's claim only to rerun now with the same riders, and `buddy msg` each",
+		"claims, not shared, with `buddy claim <slug> --based-on <run> --scope ...`",
+		"Put the flag in the brief of a lane you branched there, and no other",
+		"A rider you leave out of the run is unparked",
+		"release each parked item with its own outcome, BEFORE the run",
+		"an uninstall is the operator's act, never relayed",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the fleet SKILL.md no longer says %q; a reference file beside it is read too late", want)
+		}
 	}
 }
 

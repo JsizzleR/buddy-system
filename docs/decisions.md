@@ -11834,6 +11834,8 @@ is 0 (its names still checked); `TestSkillSplitPointsAtTheFleetSkill` holds both
 pointers, and `TestSkillsTeachTheDeadJobCheck` reads the core whole. No installer change: a
 skill is already every file in its directory.
 
+*Amended 2026-12-16 (fleet-room, run r1216c; the operator's "take care of the fleets skills size limit now", in orc-25's pane at about 23:17 local, the ceiling not raised):* the fleet SKILL.md stood 17 B under its 45,056 B ceiling, so two more read-seldom parts move beside it. `red.md`: the rest of Landing's step 4 (a red that is one lane's, a job killed under a run), a lane branched from the run's tree, a rider ejected or re-parked. `upgrade.md`: Upgrading buddy itself. SKILL.md keeps step 4's number, its first sentence, the integrated-tier rule and the `--job` declaration, which every run uses, so none of those repeats in `red.md`. Why two files: the first group alone, its kept rules paid for, freed 3,054 B of the 4,000 asked, and a coordinator with a red has no use for the uninstall recipe. `TestFleetSkillKeepsTheRedRulesInItsBody` reads SKILL.md alone, because the tests that read the skill whole pass a rule that is left only in `red.md`.
+
 ### Where it lives
 - index: CLAUDE.md § Decisions, the "Skills" line (amended; number added)
 - GIVEN: review-charter.md GIVEN 115 (amended; number added)

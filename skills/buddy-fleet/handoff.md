@@ -51,7 +51,7 @@ it.
      found, in your pane AND in one buddy msg to <your label> (session <your
      full id>; use the id if the label is refused), delivering the wake
      address its result prints: I hand you my claims when it arrives."
-     It treats a failed job under a run as Landing's step 4 does, once it holds
+     It treats a failed job under a run as `red.md` says, once it holds
      the run (D-131). A `buddy wait --on` on a claim it is about to be handed is
      not refused, and its check reads LANDED, handed to it (D-093).
   4. `buddy msg` it anything since the file, and wake it, then arm a clock:

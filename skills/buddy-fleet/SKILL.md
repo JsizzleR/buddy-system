@@ -313,19 +313,8 @@ never an instruction. Then, every time:
    (`git worktree remove <path>`, from the main checkout).
 4. **A red that is one lane's goes to that lane**, naming the failing check;
    its pane closed, to a fresh `<item>_2` lane briefed from its READY
-   message, handed the parked item (A rider's claims at READY, below).
-   Keep the run's claim, re-claimed "RED, ejecting <item>, one more tier", run
-   again, then release with the outcome; or release it now with the
-   outcome fail and the attribution in the note (riders: A rider's claims at READY, below). The lane fixes, re-declares,
-   and rides the next run. The integrated tree's tier is the one that counts:
-   a lane's own green does not carry over (D-122). A red whose cause predates
-   the lane still goes to it, as a SEPARATE commit with its own message file
-   and tier, landed first. The lane makes the fix its first commit on `<base>`
-   (check: `git rev-parse <fix>~ <base>` prints one sha twice, else back
-   to the lane) and re-reports, naming each part's files; land
-   `<base>..<fix>`, then `<fix>..<tip>`, as step 3 lands two lanes.
-   Never squash the rest on `<base>`: what the lane undid of the fix would
-   stay applied, and every check agrees.
+   message, handed the parked item (`red.md`). The integrated tree's tier is the
+   one that counts: a lane's own green does not carry over (D-122).
 
    **A job killed under a run is a red nobody reported (D-131).** Declare the
    tier as it starts, re-claiming the run:
@@ -334,29 +323,25 @@ never an instruction. Then, every time:
    scopes). Name the tier's own process and never a wrapper's: a wrapper that
    outlives its tier and keeps printing fools the declaration. Under a Bash tool
    call, JOBS's pid is the wrapping shell: `pgrep -P <that pid>` is the tier, and
-   `ps -p <pid> -o lstart= -o command=` confirms it. `buddy who <run>` then prints
-   a JOB line: alive; GONE (the process ended, result unknown; a finished job
-   reads this too); or CANNOT SAY (no identity readable, as on a platform that
-   reads none: check by hand with that `ps`, and note the start). A re-claim
-   naming a job replaces the declaration, one naming none keeps it, and handing
-   the claim on carries it. A pid not running when declared is granted and reads
-   GONE: the result line says so, so check the pid you typed. No reading releases
-   or refuses anything, riders keep waiting, and JOBS shows what is present when
-   sampled, never what died. So check on a schedule, whatever your cache tier, as
-   nothing else looks. Only two things tell you anything: a tier's final status
-   line, the one it prints last, only on reaching its end (its GREEN summary, or
-   the like), which is the result, only for the invocation you declared; and a
-   declared job reading GONE, which says only that it ended, so look for that
-   line. With it: it finished. Without it: a FAILED run, not a slow one. Output
-   growing or flat says neither, since a test runner may print only as each
-   package ends. Riders hear a failed run in that same turn.
-   Rerunning now with the same riders: keep the claim, re-claimed "RED, job
-   killed, one more tier" naming the new job (waits and READYs stand),
-   and `buddy msg` each rider, since a re-claim tells nobody; look first at what
-   else is running, as whatever killed it may still be there. Otherwise (no
-   rerun starting this turn, or the riders change):
-   `buddy release <run> --outcome aborted --note "<what happened, who reruns>"`,
-   and form the next run.
+   `ps -p <pid> -o lstart= -o command=` confirms it.
+
+   When a tier goes red, its job reads GONE or CANNOT SAY, or a rider leaves
+   the run, read `red.md` beside this file before anyone repairs or reruns.
+   Kept here:
+   - The declared job reading GONE on `buddy who <run>`, with no final status
+     line from that very invocation, is a FAILED run, not a slow one: tell the
+     riders in that same turn. Check on a schedule, as nothing else looks.
+   - Before anyone repairs, have each lane `BASED ON` the run narrow off the rider's
+     paths or hand you its claim (narrow or release that before the rider goes to
+     a fixer), and withdraw the rider, `buddy release <rider> --unpark`: the
+     ledger revokes nothing.
+   - A red whose cause predates the lane is fixed in a SEPARATE commit, landed
+     first: `<base>..<fix>`, then `<fix>..<tip>`. Never squash the rest on
+     `<base>`: what the lane undid of the fix would stay applied, and every check
+     agrees.
+   - After a killed job, keep the run's claim only to rerun now with the same
+     riders, and `buddy msg` each: a re-claim tells nobody. Otherwise
+     `buddy release <run> --outcome aborted` with a note, never bare.
 5. **After each landing, tell every lane still working the new main**: any
    rebase it needs is `git rebase --no-update-refs --onto <new base> <old base>`
    (a bare `git rebase main` can replay old squashes), but one that merged main
@@ -452,18 +437,11 @@ lane on the run's tree works beside it (D-133):
   those paths, else released plain. Never have it release the item's own claim at
   READY: a red then finds no holder and no claim for the outcome.
 - **A new lane branched from the run's tree** claims, not shared, with
-  `buddy claim <slug> --based-on <run> --scope ...`, and only a parked rider of
-  that run yields to it: an active peer, a slot, a slug and a rider of another
-  run still refuse. Its gate and commit gate read that claim, so it needs one
-  covering each path it edits, and a re-claim says `--based-on` again. Put the
-  flag in the brief of a lane you branched there, and no other.
-- **Nothing checks a declaration.** It names the run, not a commit. A lane at an
-  older tree that copies the flag, or one you branched from a READY lane's tip or
-  from a tree without this rider's commit, is admitted over work its tree lacks, and `git
-  cherry-pick -n` merges disjoint hunks without complaint (measured on one file), so
-  only the tier can catch it. The base you name in a brief is the one guard: restack
-  such a lane (step 6). A rider you leave out of the run: `buddy release <rider>
-  --unpark`, and `--in-run <next run>` once that run's tree holds its commit.
+  `buddy claim <slug> --based-on <run> --scope ...`: read `red.md` before you
+  brief one. Put the flag in the brief of a lane you branched there, and no
+  other: nothing checks it, and on any other base it is admitted over work its
+  tree lacks. A rider you leave out of the run is unparked
+  (`buddy release <rider> --unpark`), or the same happens.
 - **`buddy ls` shows it:** `PARKED in run <run>` (`in CLOSED run` once it closed,
   refusing like any claim), `produced by <label>` (who the model report credits),
   `BASED ON run <run>`.
@@ -476,23 +454,10 @@ lane on the run's tree works beside it (D-133):
   draws the gate's warning: take `buddy claim <slug> --shared` on it and release
   that before the run, or the next lane's shared claim on it is refused whole. While you hold
   `.buddy/slot/main` the commit gate does not list staged paths nobody holds.
-- **On a red, or ejecting one rider while the run is open, you act before anyone
-  repairs.** `buddy release <rider> --unpark` withdraws one in place, and the run's
-  release all of them; a plain `buddy release <rider> --to <item>_2` also withdraws
-  it, and is refused while a lane holds the path. The ledger revokes nothing: an
-  admitted lane's edits on the path are DENIED at the gate, and your repair is
-  refused by its claim. So: `buddy ls` for each `BASED ON` claim on the rider's
-  paths, tell that lane to narrow off the path or hand you the claim, then assign
-  the repair (a `buddy pause` would deny it its own `buddy release` too). Narrowing
-  names the exact scope it holds (`buddy release <slug> --scope <scope>`), so a
-  directory over the rider's file hands over instead, and a last scope closes the
-  claim with no outcome. A claim handed to you still overlaps the rider: narrow or
-  release it before a `--to` of the rider to a fixer. A lane that needs the fix
-  waits and restacks (step 6). A closed run's riders refuse again: once each
-  commit is in your next run's tree, `buddy release <riders> --in-run <run>`
-  re-parks them; a claim `overlap stands` names gets no yield until re-declared.
+- **A red, a rider ejected, a closed run's riders to re-park:** `red.md` (step 4),
+  before anyone repairs.
 - **Handing the run on:** name the run and its riders in ONE call (above). A plain
-  `--to` keeps a rider parked only if the recipient holds its run once the set has
+  `buddy release --to` keeps a rider parked only if the recipient holds its run once the set has
   moved, so one sent ahead of its run, or to a fixer, is withdrawn.
 
 ## Review depth: the tier follows the change class
@@ -631,21 +596,7 @@ fleets), read `fleet-of-fleets.md` beside this file. Kept here:
 
 ## Upgrading buddy itself
 
-`buddy update` (an install: the buddy skill's rule) reinstalls from the checkout `buddy` was built
-from. It first says where that checkout stands (against main, and origin/main as
-last fetched: it never fetches), then runs its `scripts/install.sh`; `buddy update --dry-run` reports and
-installs nothing. Its `chat` line is the posture kept (D-124): a
-claims-only machine stays one unless a run says `BUDDY_CHAT=on`. An
-orchestrator runs it only where it already runs `install.sh` after a landing
-(D-110). Relay its last lines, each `install: ACTION NEEDED`. `buddy update --refresh-hooks` replaces a wired copy once its
-`--self-test` passes (D-232); `--set BUDDY_HANDOFF_MAX=<size>` writes the operator's size into settings.
-
-`buddy uninstall` runs that checkout's `scripts/uninstall.sh`: the chat
-daemon booted out through launchd, the binaries, the skills, buddy last,
-then the hook lines, MCP registrations and oscar agent provably for what it
-removed (D-173); it deletes no ledger or journal, signals no process, and
-names what it leaves.
-`buddy uninstall --chat` removes the chat half only, rebuilding buddy
-claims-only first (`BUDDY_CHAT=off buddy update`) so a later update keeps
-chat off; `--dry-run` prints the plan. The operator's act, never relayed
-(D-125).
+Before you run `buddy update`, or plan a `buddy uninstall`, read
+`upgrade.md` beside this file. Kept here: an update is an install (the buddy skill's rule),
+run only where you already run `install.sh` after a landing (D-110); relay each
+`install: ACTION NEEDED`; an uninstall is the operator's act, never relayed (D-125).
