@@ -1,7 +1,25 @@
 # After READY: parked again, LANDED, FAIL, ABORTED
 
-Read this when your wait on a run exits, when you commit after parking, or when
-a park is refused or EXPIRES. SKILL.md keeps the READY call itself.
+Read this when your wait on a run exits, when you commit after parking, when
+a park is refused or EXPIRES, or when the harness stops a blocked wait (any
+wait, READY or not). SKILL.md keeps the READY call itself.
+
+**Your block was stopped** (Claude Code may stop an idle session's background
+tasks when memory runs critically low)? A stop is no verdict: what you waited
+for may have happened before the notice reached you.
+
+1. `buddy wait check`. LANDED, MAIL or EXPIRED: handle it as usual. NO WAIT:
+   the wait is already closed; read the verdict in the stopped block's output.
+2. Only on STILL WAITING, declare the same wait again, on what is still open,
+   for the time that line says is left (1m at least), and block on it under
+   run_in_background:
+   `buddy wait --on <run> --ready <the same commit> --until <left> --block`.
+   Repeat its `--note` if it had one, leave `--ready` out if it had none; a
+   mail wait is `--for-mail`. The stopped block's output opens with a
+   `WAITING on` line that has the commit and the note.
+
+Never re-run the command blind: a new declaration REPLACES the wait, and an
+outcome you had not read can go with it.
 
 **Parked and committed more?** Declare again (the block exits 4, replaced); if
 the run's description already says RUNNING, the new commit rides the next run

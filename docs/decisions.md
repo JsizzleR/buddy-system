@@ -6510,6 +6510,19 @@ counters stay 0, a printed verdict closes the row), `TestWaitBlockRefusesATimer`
 (with the plain timer as the control). The poll runs through an `Env.Sleep`
 seam that advances the fixture clock.
 
+*Amended 2026-12-17 (issue #210): a block the harness stops.* Claude Code's
+docs (read 2026-12-16 for the issue; not seen here) say that on macOS and Linux
+it stops a session's background tasks when the system reports critical memory
+pressure and the session has been idle for 30 minutes with no turn or subagent
+running, which is what a parked lane is. The declared wait stays in the ledger.
+The rule, in `skills/buddy/landed.md` with a pointer in the core: a stop is no
+verdict; `buddy wait check` first (on NO WAIT the block had closed the row:
+its output has the verdict); only on STILL WAITING declare the same wait again
+for the time left, never under the 1m floor of `--until`, because a new
+declaration replaces the row and an unread outcome can go with it. No verb, verdict or exit code changes. The
+issue's optional env-check row (`CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP`)
+is not taken here.
+
 ## D-096 — The handoff notice speaks once per 25k step past the size, not on every turn (amends D-055)
 
 2026-10-20. Finding M of the 2026-10-14..20 fleet audit.

@@ -69,6 +69,7 @@ its process GONE, or ended. Choose one:
   ended. The harness's completion notice is your wake. Use it instead of any
   `until buddy ls | grep …` loop. It only reads, so it is not a check: parking
   past about 50 minutes on a 1-hour tier, still arm the /loop for the cache.
+  Stopped, no verdict? `landed.md`.
 - **Ask the holder:** `buddy msg <slug> "<request>"`. Peers answer to their
   claim slugs. A wait does not tell the holder: ask when you declare one
   (`wait --on` prints whom; a blocked wait shows you that only at its end).
