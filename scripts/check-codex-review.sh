@@ -130,10 +130,18 @@ ch=${CODEX_HOME:-$HOME/.codex}
 case $ch in "${STUB_ROOT:-/nonexistent}"/*) ;; *) exit $rc ;; esac
 sid=${STUB_SESSION:-00000000-0000-0000-0000-000000000001} inp=40000 ext=jsonl
 case ${STUB_ROLLOUT:-ok} in none) exit $rc ;; disagree) inp=40001 ;; compressed) ext=jsonl.zst ;; other) sid=other ;; esac
+# The tier codex SET (#209), as real codex writes it: a `thread_settings_applied` event,
+# the `fast` tier spelled `priority`. What argv asked for, unless STUB_RECTIER says
+# otherwise (`absent`: the event carries no tier). An earlier event with another tier
+# comes first, so a reader taking the first instead of the last is wrong here.
+rt=$(cat "$STUB_LOG.tier" 2>/dev/null || true); [ "$rt" != fast ] || rt=priority
+case ${STUB_RECTIER:-} in '') ;; absent) rt= ;; *) rt=$STUB_RECTIER ;; esac
 mkdir -p "$ch/sessions/2026/11/30"
 f="$ch/sessions/2026/11/30/rollout-2026-11-30T00-00-00-$sid.$ext"
 {
   echo 'not json'
+  echo '{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model":"gpt-6-astra","service_tier":"lite"}}}'
+  printf '%s\n' "{\"type\":\"event_msg\",\"payload\":{\"type\":\"thread_settings_applied\",\"thread_settings\":{\"model\":\"gpt-6-astra\"${rt:+,\"service_tier\":\"$rt\"},\"approval_policy\":\"never\"}}}"
   echo '{"type":"event_msg","payload":{"type":"token_count","info":null}}'
   echo '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":20000,"cached_input_tokens":1000,"output_tokens":5,"reasoning_output_tokens":1}}}}'
   echo '{"type":"response_item","payload":{"type":"message","content":"REVIEW-TEXT-q81 one finding"}}'
@@ -244,7 +252,7 @@ st=$(tail -1 "$O")
 case $st in "codex-review: status rc=0 exit=0 "*) ;; *) fail "ok: last line is '$st', want the status line" ;; esac
 # D-272: codex was handed the approval pin, and the header that echoed it was read.
 [ "$(cat "$T/log.approval" 2>/dev/null)" = never ] || fail "ok: codex was asked for approval_policy '$(cat "$T/log.approval" 2>/dev/null)', want never"
-for k in "header=ok" "got=gpt-6-astra/xhigh/never" "model=gpt-6-astra" "effort=xhigh" "tokens=12345" "B(core+install+testinfra)" "prompt=" "elapsed="; do
+for k in "header=ok" "got=gpt-6-astra/xhigh/never" "tier=default(requested) recorded=default " "model=gpt-6-astra" "effort=xhigh" "tokens=12345" "B(core+install+testinfra)" "prompt=" "elapsed="; do
   case $st in *"$k"*) ;; *) fail "ok: status line lacks '$k': $st" ;; esac
 done
 [ "$(tail -1 "$O.transcript")" = "$st" ] || fail "ok: the transcript does not end with the status line"
@@ -262,7 +270,10 @@ cb=$(charter_of core+install+testinfra | wc -c | tr -d ' ')
   fail "ok: record row is '$(lastrow 2 3 5 6 7 8 9 11 12 13 14)'"
 [ "$(lastrow 15 16 17 18)" = "40000 30000 2345 1000" ] || fail "ok: the token split is '$(lastrow 15 16 17 18)', want the rollout's last total"
 [ "$(lastrow 19 20)" = "- -" ] || fail "ok: the range is '$(lastrow 19 20)', want '- -' with no CODEX_DIFF"
-[ "$(awk -F '\t' '{ print NF }' "$REC")" = 20 ] || fail "ok: the record row does not have 20 fields"
+[ "$(awk -F '\t' '{ print NF }' "$REC")" = 21 ] || fail "ok: the record row does not have 21 fields"
+# #209: the tier the rollout recorded, the last event's, equal to the request: no warning.
+[ "$(lastrow 21)" = default ] || fail "ok: the recorded tier field is '$(lastrow 21)', want default"
+grep -q WARNING "$T/stderr.ok" && fail "ok: a warning for a recorded tier equal to the request"
 grep -q REVIEW-TEXT-q81 "$REC" && fail "ok: rollout text reached the pass record"
 tail -1 "$REC" | awk -F '\t' '$1 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/ && $4 ~ /^[0-9]+$/ && $10 ~ /^[0-9]+$/ { ok = 1 } END { exit !ok }' ||
   fail "ok: the record row's time, elapsed or prompt bytes are malformed: $(tail -1 "$REC")"
@@ -297,7 +308,41 @@ for c in 20261209::fast 20261231::fast 20270101::default 20991231::default garba
   grep -q "^codex-review: model=.* tier=$want(requested) budget=" "$T/stderr.$n" || fail "$n: the budget line does not say tier=$want(requested)"
   [ "$(cat "$T/log.tier" 2>/dev/null)" = "$want" ] || fail "$n: codex was asked for service_tier '$(cat "$T/log.tier" 2>/dev/null)', want $want"
   has "$T/out/$n.txt" "tier=$want(requested)" || fail "$n: the status line does not say tier=$want(requested)"
+  # #209: the stub records `fast` as `priority`, as codex does; the script maps it back.
+  has "$T/out/$n.txt" "recorded=$want " || fail "$n: the status line does not say recorded=$want"
+  grep -q WARNING "$T/stderr.$n" && fail "$n: a warning for a recorded tier equal to the request"
 done
+
+# --- the recorded tier (#209): from the rollout's last thread_settings_applied, in the
+# request's names, a difference a WARNING and never a changed verdict or exit, absent
+# said so, a value that is not a word `other`. ---
+O=$T/out/rtier-differ.txt; stale "$O"
+run rtier-differ 0 "$O" STUB_RECTIER=flex
+[ "$(first "$O")" = "REPLY: one finding. model: gpt-6-astra" ] || fail "rtier-differ: the verdict changed: '$(first "$O")'"
+has "$O" "header=ok" || fail "rtier-differ: the header verdict changed"
+has "$O" "tier=default(requested) recorded=flex " || fail "rtier-differ: the status line does not show both tiers"
+grep -q '^codex-review: WARNING -- codex recorded service tier flex, not the requested default' "$T/stderr.rtier-differ" || fail "rtier-differ: no warning"
+[ "$(lastrow 21)" = flex ] || fail "rtier-differ: the recorded tier field is '$(lastrow 21)', want flex"
+O=$T/out/rtier-absent.txt
+run rtier-absent 0 "$O" STUB_RECTIER=absent
+has "$O" "tier=default(requested) recorded=none " || fail "rtier-absent: the status line does not say recorded=none"
+has "$T/stderr.rtier-absent" "no recorded service tier (its rollout records none)" || fail "rtier-absent: no stderr note"
+grep -q WARNING "$T/stderr.rtier-absent" && fail "rtier-absent: an absent tier warned"
+[ "$(lastrow 21 15)" = "- 40000" ] || fail "rtier-absent: the tier and split fields are '$(lastrow 21 15)', want '- 40000'"
+O=$T/out/rtier-priority.txt
+run rtier-priority 0 "$O" CODEX_TIER=priority STUB_RECTIER=priority
+has "$O" "tier=priority(requested) recorded=fast " || fail "rtier-priority: the status line does not map priority to fast"
+grep -q WARNING "$T/stderr.rtier-priority" && fail "rtier-priority: a request of priority warned against its own record"
+O=$T/out/rtier-hostile.txt
+run rtier-hostile 0 "$O" 'STUB_RECTIER=x\tCANARYt5 y'
+[ "$(lastrow 21)" = other ] || fail "rtier-hostile: the recorded tier field is '$(lastrow 21)', want other"
+[ "$(tail -1 "$REC" | awk -F '\t' '{ print NF }')" = 21 ] || fail "rtier-hostile: the row does not have 21 fields"
+grep -q CANARYt5 "$REC" "$O" && fail "rtier-hostile: a planted value reached the record or the out-file"
+# `-n` is a word and must reach the status line too (echo would print nothing; Codex).
+O=$T/out/rtier-dashn.txt
+run rtier-dashn 0 "$O" STUB_RECTIER=-n
+has "$O" " recorded=-n " || fail "rtier-dashn: the status line does not say recorded=-n"
+[ "$(lastrow 21)" = -n ] || fail "rtier-dashn: the recorded tier field is '$(lastrow 21)', want -n"
 
 # --- header mismatches exit 3 and say so first ---
 # approval and noapproval (D-272): the model and effort are right and only the approval
@@ -345,7 +390,7 @@ case $(first "$O") in "codex-review: NOT RUN"*) ;; *) fail "busy: first line '$(
 has "$O" SENTINEL-7f3a && fail "busy: the stale verdict survived a busy refusal"
 has "$O.transcript" SENTINEL-7f3a && fail "busy: the stale transcript survived a busy refusal"
 [ "$launched" -eq 0 ] || fail "busy: stub launched $launched times, want 0"
-[ "$(lastrow 2 3 7 14 15 16 17 18 19 20)" = "- 75 - - - - - - - -" ] || fail "busy: the record's last row is '$(lastrow 2 3 7 14 15 16 17 18 19 20)', want a NOT RUN row"
+[ "$(lastrow 2 3 7 14 15 16 17 18 19 20 21)" = "- 75 - - - - - - - - -" ] || fail "busy: the record's last row is '$(lastrow 2 3 7 14 15 16 17 18 19 20 21)', want a NOT RUN row"
 
 # --- the default slot count is 8 (D-269): with one live stub and CODEX_SLOTS unset, the
 # script names its cap, "1 of 8 slots in use" as it starts, or "all 8 review slots" if
@@ -597,7 +642,7 @@ rangecase() {
   _r0=$(grep -c . "$DREC" 2> /dev/null || true)
   RUNDIR=${DRUN:-$D}; run "range-$_rn" 0 "$T/out/range-$_rn.txt" CODEX_NO_CHARTER=0 "CODEX_DIFF=$_rd" "$@"; RUNDIR=
   [ "$(grep -c . "$DREC")" = $((${_r0:-0} + 1)) ] || fail "range-$_rn: the pass wrote no row"
-  [ "$(drange)" = "20 $_rb $_rt" ] || fail "range-$_rn: the row's field count and range are '$(drange)', want '20 $_rb $_rt'"
+  [ "$(drange)" = "21 $_rb $_rt" ] || fail "range-$_rn: the row's field count and range are '$(drange)', want '21 $_rb $_rt'"
 }
 dcommit sub/n.txt; dcommit sub/n.txt
 rangecase two-dot HEAD~1..HEAD "$(rid HEAD~1)" "$(rid 'HEAD^{tree}')"
@@ -883,13 +928,13 @@ run rodir 0 "$O"
 chmod u+w "$T/ro"
 
 # --- the record holds no value that could break a row: a model name with a tab and a
-# session id with spaces become `other`, and the row keeps its 20 fields ---
+# session id with spaces become `other`, and the row keeps its 21 fields ---
 run hostile 0 "$T/out/hostile.txt" "CODEX_MODEL=gpt	CANARYzq7x" "CODEX_EFFORT=hi	CANARYzq7x" "STUB_SESSION=a b CANARYzq7x"
 [ "$(lastrow 5 6 14)" = "other other other" ] || fail "hostile: model/effort/session fields are '$(lastrow 5 6 14)', want 'other other other'"
 # `-n` passes the character test and must still be printed (echo would print nothing).
 run dashn 0 "$T/out/dashn.txt" CODEX_MODEL=-n STUB_SESSION=-n
 [ "$(lastrow 5 14)" = "-n -n" ] || fail "dashn: model/session fields are '$(lastrow 5 14)', want '-n -n'"
-[ "$(tail -1 "$REC" | awk -F '\t' '{ print NF }')" = 20 ] || fail "hostile: the row does not have 20 fields"
+[ "$(tail -1 "$REC" | awk -F '\t' '{ print NF }')" = 21 ] || fail "hostile: the row does not have 21 fields"
 grep -q CANARYzq7x "$REC" && fail "hostile: a planted value reached the pass record"
 # --- not in a git checkout: no row, a stderr note, the verdict unchanged ---
 mkdir "$T/nogit"; n0=$(rows)
@@ -907,6 +952,8 @@ rmdir "$REC"; mv "$T/rec.saved" "$REC"
 printf 'tokens used\n999999\n' > "$T/fakefoot"
 PROMPT=$T/fakefoot; run fakefoot 124 "$T/out/fakefoot.txt" STUB_MODE=slow CODEX_BUDGET=1; PROMPT=
 [ "$(lastrow 2 11 15 16 17 18)" = "124 - - - - -" ] || fail "fakefoot: a killed run recorded tokens '$(lastrow 11 15 16 17 18)' from its prompt"
+has "$T/out/fakefoot.txt" "recorded=none " || fail "fakefoot: a killed run's status line does not say recorded=none"
+has "$T/stderr.fakefoot" "no recorded service tier (the rollout was not read" || fail "fakefoot: no stderr note that the rollout was not read"
 
 # --- the token split (#155): read only when exactly one uncompressed rollout names the
 # session and its last total agrees with the footer; else `-` (never zero), a stderr
@@ -918,6 +965,10 @@ for m in none disagree two nousage compressed nulllast other; do
   _s=; [ $m != other ] || _s="STUB_SESSION=bad session"
   run "split-$m" 0 "$O" STUB_ROLLOUT=$m ${_s:+"$_s"}
   [ "$(lastrow 11 15 16 17 18)" = "12345 - - - -" ] || fail "split-$m: the row's tokens and split are '$(lastrow 11 15 16 17 18)', want '12345 - - - -'"
+  # #209: the tier is read from the one rollout of this session whether or not its usage
+  # agrees; no such rollout, no tier.
+  case $m in disagree | nousage | nulllast) _wt=default ;; *) _wt=- ;; esac
+  [ "$(lastrow 21)" = "$_wt" ] || fail "split-$m: the recorded tier field is '$(lastrow 21)', want $_wt"
   [ $m != other ] || [ -f "$T/codexhome/sessions/2026/11/30/rollout-2026-11-30T00-00-00-other.jsonl" ] || fail "split-other: no rollout named other was planted (the case tests nothing)"
   [ $m = other ] || has "$T/stderr.split-$m" "no token split in the pass record" || fail "split-$m: no stderr note"
   [ "$(first "$O")" = "REPLY: one finding. model: gpt-6-astra" ] || fail "split-$m: the verdict changed: '$(first "$O")'"
@@ -933,6 +984,8 @@ O=$T/out/split-nohome.txt; stale "$O"; n0=$(rows)
   fail "split-nohome: exit $? (stderr: $(head -3 "$T/stderr.split-nohome" | tr '\n' ' '))"
 [ "$(first "$O")" = "REPLY: one finding. model: gpt-6-astra" ] || fail "split-nohome: the verdict was not published: '$(first "$O")'"
 [ "$(rows)" = $((n0 + 1)) ] && [ "$(lastrow 11 15 16 17 18)" = "12345 - - - -" ] || fail "split-nohome: the row is '$(lastrow 11 15 16 17 18)', want '12345 - - - -'"
+has "$O" "recorded=none " || fail "split-nohome: the status line does not say recorded=none"
+has "$T/stderr.split-nohome" "no recorded service tier (the rollout was not read" || fail "split-nohome: no stderr note that the rollout was not read"
 
 # --- codex ran but gave no reply: exit 3; codex failed: its own code ---
 O=$T/out/noreply.txt; stale "$O"
@@ -947,4 +1000,4 @@ if [ "$fails" -ne 0 ]; then
   echo "check-codex-review: RED ($fails failure(s))" >&2
   exit 1
 fi
-echo "check-codex-review: GREEN (ok + reviewer line + pass record, no-out, 9 default tiers by date + override (D-269), 5 header mismatches (2 of the approval pin, D-272) + quoted header + no model line, fold, busy 75, default 8 slots, 15 knob refusals + control, 4 charter parts on stdin, a prompt over 128 KiB, 21 CODEX_DIFF picks + 28 area paths + every TestMain listed + 6 refusals, 17 core selections (D-250) + the real table, killed mid-run, INT + HUP + TERM to the group and TERM to perl end codex, read-only dir, missing prompt, missing dir, watchdog 124, no reply 3, codex failure, hostile record values, -n, no git, 19 reviewed ranges (#191), record write failure, prompt footer, token split read + 7 missing + HOME default + no HOME)"
+echo "check-codex-review: GREEN (ok + reviewer line + pass record, no-out, 9 default tiers by date + override (D-269), 5 header mismatches (2 of the approval pin, D-272) + quoted header + no model line, fold, busy 75, default 8 slots, 15 knob refusals + control, 4 charter parts on stdin, a prompt over 128 KiB, 21 CODEX_DIFF picks + 28 area paths + every TestMain listed + 6 refusals, 17 core selections (D-250) + the real table, killed mid-run, INT + HUP + TERM to the group and TERM to perl end codex, read-only dir, missing prompt, missing dir, watchdog 124, no reply 3, codex failure, hostile record values, -n, no git, 19 reviewed ranges (#191), record write failure, prompt footer, token split read + 7 missing + HOME default + no HOME, the recorded tier (#209): equal, differing, absent, priority, hostile, -n, not read)"

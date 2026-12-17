@@ -70,9 +70,14 @@
 #     codex rejects any command that asks for escalation, so "a constrained reviewer
 #     cannot build or test" is enforced, not hoped. The cost: a pass that needs an
 #     outside source has it inlined in the prompt. The service TIER is
-#     REQUESTED, not pinned: it is passed, but no run header and no rollout records it (0
-#     of 7,497 `turn_context` lines, Codex report "stop doing" 4), so nothing can verify
-#     it. The status line says `tier=<tier>(requested)`.
+#     REQUESTED, not pinned: it is passed, and no run header and no `turn_context` line
+#     records it (0 of 7,497, Codex report "stop doing" 4). The rollout's
+#     `thread_settings_applied` event does: `thread_settings.service_tier`, `fast` written
+#     `priority` (#209, D-269's note). The status line says `tier=<tier>(requested)
+#     recorded=<tier|none>`, the record keeps it, and a difference is a stderr WARNING,
+#     never a changed verdict. It is still "requested": that field is the saved
+#     preference, which codex then filters against what the model and the account support
+#     (`get_service_tier`), so it proves neither the tier sent nor how the server ran it.
 #  4. ASCII-FOLDED prompt. macOS pgrep/pkill abort with "illegal byte sequence" on a
 #     UTF-8 pattern, so a prompt containing an em dash cannot be killed by `pkill -f` —
 #     you believe you cleaned up and you did not. Since D-196 the prompt is not in
@@ -137,8 +142,9 @@ EFFORT=${CODEX_EFFORT:-xhigh}
 # TIER is passed EXPLICITLY rather than inherited from ~/.codex/config.toml, because an
 # inherited setting is invisible here — the run header echoes model and effort but NOT
 # the tier, so a config edit elsewhere would silently change what the gate runs on with
-# nothing to notice it by. Passing it is a REQUEST, not a verified pin: for the same
-# reason (no header or rollout records it) nothing can confirm codex honoured it (3).
+# nothing to notice it by. Passing it is a REQUEST, not a verified pin: the rollout
+# records the tier codex SET (3, #209), not the one it sent or the server ran, so the
+# status line prints that beside the request and warns, never fails, when they differ.
 #
 # FAST until the end of 2026, DEFAULT from 2027-01-01. The operator's call of 2026-09-07
 # was default, not fast: the fast tier buys latency, which a foreground, budgeted,
@@ -226,18 +232,21 @@ knob CODEX_WAIT "$WAIT" 0 3600
 #   base (the commit CODEX_DIFF's diff starts from) and tree (its tip's tree id), the
 #   ids as git resolved them before codex ran, `-` each when CODEX_DIFF is unset, does
 #   not resolve to one base and tip, or names a dirty working tree (under CODEX_DIFF,
-#   below). A 14-field row is an older one: its split is missing, never zero; an
-#   18-field row's range is missing too. A busy row's range is `-`: it reviewed nothing.
+#   below), then (#209) the service tier the rollout recorded, in the request's names
+#   (`priority` written `fast`), `-` when not read or not recorded. A 14-field row is an
+#   older one: its split is missing, never zero; an 18-field row's range is missing too,
+#   a 20-field row's recorded tier too. A busy row's range and tier are `-`: it reviewed
+#   nothing.
 # NEVER review text: every field is a number, a fixed word, or a value held to
 # [A-Za-z0-9._+-]{1,64} (anything else is `other`), so no field carries a tab or a
 # newline. A row that cannot be written is a stderr note, never a changed verdict.
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # printf, not echo: `echo -n` prints nothing, and `-n` passes the character test.
 word() { case $1 in ''|*[!A-Za-z0-9._+-]*) printf 'other\n' ;; *) if [ ${#1} -le 64 ]; then printf '%s\n' "$1"; else printf 'other\n'; fi ;; esac; }
-record() { # <rc> <exit> <elapsed> <header> <charter> <charter_bytes> <prompt_bytes> <tokens> <commands> <reads> <session> <input> <cached> <output> <reasoning> <base> <tree>
+record() { # <rc> <exit> <elapsed> <header> <charter> <charter_bytes> <prompt_bytes> <tokens> <commands> <reads> <session> <input> <cached> <output> <reasoning> <base> <tree> <recorded_tier>
   _c=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { echo "codex-review: no pass record (not in a git checkout)" >&2; return 0; }
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$START" "$1" "$2" "$3" "$(word "$MODEL")" "$(word "$EFFORT")" \
-    "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "$(word "${11}")" "${12}" "${13}" "${14}" "${15}" "$(word "${16}")" "$(word "${17}")" >> "$_c/codex-passes.tsv" 2>/dev/null ||
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$START" "$1" "$2" "$3" "$(word "$MODEL")" "$(word "$EFFORT")" \
+    "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "$(word "${11}")" "${12}" "${13}" "${14}" "${15}" "$(word "${16}")" "$(word "${17}")" "$(word "${18}")" >> "$_c/codex-passes.tsv" 2>/dev/null ||
     echo "codex-review: the pass record could not be written to $_c/codex-passes.tsv (the verdict stands)" >&2
 }
 
@@ -485,7 +494,7 @@ if [ "$n" -ge "$SLOTS" ]; then
   # Its own exit code and its own word: a busy pool is "come back later", not a
   # refusal of the request, and the out-file must say nothing was reviewed.
   [ -z "$OUT" ] || echo "codex-review: NOT RUN -- all $SLOTS review slots were busy ($n live); nothing was reviewed. Rerun (CODEX_WAIT=60) to the same out-file." > "$OUT"
-  record - 75 - - - - - - - - - - - - - - -
+  record - 75 - - - - - - - - - - - - - - - -
   exit 75
 fi
 [ "$n" -eq 0 ] || echo "codex-review: $n of $SLOTS slots in use; starting in the free one." >&2
@@ -698,7 +707,6 @@ tokens=
 # status line carries both: rc is codex's, exit is this script's.
 xrc=$rc
 if [ "$rc" -eq 0 ] && { [ "$header" != ok ] || [ ! -s "$TMP/reply" ]; }; then xrc=3; fi
-STATUS="codex-review: status rc=$rc exit=$xrc elapsed=$((T1 - T0))s model=$MODEL effort=$EFFORT header=$header got=${got_model:-none}/${got_effort:-none}/${got_approval:-none} tier=$TIER(requested) $CHARTER_NOTE prompt=$(wc -c < "$TMP/prompt" | tr -d ' ')B tokens=${tokens:-none}"
 
 # The record's counts. A command is the line after an `exec` line; one naming the
 # three files AGENTS.md's read line names is a charter re-read (A1). Counted over the
@@ -727,25 +735,34 @@ case $CHARTER_NOTE in charter=off) cpart=off cbytes=0 ;; *) cpart=$PARTS cbytes=
 # rollout codex has since compressed (`.jsonl.zst`, days later) is never this pass's.
 # A session id word() would rewrite (to `other`) is not looked up: `other` would name
 # some other pass's rollout (Codex code pass). python3 -I: already required (the fold,
-# 4), and stdlib JSON; nothing from the rollout leaves it but four bounded integers.
-split='- - - -'
+# 4), and stdlib JSON; nothing from the rollout leaves it but four bounded integers and
+# the recorded tier, a word (#209).
+split='- - - -' rtier=- _tread=0
 # ${HOME:+}: under set -u an unset HOME would end the script here, after the run and
 # before its verdict is written.
 _chome=${CODEX_HOME:-${HOME:+$HOME/.codex}}
 if [ -n "$tokens" ] && [ -n "$session" ] && [ "$(word "$session")" = "$session" ] && [ -n "$_chome" ]; then
-  split=$(python3 -I -B -c '
-import glob, json, os, sys
+  _tread=1
+  _rs=$(python3 -I -B -c '
+import glob, json, os, re, sys
 d, sid, foot = sys.argv[1], sys.argv[2], int(sys.argv[3])
+miss = ["-"] * 4
+tier, twhy = "-", ""
 def done(v, why=""):
     if why:
         sys.stderr.write("codex-review: no token split in the pass record (%s)\n" % why)
-    print(" ".join(v))
+    if twhy:
+        sys.stderr.write("codex-review: no recorded service tier (%s)\n" % twhy)
+    print(" ".join(v + [tier]))
     sys.exit(0)
-miss = ["-"] * 4
 ps = glob.glob(os.path.join(glob.escape(d), "*", "*", "*", "rollout-*-" + glob.escape(sid) + ".jsonl"))
 if len(ps) != 1:
-    done(miss, "%d rollouts name this session" % len(ps))
+    twhy = "%d rollouts name this session" % len(ps)
+    done(miss, twhy)
 u = None
+# The tier codex SET (#209): the last thread_settings_applied event, replacing any
+# earlier one as token_count does, so a later one with no tier leaves none.
+st = None
 try:
     with open(ps[0], encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -760,8 +777,19 @@ try:
                 i = p.get("info")
                 t = i.get("total_token_usage") if isinstance(i, dict) else None
                 u = t if isinstance(t, dict) else None
+            elif isinstance(p, dict) and p.get("type") == "thread_settings_applied":
+                s = p.get("thread_settings")
+                st = s.get("service_tier") if isinstance(s, dict) else None
 except OSError:
-    done(miss, "its rollout cannot be read")
+    twhy = "its rollout cannot be read"
+    done(miss, twhy)
+# A word, as word() holds the row to: anything else is `other`, never text.
+if st is None:
+    twhy = "its rollout records none"
+elif isinstance(st, str) and re.fullmatch(r"[A-Za-z0-9._+-]{1,64}", st, re.ASCII):
+    tier = st
+else:
+    tier = "other"
 keys = ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")
 if u is None or not all(type(u.get(k)) is int and 0 <= u[k] < 10 ** 12 for k in keys):
     done(miss, "its rollout has no token usage")
@@ -769,11 +797,26 @@ v = [u[k] for k in keys]
 if v[1] > v[0] or v[0] - v[1] + v[2] != foot:
     done(miss, "its rollout usage disagrees with the tokens-used footer")
 done([str(x) for x in v])
-' "$_chome/sessions" "$session" "$tokens") || split='- - - -'
-  # Four fields, each digits or `-`, or the row would shift: python missing or broken.
-  printf '%s\n' "$split" | awk '{ n++ } NF != 4 { bad = 1 } { for (i = 1; i <= NF; i++) if ($i !~ /^([0-9]+|-)$/) bad = 1 } END { exit !(n == 1 && !bad) }' || split='- - - -'
+' "$_chome/sessions" "$session" "$tokens") || _rs=
+  # Four fields, each digits or `-`, then the tier, a word, or the row would shift:
+  # python missing or broken.
+  if printf '%s\n' "$_rs" | awk '{ n++ } NF != 5 { bad = 1 } { for (i = 1; i <= 4; i++) if ($i !~ /^([0-9]+|-)$/) bad = 1 } $5 !~ /^[A-Za-z0-9._+-]+$/ || length($5) > 64 { bad = 1 } END { exit !(n == 1 && !bad) }'; then
+    split=${_rs% *} rtier=${_rs##* }
+  fi
 fi
-record "$rc" "$xrc" "$((T1 - T0))" "$header" "$cpart" "$cbytes" "$(wc -c < "$TMP/prompt" | tr -d ' ')" "${tokens:--}" ${counts} "${session:--}" ${split} "$PASS_BASE" "$PASS_TREE"
+# Not read at all (no finished pass, no session id, no CODEX_HOME or HOME): said, so a
+# `recorded=none` is never unexplained (Codex code pass). The python says its own misses.
+[ "$_tread" = 1 ] || echo "codex-review: no recorded service tier (the rollout was not read: no finished pass, session id or codex home)" >&2
+# The recorded tier in the request's names: codex writes the `fast` tier `priority`
+# (#209's counts: 437 `priority` rollouts, no `fast`), and a request of `priority`
+# compares as `fast` too. Never a changed verdict: a warning, and the status line.
+case $rtier in priority) rtier=fast ;; esac
+_rq=$TIER; case $_rq in priority) _rq=fast ;; esac
+if [ "$rtier" != - ] && [ "$rtier" != "$_rq" ]; then
+  echo "codex-review: WARNING -- codex recorded service tier $rtier, not the requested $TIER (its saved setting, not proof of what was sent); the verdict stands." >&2
+fi
+STATUS="codex-review: status rc=$rc exit=$xrc elapsed=$((T1 - T0))s model=$MODEL effort=$EFFORT header=$header got=${got_model:-none}/${got_effort:-none}/${got_approval:-none} tier=$TIER(requested) recorded=$(if [ "$rtier" = - ]; then printf none; else printf '%s' "$rtier"; fi) $CHARTER_NOTE prompt=$(wc -c < "$TMP/prompt" | tr -d ' ')B tokens=${tokens:-none}"
+record "$rc" "$xrc" "$((T1 - T0))" "$header" "$cpart" "$cbytes" "$(wc -c < "$TMP/prompt" | tr -d ' ')" "${tokens:--}" ${counts} "${session:--}" ${split} "$PASS_BASE" "$PASS_TREE" "$rtier"
 
 fired=0
 if [ "$rc" -eq 124 ] || [ "$rc" -eq 142 ] || [ "$rc" -eq 14 ]; then

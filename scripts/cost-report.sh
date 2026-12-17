@@ -610,13 +610,16 @@ fi
 # passes no receipt names (dead, rerun, never committed) are counted too. The rows'
 # layout is codex-review.sh's header's. Only aggregates are printed, never a field: a
 # row whose fields are not the shapes that script writes (14 tab-separated fields, 18
-# with the token split, or 20 with the reviewed range, a UTC time, numbers where numbers
-# go, a range field an object id, `-` or the writer's `other`) counts as malformed and is otherwise skipped,
+# with the token split, 20 with the reviewed range, or 21 with the recorded tier, a UTC
+# time, numbers where numbers go, a range field an object id, `-` or the writer's
+# `other`, the tier a word) counts as malformed and is otherwise skipped,
 # so a hand-edited or torn row cannot put text on a line here (invariant 9). The split
 # (#155) is summed over the ran passes that carry all four numbers; an older 14-field
 # row or a `-` split is counted as missing, never as zero, so `of` says how many passes
 # the sums rest on. The range (#191) is only counted: how many ran passes name the tree
 # they reviewed, the share a receipt could be tied to; an id itself is never printed.
+# The recorded tier (#209) is counted by name, `fast` and `default` (the two the script
+# requests) and every other word as `else`, so no field's text is printed.
 echo
 rec=${common:+$common/codex-passes.tsv}
 if [ -z "$rec" ]; then
@@ -630,11 +633,12 @@ else
 		function opt(v) { return v == "-" || num(v) }
 		function oid(v) { return v ~ /^[0-9a-f]+$/ && (length(v) == 40 || length(v) == 64) }
 		function rng(v) { return v == "-" || v == "other" || oid(v) }
+		function wrd(v) { return v ~ /^[A-Za-z0-9._+-]+$/ && length(v) <= 64 }
 		function pct(a, n, p) { return n ? a[int((n * p + 99) / 100)] : 0 }
 		function isort(a, n,   i, j, t) { for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j > 0 && a[j] > t; j--) a[j + 1] = a[j]; a[j + 1] = t } }
 		{
-			if ((NF != 14 && NF != 18 && NF != 20) || (NF >= 18 && (!opt($15) || !opt($16) || !opt($17) || !opt($18))) ||
-			    (NF == 20 && (!rng($19) || !rng($20))) || $1 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ ||
+			if ((NF != 14 && NF != 18 && NF != 20 && NF != 21) || (NF >= 18 && (!opt($15) || !opt($16) || !opt($17) || !opt($18))) ||
+			    (NF >= 20 && (!rng($19) || !rng($20))) || (NF == 21 && !wrd($21)) || $1 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ ||
 			    !opt($2) || !num($3) || !opt($4) || !opt($9) || !opt($10) || !opt($11) || !opt($12) || !opt($13) ||
 			    ($7 != "ok" && $7 != "MISMATCH" && $7 != "-") || $5 == "" || $6 == "" || $8 == "" || $14 == "" ||
 			    ($2 != "-" && !num($4))) { bad++; next }
@@ -649,7 +653,8 @@ else
 			if (num($11)) { tk[++nt] = $11 + 0; ts += $11 }
 			if (num($12)) { cm[++nc] = $12 + 0 }
 			if (num($13) && $13 > 0) { rp++; rs += $13 }
-			if (NF == 20 && oid($20)) tr++
+			if (NF >= 20 && oid($20)) tr++
+			if (NF == 21 && $21 != "-") { rt++; if ($21 == "fast") rf++; else if ($21 == "default") rd++; else re++ }
 			if (NF >= 18 && num($15) && num($16) && num($17) && num($18)) { sp++; si += $15; sc += $16; so += $17; sr += $18; fr[++nf] = $15 - $16 }
 		}
 		END {
@@ -660,5 +665,6 @@ else
 			printf "token_split passes=%d of %d  input sum=%.0f  cached sum=%.0f (%s of input)  fresh_input sum=%.0f p50=%d  output sum=%.0f  reasoning sum=%.0f\n",
 				sp, ne, si, sc, (si > 0 ? sprintf("%.1f%%", 100 * sc / si) : "-"), si - sc, pct(fr, nf, 50), so, sr
 			printf "reviewed_tree passes=%d of %d\n", tr, ne
+			printf "recorded_tier passes=%d of %d  fast=%d default=%d else=%d\n", rt, ne, rf, rd, re
 		}' "$rec"
 fi
