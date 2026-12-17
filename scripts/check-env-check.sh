@@ -539,6 +539,8 @@ $out"
 # hooks table beside no hooks.json are CANNOT-ASSESS; config.toml's
 # `[hooks.state]` (trust state) alone is not a hooks table. Each run is held to
 # the same no-write rule, Codex's directory included.
+# row <name> — that row's line of the last run, with its fix line.
+row() { printf '%s\n' "$out" | awk -v n="$1" '$2 == n { p = 1; print; next } p && /^ *fix: / { print } { p = 0 }'; }
 CX="$HOMEFX/.codex"; mkdir -p "$CX"
 SC_X="$WORK/sc-x"; cp -R "$SC_A" "$SC_X"
 codex_row() { printf '%s\n' "$1" | grep 'codex-gate'; }
@@ -560,15 +562,63 @@ codex_row "$out" | grep -q '^\[CANNOT-ASSESS\] *codex-gate *no .*hooks.json; .*c
 	fail "QA-8: a quoted hooks table key must still be CANNOT-ASSESS (Codex code pass):
 $out"
 printf '[hooks.state]\n' > "$CX/config.toml"
-printf '{"hooks":{}}\n' > "$CX/hooks.json"
+# A gate diagnose lists clean is read again for onFailure (#208), through
+# gate-hook.py's decode and gate_hooks: diagnose is stubbed here, so the
+# file's gate hooks are what decide. cxhooks <hook object>... writes them as
+# one PreToolUse entry. With the key on every gate hook: PASS, the positive
+# control for the WARN and CANNOT-ASSESS arms below.
+cxhooks() { python3 -I -c 'import json, sys
+print(json.dumps({"hooks": {"PreToolUse": [{"matcher": "^(apply_patch|Bash)$", "hooks": [json.loads(a) for a in sys.argv[1:]]}]}}))' "$@" > "$CX/hooks.json"; }
+CXG='{"type": "command", "command": "{ BUDDY_HARNESS=codex /abs/buddy gate; } 2>/dev/null || { echo \"refusing\" >&2; exit 2; }"'
+CXB=$CXG', "onFailure": "block"}'
+cxhooks "$CXB" '{"type": "command", "command": "/usr/bin/true"}' '{"type": "prompt", "command": "/abs/buddy gate"}'
 printf '%s\n' '{"schema":"x","codex_hooks":{"verdict":"marked","commands":[{"event":"PreToolUse","verb":"gate","marker":"codex"}]}}' > "$SC_X/buddy_out"
 run "$BIN_A" "$SC_X" --checkout "$CO"
-codex_row "$out" | grep -q '^\[PASS\] *codex-gate *gate wired fail-closed in .*/hooks.json' || fail "QA-8: a clean gate must PASS:
+codex_row "$out" | grep -q '^\[PASS\] *codex-gate *gate wired fail-closed in .*/hooks.json, each of its 1 gate hook(s) with "onFailure": "block" (the file only' || fail "QA-8: a clean gate with onFailure must PASS (a hook that runs no gate, or is no command hook, needs no key):
 $out"
 grep -q "^buddy diagnose --codex-hooks $CX/hooks.json\$" "$LOG" || fail "QA-8: the PASS did not come from buddy diagnose --codex-hooks: $(cat "$LOG")"
 # diagnose runs from /, so it judges no repository and reads no ledger.
 [ "$(cat "$SC_X/buddy_cwd")" = / ] || fail "QA-8: diagnose ran from $(cat "$SC_X/buddy_cwd"), not /"
 [ "$rc" -eq 0 ] && [ -z "$(shape "$out")" ] || fail "QA-8: a PASS row (rc=$rc) shape:$(shape "$out")"
+# Without the key: WARN, counted N of M as gate-onfailure counts Claude
+# Code's, and the fix names the re-trust the edit costs. A value other than
+# "block" is no key.
+cxhooks "$CXG}"
+run "$BIN_A" "$SC_X" --checkout "$CO"
+r=$(row codex-gate)
+printf '%s\n' "$r" | grep -q '^\[WARN\] *codex-gate *1 of 1 PreToolUse gate hook(s) in .*/hooks.json lack "onFailure": "block": on Codex 0.173.0 or later a gate that times out or whose shell cannot start lets the patch through (read in Codex.s source, not measured here)$' || fail "QA-8: a gate without onFailure must WARN, counted:
+$out"
+printf '%s\n' "$r" | grep -q 'fix: add "onFailure": "block" to each such hook object by hand, as docs/USAGE.md "Opt-in wiring" shows; the edit changes the hook.s trust hash, so Codex skips the gate until you trust it again in /hooks (no sudo; reversible: remove the key)$' || fail "QA-8: the onFailure fix line:
+$r"
+[ "$rc" -eq 0 ] && [ -z "$(shape "$out")" ] || fail "QA-8: an onFailure WARN (rc=$rc) shape:$(shape "$out")"
+cxhooks "$CXB" "$CXG"', "onFailure": "continue"}'
+run "$BIN_A" "$SC_X" --checkout "$CO"
+row codex-gate | grep -q '^\[WARN\] *codex-gate *1 of 2 PreToolUse gate hook(s) in .*/hooks.json lack' || fail "QA-8: one of two gate hooks without block is 1 of 2:
+$(row codex-gate)"
+# Unread is CANNOT-ASSESS, never PASS: no gate hook gate-hook.py's reading
+# finds (diagnose's is stubbed clean), a decode refusal, no python3, no
+# gate-hook.py beside the row.
+printf '{"hooks":{}}\n' > "$CX/hooks.json"
+run "$BIN_A" "$SC_X" --checkout "$CO"
+r=$(row codex-gate)
+printf '%s\n' "$r" | grep -q '^\[CANNOT-ASSESS\] *codex-gate *the gate in .*/hooks.json is wired fail-closed, but whether its hooks carry "onFailure": "block" is unknown: scripts/gate-hook.py.s reading finds no gate hook in it$' || fail "QA-8: no gate hook found must be CANNOT-ASSESS:
+$out"
+printf '%s\n' "$r" | grep -q 'fix: read each gate hook.s "onFailure" in Codex.s hooks.json by hand, as the user$' || fail "QA-8: the unread onFailure fix line:
+$r"
+printf '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/abs/buddy gate","onFailure":"block","timeout":NaN}]}]}}\n' > "$CX/hooks.json"
+run "$BIN_A" "$SC_X" --checkout "$CO"
+row codex-gate | grep -q '^\[CANNOT-ASSESS\] *codex-gate *the gate in .* is unknown: it holds a non-JSON constant NaN$' || fail "QA-8: a decode refusal must be CANNOT-ASSESS:
+$out"
+cxhooks "$CXB"
+BIN_XNP="$WORK/bin-xnp"; mkbin "$BIN_XNP" $(printf '%s\n' $ALL | grep -vx python3)
+run "$BIN_XNP" "$SC_X" --checkout "$CO"
+row codex-gate | grep -q '^\[CANNOT-ASSESS\] *codex-gate *the gate in .* is unknown: no python3 to read it with$' || fail "QA-8: no python3 must be CANNOT-ASSESS:
+$out"
+NOGH="$WORK/nogh/scripts"; mkdir -p "$NOGH"
+cp "$ROOT/scripts/env-check.sh" "$ROOT/scripts/codex-gate-row.sh" "$ROOT/scripts/measured-versions.tsv" "$NOGH/"
+FX_SCRIPT="$NOGH/env-check.sh"; run "$BIN_A" "$SC_X" --checkout "$CO"; unset FX_SCRIPT
+row codex-gate | grep -q '^\[CANNOT-ASSESS\] *codex-gate *the gate in .* is unknown: no scripts/gate-hook.py to read it with$' || fail "QA-8: no gate-hook.py must be CANNOT-ASSESS:
+$out"
 printf '%s\n' '{"codex_hooks":{"verdict":"marked","commands":[{"event":"PreToolUse","verb":"gate","marker":"codex","finding":"the gate is not wrapped fail-closed"}]}}' > "$SC_X/buddy_out"
 run "$BIN_A" "$SC_X" --checkout "$CO"
 codex_row "$out" | grep -q '^\[WARN\] *codex-gate *NOT WIRED: the gate in .* draws findings' || fail "QA-8: a gate with findings must be WARN:
@@ -596,8 +646,6 @@ $out"
 rm -rf "$CX"
 
 # QA-9 (D-188, D-187, D-190, D-186): the settings and skill-copy rows, arm by arm.
-# row <name> — that row's line of the last run, with its fix line.
-row() { printf '%s\n' "$out" | awk -v n="$1" '$2 == n { p = 1; print; next } p && /^ *fix: / { print } { p = 0 }'; }
 # set9 <json> — the fixture's user settings for the next run.
 set9() { printf '%s\n' "$1" > "$SET"; }
 
@@ -1351,4 +1399,4 @@ printf 'x=$(python3 - <<%sPY%s\n' "'" "'" > "$WORK/heredoc-ctl"
 [ -n "$(heredoc "$WORK/heredoc-ctl")" ] || fail "QA-9: the heredoc detector missed its planted control"
 [ -z "$(heredoc "$ROOT/scripts/env-check.sh")" ] || fail "QA-9: env-check.sh holds a heredoc (a temporary file under macOS sh): $(heredoc "$ROOT/scripts/env-check.sh")"
 
-echo "check-env-check: GREEN (QA-1 good machine 22 PASS + stubs reached, QA-1b a different buddy on PATH WARN naming both + a link to the installed one PASS, QA-2 indexed subfolder CANNOT-ASSESS + .noindex PASS + CPU WARN, QA-3 bad machine 2 FAIL 19 WARN exit 1 + fix shapes, QA-4 PATH advice + python3 WARN + settings rows CANNOT-ASSESS without it, QA-5 non-macOS CANNOT-ASSESS never PASS, QA-7 failed reads CANNOT-ASSESS + comment/env-only trim not scheduled + go held to the installed toolchain, QA-6 --list runs nothing + --help + refusals, QA-8 the Codex row: none without ~/.codex, NOT WIRED, wired via diagnose, findings, refusal, unreadable, config.toml hooks, QA-9 sandbox WARN with and without the wait-check clause + summaries and code-mode PASS/WARN/CANNOT-ASSESS by env and settings + codex-skill-copy PASS/WARN/CANNOT-ASSESS, through gate-hook.py's decode (NaN, depth) + glob in CODEX_HOME + unset HOME + unresolvable symlink + newline in a path + no heredoc, QA-10 ram-sessions at its 2048 MB boundary over max(12, running) + CANNOT-ASSESS without a RAM size, user-mcp WARN only on a user-scope command, PASS on remote and local scope, CANNOT-ASSESS unread, QA-11 gate-onfailure WARN counted N of M + no gate WARN, gate-matcher against MATCHER (a short one WARN naming the name, *, regex CANNOT-ASSESS, a MATCHER grown in a copy), claude/git/codex newer and older WARN by number never FAIL, no version or no table row CANNOT-ASSESS, a moved table row; every run: no write (names + contents), no mutating call, claude and codex asked --version only, QA-12 login-profile-cd only where Codex is, files read never run, rc 0 and the count line each: a cd in ~/.profile at each start of a command (after && or if or elif, before a redirection, ;then, NAME=, \\cd, chdir, else, while, for d do), in /etc/profile, bash's first dot-file and .bash_login, BASH_ENV, zsh's .zshenv, .zlogin, /etc/zprofile, /etc/zsh/zlogin and ZDOTDIR's, dash's and ksh's .profile, with SHELL absent or unset under dash WARN, no cd, a comment, a quoted or subshell cd, bash's later dot-file, HOME's .zprofile beside ZDOTDIR, a clean BASH_ENV or .zprofile PASS, an unknown shell, an unreadable file, a FIFO, a .zwc, a ZDOTDIR or BASH_ENV set in a scanned file, an expanding or relative BASH_ENV, ksh with no .profile, an unsearchable, relative or empty HOME CANNOT-ASSESS; planted mutation, launch and overwrite controls)"
+echo "check-env-check: GREEN (QA-1 good machine 22 PASS + stubs reached, QA-1b a different buddy on PATH WARN naming both + a link to the installed one PASS, QA-2 indexed subfolder CANNOT-ASSESS + .noindex PASS + CPU WARN, QA-3 bad machine 2 FAIL 19 WARN exit 1 + fix shapes, QA-4 PATH advice + python3 WARN + settings rows CANNOT-ASSESS without it, QA-5 non-macOS CANNOT-ASSESS never PASS, QA-7 failed reads CANNOT-ASSESS + comment/env-only trim not scheduled + go held to the installed toolchain, QA-6 --list runs nothing + --help + refusals, QA-8 the Codex row: none without ~/.codex, NOT WIRED, wired via diagnose with onFailure PASS, without it WARN N of M with the re-trust fix, its onFailure unread CANNOT-ASSESS (no gate hook found, NaN, no python3, no gate-hook.py), findings, refusal, unreadable, config.toml hooks, QA-9 sandbox WARN with and without the wait-check clause + summaries and code-mode PASS/WARN/CANNOT-ASSESS by env and settings + codex-skill-copy PASS/WARN/CANNOT-ASSESS, through gate-hook.py's decode (NaN, depth) + glob in CODEX_HOME + unset HOME + unresolvable symlink + newline in a path + no heredoc, QA-10 ram-sessions at its 2048 MB boundary over max(12, running) + CANNOT-ASSESS without a RAM size, user-mcp WARN only on a user-scope command, PASS on remote and local scope, CANNOT-ASSESS unread, QA-11 gate-onfailure WARN counted N of M + no gate WARN, gate-matcher against MATCHER (a short one WARN naming the name, *, regex CANNOT-ASSESS, a MATCHER grown in a copy), claude/git/codex newer and older WARN by number never FAIL, no version or no table row CANNOT-ASSESS, a moved table row; every run: no write (names + contents), no mutating call, claude and codex asked --version only, QA-12 login-profile-cd only where Codex is, files read never run, rc 0 and the count line each: a cd in ~/.profile at each start of a command (after && or if or elif, before a redirection, ;then, NAME=, \\cd, chdir, else, while, for d do), in /etc/profile, bash's first dot-file and .bash_login, BASH_ENV, zsh's .zshenv, .zlogin, /etc/zprofile, /etc/zsh/zlogin and ZDOTDIR's, dash's and ksh's .profile, with SHELL absent or unset under dash WARN, no cd, a comment, a quoted or subshell cd, bash's later dot-file, HOME's .zprofile beside ZDOTDIR, a clean BASH_ENV or .zprofile PASS, an unknown shell, an unreadable file, a FIFO, a .zwc, a ZDOTDIR or BASH_ENV set in a scanned file, an expanding or relative BASH_ENV, ksh with no .profile, an unsearchable, relative or empty HOME CANNOT-ASSESS; planted mutation, launch and overwrite controls)"

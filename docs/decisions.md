@@ -7729,6 +7729,52 @@ which never reaches the check, and an `env` word that is not a name, a gate
 `codexHookCalls` never recognizes. The bare-line cases failed against the tree
 before the check. The older tables' no-finding controls now wear the wrapper.
 
+### 2026-12-17 note: Codex has `onFailure` since 0.173.0; USAGE's entry sets it, and the codex row reports a gate without it (#208)
+
+"Not done, accepted" above said Codex has no `onFailure`. Read in Codex's source
+on 2026-12-16, not driven: the key is absent at rust-v0.172.0 and present at
+rust-v0.178.0 as `onFailure: continue|block` (openai/codex PR 62831, released in
+0.173.0); its `hooks/src/engine/failure_policy_tests.rs` blocks, under `block`, on
+a timeout, a failed start, a non-zero exit and invalid output. That closes the one
+hole the exit-2 wrapper cannot: a gate that times out, or whose shell never
+starts, let the patch through. The operator's word, in orc-25's pane 2026-12-16
+23:54 local, "push and install approved once landed", over a list naming #208;
+lite, steps 1, 2 and 4.
+
+USAGE "Opt-in wiring": the example entry carries `"onFailure": "block"`, the
+sentence is corrected, and the wrapper stays (older builds; a clearer reason).
+It says that adding the key to a wired gate changes its trust hash, so Codex skips
+the gate until it is trusted again in `/hooks`: the operator's act, never a
+report's.
+
+The codex row (D-135's 2026-11-10 continuation): `buddy diagnose --codex-hooks`
+does not read the key, so a gate it lists clean is read a second time, through
+`scripts/gate-hook.py`'s decode and `gate_hooks` (the reading env-check's
+`gate-onfailure` gives Claude Code's key, D-248), command hooks only, as in
+diagnose. Every gate hook with the key is `wired` (PASS); any without it, or with
+another value, is `wired without onFailure`, env-check's WARN counted `N of M`,
+whose fix names the re-trust the edit costs; unread (no python3, no
+`gate-hook.py`, a decode refusal, or no gate hook that reading finds) is CANNOT
+ASSESS, never wired. Both callers pass `gate-hook.py`; install.sh its
+`BUDDY_PYTHON`. Reported, never refused (D-121); nothing in Codex's directory is
+written or trusted.
+
+**Cut.** The key as a diagnose finding: it would turn the row NOT WIRED and change
+diagnose's JSON, which adapters consume. The wording "read in Codex's source"
+stands in for a measurement.
+
+**Open.** Step 3, a `probe-codex-hooks.py` cell with a stub that sleeps past
+`timeout: 1`, with and without the key: it launches Codex and needs #205's fix
+first, so until then the key's effect is read, not measured. What a Codex build
+before 0.173.0 makes of the key: not read. The issue's optional
+`includeWorkspaceRoots` part: full tier, not taken.
+
+Tests: check-env-check.sh QA-8 (the key on every gate hook PASS, the positive
+control; without it WARN `1 of 1` with its fix; `continue` beside `block` `1 of
+2`; CANNOT-ASSESS for no gate hook found, NaN, no python3 and no `gate-hook.py`);
+check-install.sh QA-18 runs the real buddy and `gate-hook.py` on USAGE's own
+block (wired) and on it without the key.
+
 ## D-108 — The gate refuses gh stack's rewriting subcommands without `.buddy/slot/gh-stack`
 
 2026-10-27. The operator (17:00): a known hazard gets enforcement with the

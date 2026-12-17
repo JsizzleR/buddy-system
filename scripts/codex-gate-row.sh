@@ -22,17 +22,32 @@
 # hooks.json, so a file-less machine with such a table CANNOT ASSESS rather
 # than NOT WIRED.
 #
+# ONFAILURE (#208). Codex reads a hook's `"onFailure": "block"` since 0.173.0
+# (read in its source at rust-v0.178.0, openai/codex PR 62831 and its
+# failure_policy_tests.rs; not driven here): a timeout, a failed start, a
+# non-zero exit or invalid output then blocks. Without it a gate that times
+# out, or whose shell never starts, lets the patch through, the one hole the
+# exit-2 wrapper cannot close. diagnose does not read the key, so a gate it
+# lists clean is read a second time, through scripts/gate-hook.py's decode
+# and gate_hooks (the reading env-check's gate-onfailure gives Claude Code's
+# key), and a gate hook without it is `wired without onFailure`: reported,
+# never refused (D-121). Unread (no python3, no gate-hook.py, a decode
+# refusal, or no gate hook that reading finds) is CANNOT ASSESS, never wired.
+# Adding the key changes the hook's trust hash, so Codex skips it until it is
+# trusted again in /hooks: the fix is the operator's, and says so.
+#
 # WHAT IT NEVER DOES. Write, edit, trust or wire anything (D-135's shape:
 # report only; `install.sh --wire-hooks` is Claude Code's settings only). It
 # says nothing about trust or what Codex loaded: an edited line is skipped
 # until it is trusted again in Codex's /hooks, and only a real Codex patch
 # against a peer-held scope shows enforcement.
 #
-# codex_gate_row <buddy binary> — sets cgr_state (wired | NOT WIRED |
-# CANNOT ASSESS) and cgr_detail; returns 1, setting neither, when there is no
-# Codex directory.
+# codex_gate_row <buddy binary> <gate-hook.py> [<python>] — sets cgr_state
+# (wired | wired without onFailure | NOT WIRED | CANNOT ASSESS) and
+# cgr_detail; returns 1, setting neither, when there is no Codex directory.
+# <python> defaults to python3.
 codex_gate_row() {
-	cgr_bin=$1
+	cgr_bin=$1 cgr_gh=${2:-} cgr_py=${3:-python3}
 	cgr_dir=${CODEX_HOME:-$HOME/.codex}
 	cgr_state="" cgr_detail=""
 	[ -d "$cgr_dir" ] || return 1
@@ -86,13 +101,65 @@ codex_gate_row() {
 	fi
 	case $cgr_out in
 	*'{"event":"PreToolUse","verb":"gate","marker":"codex"}'*)
-		cgr_state="wired" cgr_detail="gate wired fail-closed in $cgr_sfile (the file only: trust is Codex's /hooks', enforcement a real patch's)" ;;
+		cgr_onfailure "$cgr_file" ;;
 	*'"event":"PreToolUse","verb":"gate"'*)
 		cgr_state="NOT WIRED" cgr_detail="the gate in $cgr_sfile draws findings (marker, matcher, path, fail-closed wrapper or async): buddy diagnose --codex-hooks $cgr_sfile lists them" ;;
 	*)
 		cgr_state="NOT WIRED" cgr_detail="$cgr_sfile runs no buddy gate on PreToolUse (USAGE \"Opt-in wiring\")" ;;
 	esac
 	return 0
+}
+
+# cgr_onfailure <hooks.json> — the state of a gate diagnose lists clean, by
+# its gate hooks' onFailure (ONFAILURE above). The reader is passed with -c,
+# never a heredoc (macOS sh writes one to a temporary file, and env-check
+# promises no write), so it holds no single quote; it prints its own words,
+# never a value from the file: `ok <gate hooks> <without the key>` or
+# `unread <why>`. Only command hooks count, as in diagnose.
+CGR_ONFAILURE_PY='import importlib.util
+import sys
+
+path, gate_hook = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("gate_hook", gate_hook)
+gh = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gh)
+try:
+    with open(path, encoding="utf-8") as f:
+        s = gh.decode(f.read())
+except gh.NotChecked as e:
+    print("unread it " + e.said)
+    sys.exit(0)
+except (OSError, ValueError, RecursionError) as e:
+    print("unread it is not JSON this check can read (%s)" % type(e).__name__)
+    sys.exit(0)
+found = [h for _, h in gh.gate_hooks(s) if h.get("type") == "command"] if isinstance(s, dict) else []
+print("ok %d %d" % (len(found), sum(1 for h in found if h.get("onFailure") != "block")))
+'
+cgr_onfailure() {
+	cgr_wired="the gate in $cgr_sfile is wired fail-closed, but whether its hooks carry \"onFailure\": \"block\" is unknown"
+	if [ -z "$cgr_gh" ] || [ ! -r "$cgr_gh" ]; then
+		cgr_state="CANNOT ASSESS" cgr_detail="$cgr_wired: no scripts/gate-hook.py to read it with"
+		return 0
+	fi
+	if ! command -v "$cgr_py" >/dev/null 2>&1; then
+		cgr_state="CANNOT ASSESS" cgr_detail="$cgr_wired: no $(cgr_line "$cgr_py") to read it with"
+		return 0
+	fi
+	cgr_of=$("$cgr_py" -I -B -c "$CGR_ONFAILURE_PY" "$1" "$cgr_gh" 2>/dev/null || true)
+	case $cgr_of in
+	"ok 0 "*)
+		cgr_state="CANNOT ASSESS" cgr_detail="$cgr_wired: scripts/gate-hook.py's reading finds no gate hook in it" ;;
+	"ok "*" 0")
+		cgr_of=${cgr_of#ok }
+		cgr_state="wired" cgr_detail="gate wired fail-closed in $cgr_sfile, each of its ${cgr_of% *} gate hook(s) with \"onFailure\": \"block\" (the file only: trust is Codex's /hooks', enforcement a real patch's)" ;;
+	"ok "*)
+		cgr_of=${cgr_of#ok }
+		cgr_state="wired without onFailure" cgr_detail="${cgr_of#* } of ${cgr_of% *} PreToolUse gate hook(s) in $cgr_sfile lack \"onFailure\": \"block\": on Codex 0.173.0 or later a gate that times out or whose shell cannot start lets the patch through (read in Codex's source, not measured here)" ;;
+	unread\ *)
+		cgr_state="CANNOT ASSESS" cgr_detail="$cgr_wired: $(cgr_line "${cgr_of#unread }")" ;;
+	*)
+		cgr_state="CANNOT ASSESS" cgr_detail="$cgr_wired: $(cgr_line "$cgr_py") could not run scripts/gate-hook.py's decode on it" ;;
+	esac
 }
 
 # cgr_line <s> — s on one line: every byte that is not printable ASCII, a

@@ -682,10 +682,11 @@ fi
 # hand-wired hooks.json, and an absent hook is a silent allow, so one line
 # says which, when ${CODEX_HOME:-~/.codex} exists. The reading is
 # scripts/codex-gate-row.sh's (env-check.sh prints the same row from it),
-# over the buddy just installed. Report only: nothing in Codex's directory is
+# over the buddy just installed, its gate hooks' onFailure read with the
+# python step 6a uses (#208). Report only: nothing in Codex's directory is
 # written, trusted or wired, --wire-hooks included (it is Claude Code's).
 . "$ROOT/scripts/codex-gate-row.sh"
-if codex_gate_row "$BIN_DIR/buddy"; then
+if codex_gate_row "$BIN_DIR/buddy" "$ROOT/scripts/gate-hook.py" "${BUDDY_PYTHON:-python3}"; then
 	say "codex: $cgr_state: $cgr_detail"
 fi
 

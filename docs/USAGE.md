@@ -357,7 +357,8 @@ replace `/absolute/path/to/buddy` before installing it in a `hooks.json` layer
       "matcher": "^(apply_patch|Bash)$",
       "hooks": [{
         "type": "command",
-        "command": "{ BUDDY_HARNESS=codex /absolute/path/to/buddy gate; } 2>/dev/null || { echo \"buddy gate failed (status $?); refusing the tool call (the gate fails closed). Operator: rebuild the binary this hook names\" >&2; exit 2; }"
+        "command": "{ BUDDY_HARNESS=codex /absolute/path/to/buddy gate; } 2>/dev/null || { echo \"buddy gate failed (status $?); refusing the tool call (the gate fails closed). Operator: rebuild the binary this hook names\" >&2; exit 2; }",
+        "onFailure": "block"
       }]
     }]
   }
@@ -369,8 +370,14 @@ dies before it decides (a panic, SIGKILL, a corrupt binary) exits 2, which Codex
 reads as a block with stderr as the reason, and the redirect keeps a crash's own
 multi-line text out of that reason. There is no `[ -x ]` guard, because wiring an
 absolute path is the opt-in here, so a binary missing from that path refuses
-too. Codex has no `onFailure`: a hook that times out or fails to start is a
-failed hook and the call goes ahead.
+too. The wrapper cannot block a gate that times out or whose shell never
+starts: that is a failed hook, and the call goes ahead. `"onFailure": "block"`
+closes it on Codex 0.173.0 and later (a timeout, a failed start, a non-zero
+exit or invalid output then blocks; read in Codex's source at 0.178.0, not measured
+here, nor what an older build makes of the key). Keep the wrapper too: it
+covers older builds, and its reason is clearer. Adding the key to a wired gate
+changes its trust hash, so Codex skips the gate until it is trusted again in
+`/hooks`; the codex row below WARNs on a gate without it.
 
 The explicit `BUDDY_HARNESS=codex` marker identifies a Codex hook even if the
 hook process lacks the shell's native thread variable. It does not grant
@@ -389,9 +396,11 @@ trusted again. Configuration, trust and observed enforcement are
 separate facts. The repository installer does not change Codex permissions or
 hook trust. Where `${CODEX_HOME:-~/.codex}` exists, `install.sh`'s report and
 `scripts/env-check.sh` each print one Codex row from that diagnosis of its
-`hooks.json`: wired, NOT WIRED (no file, no gate, or a gate with findings) or
-CANNOT ASSESS (unreadable, refused, or no file beside a hooks table in
-`config.toml`, which is scanned, not parsed); neither writes there. After opting in, run an actual Codex patch against a peer-held
+`hooks.json`: wired, wired without onFailure (a gate hook lacks the key, read
+through `scripts/gate-hook.py`), NOT WIRED (no file, no gate, or a gate with
+findings) or CANNOT ASSESS (unreadable, refused, the key unread, or no file
+beside a hooks table in `config.toml`, which is scanned, not parsed); neither
+writes there. After opting in, run an actual Codex patch against a peer-held
 scope and a non-conflicting control, and confirm the former wrote nothing.
 A direct `buddy gate` fixture is not proof the installed harness invoked it.
 

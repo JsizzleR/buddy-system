@@ -148,8 +148,8 @@ $out"
 # findings. Unreadable: CANNOT ASSESS. Then install.sh prints the wired row,
 # and the Codex directory is left byte-identical.
 CXR="$WORK/codex-row"
-CGR_SH="$(pwd)/scripts/codex-gate-row.sh"
-cgr() { (CODEX_HOME=$1; . "$CGR_SH"; if codex_gate_row "${2:-$WORK/bin/buddy}"; then printf '%s|%s\n' "$cgr_state" "$cgr_detail"; else echo none; fi); }
+CGR_SH="$(pwd)/scripts/codex-gate-row.sh" CGR_GH="$(pwd)/scripts/gate-hook.py"
+cgr() { (CODEX_HOME=$1; . "$CGR_SH"; if codex_gate_row "${2:-$WORK/bin/buddy}" "$CGR_GH"; then printf '%s|%s\n' "$cgr_state" "$cgr_detail"; else echo none; fi); }
 [ "$(cgr "$CXR")" = none ] || fail "QA-18: no Codex directory must be no row: $(cgr "$CXR")"
 mkdir -p "$CXR"
 case $(cgr "$CXR") in "NOT WIRED|no $CXR/hooks.json:"*) ;; *) fail "QA-18: no hooks.json must be NOT WIRED: $(cgr "$CXR")" ;; esac
@@ -179,6 +179,21 @@ $out"
 	fail "QA-18: install.sh must print one wired Codex row:
 $out"
 [ "$before" = "$(cksum < "$CXR/hooks.json")" ] && [ "$(ls -A "$CXR")" = hooks.json ] || fail "QA-18: install.sh wrote into the Codex directory"
+# USAGE's block without its onFailure key (#208): diagnose still lists it
+# clean, and gate-hook.py's reading names the missing key, through install.sh
+# too (the python it passes).
+python3 -I -c 'import json, sys
+layer = json.load(open(sys.argv[1], encoding="utf-8"))
+for group in layer["hooks"]["PreToolUse"]:
+    for h in group["hooks"]:
+        assert h.pop("onFailure") == "block"
+open(sys.argv[1], "w", encoding="utf-8").write(json.dumps(layer))' "$CXR/hooks.json" || fail "QA-18: USAGE's block carries no onFailure to remove"
+case $(cgr "$CXR") in "wired without onFailure|1 of 1 PreToolUse gate hook(s) in $CXR/hooks.json lack \"onFailure\": \"block\""*) ;; *) fail "QA-18: USAGE's block without onFailure must read wired without onFailure: $(cgr "$CXR")" ;; esac
+out=$(CODEX_HOME_FX="$CXR" inst 2>&1) || fail "QA-18: install failed:
+$out"
+echo "$out" | grep -q "^install: codex: wired without onFailure: 1 of 1 PreToolUse gate hook(s) in $CXR/hooks.json lack" ||
+	fail "QA-18: install.sh must print the row without onFailure:
+$out"
 python3 -I -c 'import json, shlex, sys
 print(json.dumps({"hooks": {"PreToolUse": [{"matcher": "^(apply_patch|Bash)$", "hooks": [{"type": "command", "command": "BUDDY_HARNESS=codex %s gate" % shlex.quote(sys.argv[1])}]}]}}))' "$WORK/bin/buddy" > "$CXR/hooks.json"
 case $(cgr "$CXR") in "NOT WIRED|the gate in $CXR/hooks.json draws findings"*) ;; *) fail "QA-18: a bare gate must be NOT WIRED with findings: $(cgr "$CXR")" ;; esac

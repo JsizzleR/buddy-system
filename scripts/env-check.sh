@@ -1057,18 +1057,27 @@ fi
 # codex-gate (Codex report B1): one row, only where Codex's directory exists,
 # from scripts/codex-gate-row.sh, the reader install.sh's report shares, so the
 # two cannot drift. It runs `buddy diagnose --codex-hooks` (a read; cwd /, so
-# no repository and no ledger) and writes nothing in Codex's directory.
+# no repository and no ledger) and, for a gate it lists clean, reads the gate
+# hooks' onFailure through gate-hook.py (#208); it writes nothing in Codex's
+# directory. A gate without the key WARNs as gate-onfailure does for Claude
+# Code's, and its fix names the re-trust the edit costs, the operator's act.
 if [ -r "$SCRIPTS/codex-gate-row.sh" ]; then
 	. "$SCRIPTS/codex-gate-row.sh"
-	if codex_gate_row "$(command -v buddy 2>/dev/null || true)"; then
+	if codex_gate_row "$(command -v buddy 2>/dev/null || true)" "$SCRIPTS/gate-hook.py"; then
 		case $cgr_state in
 		wired) verdict PASS codex-gate "$cgr_detail" ;;
 		"NOT WIRED")
 			verdict WARN codex-gate "NOT WIRED: $cgr_detail"
 			fix "wire the gate by hand from docs/USAGE.md \"Opt-in wiring\", then trust it in Codex's /hooks (no sudo; reversible: remove the entry)" ;;
+		"wired without onFailure")
+			verdict WARN codex-gate "$cgr_detail"
+			fix "add \"onFailure\": \"block\" to each such hook object by hand, as docs/USAGE.md \"Opt-in wiring\" shows; the edit changes the hook's trust hash, so Codex skips the gate until you trust it again in /hooks (no sudo; reversible: remove the key)" ;;
 		*)
 			verdict CANNOT-ASSESS codex-gate "$cgr_detail"
-			fix "buddy diagnose --codex-hooks <absolute hooks.json> by hand, as the user" ;;
+			case $cgr_detail in
+			"the gate in "*) fix "read each gate hook's \"onFailure\" in Codex's hooks.json by hand, as the user" ;;
+			*) fix "buddy diagnose --codex-hooks <absolute hooks.json> by hand, as the user" ;;
+			esac ;;
 		esac
 	fi
 elif [ -d "${CODEX_HOME:-$HOME/.codex}" ]; then
