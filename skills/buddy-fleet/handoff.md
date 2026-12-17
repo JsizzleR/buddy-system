@@ -48,7 +48,7 @@ it.
      `buddy claim orc-<project> --desc "HANDOFF: read <file>" --scope <each path you hold>`.
   3. Open the successor the same way, in a herdr tab carrying the same size,
      with the brief "You are the next orchestrator, taking over from <your
-     label>. Read <file>, then buddy inbox. For every running job it lists with a pid,
+     label>. Read <file>, then buddy inbox, then buddy calls --last 20. For every running job it lists with a pid,
      check that its pid is still that job and that you can read its output; one
      gone without its final line failed, whatever the file says. Say what you
      found, in your pane AND in one buddy msg to <your label> (session <your

@@ -1072,6 +1072,27 @@ func TestFleetVerbSetIsBounded(t *testing.T) {
 	if fleetScrub("commit-gate", env) || !fleetScrub("msg", env) || fleetScrub("msg", Env{Getenv: func(string) string { return "" }}) {
 		t.Fatal("fleetScrub: commit-gate never, msg only with BUDDY_FLEET set")
 	}
+	// decide and calls read and write the record claim's and release's riders
+	// feed, so they discover the same ledger: scrubbed with BUDDY_FLEET set (the
+	// Fable cross-check: an inherited GIT_DIR sent decide to another
+	// repository's ledger), never without it, and still no fleet verb, so `buddy
+	// fleet decide` dispatches nothing. msg above is the control.
+	for _, v := range []string{"decide", "calls"} {
+		if !fleetScrub(v, env) || fleetScrub(v, Env{Getenv: func(string) string { return "" }}) {
+			t.Fatalf("fleetScrub: %s only with BUDDY_FLEET set", v)
+		}
+		if fleetVerbs[v] {
+			t.Fatalf("%s must not be a section-6 fleet verb: it refuses a fleet ledger", v)
+		}
+		if _, ok := verbs[v]; !ok {
+			t.Fatalf("fleetScrubAlso names %q, which is no verb", v)
+		}
+	}
+	for v := range fleetScrubAlso {
+		if _, ok := verbs[v]; !ok || fleetVerbs[v] {
+			t.Fatalf("fleetScrubAlso names %q: no verb, or a fleet verb already", v)
+		}
+	}
 }
 
 // Section 6's skips that leave rows behind if broken: in a fleet, idle samples

@@ -148,7 +148,7 @@
 #
 # KNOBS
 #   BUDDY_LEDGER         the ledger (default: <git common dir>/buddy.db of
-#                        the cwd; cost-report.sh's knob), at schema 19 to 21
+#                        the cwd; cost-report.sh's knob), at schema 19 to 22
 #   BUDDY_MODEL_FLOOR    items a cell needs before its rates mean anything
 #                        (default 10, the operator's number, 5.2(b))
 #   CLAUDE_PROJECTS_DIR  where transcripts live (default ~/.claude/projects)
@@ -237,8 +237,9 @@ schema=$(echo 'PRAGMA user_version;' | q)
 case "$schema" in
 	# 20 (D-208) adds session_waits.mail_after, which nothing here reads.
 	# 21 (D-270) adds handoff_grants, which nothing here reads.
-	19 | 20 | 21) ;;
-	*) echo "model-report: the ledger is at schema $schema; this report reads schemas 19 to 21 only" >&2; exit 2 ;;
+	# 22 (#216) adds coord_calls and two session_context columns, which nothing here reads.
+	19 | 20 | 21 | 22) ;;
+	*) echo "model-report: the ledger is at schema $schema; this report reads schemas 19 to 22 only" >&2; exit 2 ;;
 esac
 
 # One row per item claim, every field already in its rendered form, plus

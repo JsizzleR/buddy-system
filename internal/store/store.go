@@ -253,7 +253,13 @@ CREATE TABLE IF NOT EXISTS session_context (
 	-- BUDDY_HANDOFF_AT, k at k x 25k past it), -1 for none. Buddy's own
 	-- record of a line it printed, not an observation; reset to -1 by the
 	-- newest sample under the size and by a new incarnation. See HandoffTell.
-	handoff_step    INTEGER NOT NULL DEFAULT -1
+	handoff_step    INTEGER NOT NULL DEFAULT -1,
+	-- Schema 22 (#216, calls.go): the incarnation's PEAK observed prompt and
+	-- its DIPS, samples more than 5% under the one before (a compaction or a
+	-- rewind). Observations like the rest of the row; -1 is not observed, and
+	-- dips stays -1 for an incarnation already running when the columns came.
+	peak_prompt     INTEGER NOT NULL DEFAULT -1,
+	dips            INTEGER NOT NULL DEFAULT -1
 );
 -- A FINISH-UP ALLOWANCE (D-270, #192): the coordinator's recorded word that this
 -- incarnation may hand off at size tokens instead of the BUDDY_HANDOFF_AT its
@@ -424,6 +430,7 @@ CREATE INDEX IF NOT EXISTS session_wait_targets_session ON session_wait_targets(
 // 19 adds session_browser (D-134).
 // 20 adds session_waits.mail_after (D-208), an ALTER arm.
 // 21 adds handoff_grants (D-270).
+// 22 adds coord_calls and session_context.peak_prompt and dips (#216, calls.go).
 // 16 adds session_context.handoff_step (D-096), an ALTER arm.
 // 15 adds captured adapter message identities and receiving endpoint reports.
 // 14 adds claims.outcome, claims.outcome_note and session_waits.ready_sha
@@ -444,7 +451,7 @@ CREATE INDEX IF NOT EXISTS session_wait_targets_session ON session_wait_targets(
 // ledger and cannot add a missing column to an existing one — a column would
 // need an ALTER arm of its own, for a row that is not part of a session's
 // identity and is absent for most of them.
-const schemaVersion = 21
+const schemaVersion = 22
 
 // Store wraps the ledger database. The clock is a seam; tests pin it.
 type Store struct {
@@ -641,6 +648,9 @@ func migrateTx(db *sql.DB, beforeSchema func(tx *sql.Tx, ver int) error) error {
 	if _, err := tx.Exec(schema); err != nil {
 		return fmt.Errorf("migrate ledger: %w", err)
 	}
+	if _, err := tx.Exec(callsSchema); err != nil {
+		return fmt.Errorf("migrate ledger (coord_calls): %w", err)
+	}
 	// The first column ever added to an existing table. CREATE TABLE IF NOT
 	// EXISTS above creates a fresh ledger's sessions table with the column
 	// and does nothing to an old one, so an old ledger needs the ALTER — and
@@ -739,6 +749,12 @@ func migrateTx(db *sql.DB, beforeSchema func(tx *sql.Tx, ver int) error) error {
 	// it in the script above would fail every older ledger before this arm).
 	if ver < 20 {
 		if err := addColumnIfMissing(tx, "session_waits", "mail_after", "INTEGER NOT NULL DEFAULT -1"); err != nil {
+			return err
+		}
+	}
+	// #216. Nothing was observed before this, which is what -1 says.
+	if ver < 22 {
+		if err := addCallColumns(tx); err != nil {
 			return err
 		}
 	}
@@ -2911,8 +2927,8 @@ func (s *Store) RecordContext(sessionID, incarnation string, c ContextSample) er
 			tierMS = c.TierAt.UnixMilli()
 		}
 		_, err = tx.Exec(`INSERT INTO session_context
-			(session_id, incarnation, observed, turn_ms, model, effort, prompt, cache_read, cache_write, output, declared_window, cache_5m, cache_1h, tier_ms)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			(session_id, incarnation, observed, turn_ms, model, effort, prompt, cache_read, cache_write, output, declared_window, cache_5m, cache_1h, tier_ms, peak_prompt, dips)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?7,0)
 			ON CONFLICT(session_id) DO UPDATE SET
 				incarnation=excluded.incarnation, observed=excluded.observed, turn_ms=excluded.turn_ms,
 				model=excluded.model, effort=excluded.effort, prompt=excluded.prompt,
@@ -2928,7 +2944,18 @@ func (s *Store) RecordContext(sessionID, incarnation string, c ContextSample) er
 					OR excluded.prompt < ?16 -- under 85% of the declared size; 0 (undeclared) never is
 					THEN -1
 					WHEN excluded.prompt < ?15 AND session_context.handoff_step >= 0 -- a told step, back between 85% and the size (D-274)
-					THEN -2 ELSE session_context.handoff_step END
+					THEN -2 ELSE session_context.handoff_step END,
+				-- #216: the peak and the dips (calls.go's addCallColumns). Every
+				-- right-hand side reads the row as it was. A new incarnation
+				-- starts both; a row from before schema 22 (dips -1) keeps dips
+				-- -1 for its incarnation, since what it did before is unseen; a
+				-- dip is a NEWER turn more than 5% under the last.
+				peak_prompt=CASE WHEN excluded.incarnation<>session_context.incarnation THEN excluded.prompt
+					ELSE MAX(session_context.peak_prompt, excluded.prompt) END,
+				dips=CASE WHEN excluded.incarnation<>session_context.incarnation THEN 0
+					WHEN session_context.dips < 0 THEN -1
+					WHEN excluded.turn_ms>session_context.turn_ms AND excluded.prompt*20 < session_context.prompt*19
+					THEN session_context.dips+1 ELSE session_context.dips END
 			WHERE excluded.incarnation<>session_context.incarnation
 				OR excluded.turn_ms>=session_context.turn_ms`,
 			sessionID, inc, c.Observed.Unix(), c.TurnAt.UnixMilli(), c.Model, c.Effort,

@@ -501,9 +501,22 @@ var fleetVerbs = map[string]bool{
 // verb acts in B. With BUDDY_FLEET unset, D-137's recorded open stands
 // unchanged. commit-gate is never in the set, so a partial commit's temporary
 // GIT_INDEX_FILE survives (the charter's git facts).
+//
+// decide and calls are scrubbed too, without being fleet verbs (the Fable
+// cross-check): both open their ledger with mustFleetLedger, and the record
+// they read and write is fed by claim's and release's riders, which ARE
+// scrubbed. With BUDDY_FLEET set, an inherited GIT_DIR=/A/.git and a cwd in
+// repository B, release recorded in B while decide wrote into A. They stay out
+// of fleetVerbs, which also says what `buddy fleet <verb>` dispatches: both
+// refuse a fleet ledger (fleetNoCalls), so there is nothing to dispatch.
 func fleetScrub(cmd string, env Env) bool {
-	return fleetVerbs[cmd] && env.getenv(EnvFleet) != ""
+	return (fleetVerbs[cmd] || fleetScrubAlso[cmd]) && env.getenv(EnvFleet) != ""
 }
+
+// fleetScrubAlso are the typed verbs fleetScrub scrubs that are not fleet
+// verbs: the coordination record's, which must read the ledger their riders
+// wrote.
+var fleetScrubAlso = map[string]bool{"decide": true, "calls": true}
 
 // fleetRefusal is the refusal for a verb, or a verb's flag, that has nothing
 // to act on in a fleet ledger (the plan's section 6). rc.fleet is "" outside a

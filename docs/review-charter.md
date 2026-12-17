@@ -568,14 +568,13 @@ ledger row entered through the CLI (D-006).
     The orchestrator owes an answer to every READY, every `msg` result's wake line delivered,
     the landing said in the same turn, a red routed to its lane, the new main to every lane
     still working, and `who` on every lane before handoff.
-    The next round may branch from a run in flight (its pinned tree or a READY lane's tip, named
-    in the brief): the squash takes each lane's own `<base>..<tip>`, so only a code change under
-    a lane (an ejection, a fold) forces a restack, and no dependent lands before it re-reports
+    The next round may branch from a run in flight (its pinned tree or a READY lane's tip): the squash takes each lane's own `<base>..<tip>`, so only a code change under
+    a lane forces a restack, and no dependent lands before it re-reports
     on its restacked tip (D-119).
     Hand merges: two register cases only (D-257).
-    Repo-specific parameters (tier, review, own checks, worktree names, id spaces) stay in the
-    repo's own skill. Do not propose `buddy task` or any task table (every fact has a row:
-    claim, `ready_sha`, `outcome`, inbox), a LANDED that also means "you may exit", or naming
+    Its calls are recorded (D-275): `coord_calls`, after claim/release commit, read by
+    `buddy calls`. Repo-specific parameters stay in the repo's own skill. Do not propose
+    `buddy task` or any task table (every fact has a row: claim, `ready_sha`, `outcome`, inbox), a LANDED that also means "you may exit", or naming
     the fleet repo.
 
 66. **A holder hands an open claim on with `release <slug> --to <target>`, keeping its id (D-063).**

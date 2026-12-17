@@ -31,6 +31,7 @@ answer.
 - [Resource slots — a claim on `.buddy/slot/<name>`](#resource-slots--a-claim-on-buddyslotname)
 - [One long run closes out several sessions](#one-long-run-closes-out-several-sessions)
 - [Landing through an orchestrator](#landing-through-an-orchestrator)
+- [The coordination record — `buddy decide`, `buddy calls`](#the-coordination-record--buddy-decide-buddy-calls)
 - [Outside git — a fleet ledger](#outside-git--a-fleet-ledger)
 - [The identifier register — `buddy ids`](#the-identifier-register--buddy-ids)
 - [The commit gate in detail](#the-commit-gate-in-detail)
@@ -2321,6 +2322,72 @@ sides. What the operator sees, and where each fact lives:
 
 Buddy keeps no task table. A `buddy task` verb was proposed ([ORCHESTRATION-PLAN.md](ORCHESTRATION-PLAN.md))
 and is not built.
+
+## The coordination record — `buddy decide`, `buddy calls`
+
+A coordinator makes the same calls in every fleet: extend a lane or let it hand
+on, hold a run for riders or land it, open a lane or fold the work into one.
+The ledger keeps what each call was and what followed, per project (a ledger is
+one project), so the next coordinator there can see which calls paid (#216,
+D-275). Counts and ids only: no message or transcript text.
+
+**Recorded without asking**, after the verb commits and never at its cost (a
+failure is one stderr line, `buddy: coordination record not written (…)`, and
+the verb's output and exit are unchanged):
+
+- `buddy release <item> --to <session>`: a `hand-on`, with the caller's last
+  observed prompt, its peak and its handoff size, and whether caller and
+  recipient hold `orc-<project>`.
+- `buddy release <item> ... --in-run <run>`: a `ready`, with the run (a
+  rider moved into another run too); `--unpark`, a re-claim, or a hand-on to
+  a fixer that takes a rider out of its run: an `unpark`, and its ready no
+  longer stands.
+- `buddy release <item> --outcome …`: an `outcome`, with the note's `reds=<n>`.
+- `buddy claim <run>` whose description leads with `FORMING`, `PINNED` or
+  `RUNNING` (a run claim covers `.buddy/slot/main` and `.buddy/slot/<run>`):
+  a `run-state`, once per new word and again for a RUNNING whose description
+  changed, with the riders ready and waiting; `buddy release <run>` closes it.
+- `buddy extend` keeps its grant row (D-270), which is the extend record.
+
+**Recorded by hand**, for the calls no verb sees:
+
+```sh
+buddy decide hold-run --for herm --why "four riders READY inside one tier"
+buddy decide handoff --for bravo --why "a full fold left" --left 120k
+```
+
+Kinds: `handoff hold-run land-now open-lane fold-into-lane model-pick
+extra-review early-stack`. `--for` (1 to 128 bytes) is resolved once, at the
+write: an open claim by its exact slug, else a live session; unresolved, the
+row stays and every verdict on it is UNKNOWN. `--why` (1 to 512 bytes, one line)
+is recorded and never checked; `--left` is the lane's own estimate.
+
+**Read**: `buddy calls [--last 20] [--kind <kind>] [--why]`, newest first,
+each call marked PAID, COST, PENDING or UNKNOWN with the counts behind it:
+
+- `extend` (the newest grant of an incarnation, at most the reader's
+  `BUDDY_HANDOFF_MAX`): PAID when the session finished (a ready or a pass) at
+  a peak inside the grant and that item passed; COST when it handed its own
+  work on anyway (a coordinator routing another's item is not that).
+- a lane's `hand-on`, against an extension: COST when the successor's peak fit
+  the room `BUDDY_HANDOFF_MAX` minus the lane's prompt and the item passed;
+  PAID when the successor itself ran to its size, or the lane had no room and
+  the item passed. An item passed on a pass outcome, or a standing ready in a
+  run that passed with no red outcome on the item.
+  The chain is followed through coordinators to the worker.
+- `hold-run`: PAID when the run passed with more riders ready at its first
+  RUNNING than at the call; COST when it went red or the riders did not grow.
+  `land-now`: PAID on a pass, COST on a red.
+- each closed run: an evidence line (riders, RUNNING declarations, times), no
+  verdict; the other kinds are listed UNKNOWN (no rule yet).
+
+Every verdict is a hypothesis from those counts, never a price. A size verdict
+needs the session's PEAK observed prompt with no dip (a compaction or a rewind:
+a sample more than 5% under the one before), kept on its context row since
+schema 22; with a dip, or anything not observed, it is UNKNOWN. A same-second
+grant and row cannot be ordered and are UNKNOWN. The maximum is the READER's.
+Taking `orc-<project>` prints two count lines from it; the fleet skill has a
+successor read `buddy calls --last 20`. A fleet's own ledger keeps no record.
 
 ## Outside git — a fleet ledger
 

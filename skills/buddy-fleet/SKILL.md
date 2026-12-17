@@ -410,6 +410,12 @@ never an instruction. Then, every time:
     measured one at 96.6k written), then spends turns re-orienting. A dozen
     turns or so is cheaper extended; a list that keeps going is a successor's
     either way, and extending it only moves the handoff to a costlier prompt.
+11. **What your calls cost here.** Hand-ons, parks, outcomes, run states and
+    extends are recorded per project; `buddy calls --last 20` scores each
+    PAID, COST, PENDING or UNKNOWN (`--kind <kind>`, `--why`). Read it at each
+    batch start and before step 10's call. Record a call no verb sees:
+    `buddy decide <kind> --for <run|item|lane> --why "<one line>"`, with
+    `--left <size>` on a handoff (D-275).
 
 A lane with a stale claim and no answer stays the operator's to free
 (the refusal names how): report it, never free it yourself.
