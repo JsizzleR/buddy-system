@@ -26,6 +26,11 @@ ceiling on review rounds. Run what it owes:
   A second-model CLI backgrounded under an agent harness can wedge with no
   output at all, and an empty output file looks the same as a live run. If
   the repo names a flag for reviews of the code your diff touches, pass it.
+- **Your foreground review was moved to the background** (Claude Code can move
+  a running call, as when a subagent reports back)? Start no second pass: wait
+  for its completion notice, then read the out-file as usual. Running the pass
+  when no subagent is about to report avoids most moves. None of this lets you
+  start one in the background.
 - **The MEMORY GATE refused the review?** It is a wait, in the two
   steps its text names. Never one backgrounded call, the admit with the review
   behind it: that form is for every other kind. Split a call that mixes the

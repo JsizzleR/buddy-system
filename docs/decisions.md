@@ -11095,6 +11095,24 @@ backgrounded pass and needs the operator's authorization as this one had.
 
 *Amended 2026-12-15 (lane mem-recipes, issue #196):* the foreground rule under a full memory queue is kept by two steps, the memory wait in the background and then the review in the foreground: D-238's note of this date, `skills/buddy/review.md`.
 
+*Amended 2026-12-16: the operator ruled to keep the rule (issue #207).* "no, i
+think we were burned by this in the past with other projects" (in session
+s-a0d02867's pane; the gh user's comment on #207). Codex reviews are never
+backgrounded. What was in front of the operator, from the issue: 621 calls of
+`codex-review.sh` in this machine's Claude Code transcripts of the last 10 days,
+every repository, ids and statuses only. 550 ran in the foreground throughout
+(how they ended not counted). 34 started in the foreground and were moved by
+Claude Code: 33 exit 0, 1 completed with no exit code read. 37 started in the
+background: 36 exit 0, 1 exit 1 (cause unknown, its output gone). No wedge was
+positively identified among those 71; for 67 the out-file is gone, so
+"completed" there is the exit status alone. 36 of the 37 were on one Claude
+Code version (2.1.339). 30 of the 34 moves are marked
+`backgroundedForAgentReport` (a subagent reported back while the pass ran), so
+a full-tier lane's pass can be moved whatever timeout it sets. The counts do
+not overturn the rule. The two-step memory wait (#196, #199) stays, as does
+#203. `skills/buddy/review.md` now says what to do with a moved pass: no second
+one, wait for its notice, read the out-file.
+
 ## D-158 — The charter's install and test-watchdog GIVENs ride as stubs plus a full-text part sent on every pass, dropped only when `CODEX_DIFF` names a diff with no path in the part's area (the rest of Codex report A4; amends D-147)
 
 2026-11-11. The operator, in orc-19's pane at about 05:01Z, "do the open items", answering
