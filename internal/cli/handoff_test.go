@@ -129,7 +129,7 @@ func TestBusySaysWhenPastTheHandoffSize(t *testing.T) {
 	}{
 		{"undeclared", "", 507_000, false},
 		{"unparseable", "half a million", 507_000, false},
-		{"under", "500k", 499_000, false},
+		{"under", "500k", 424_999, false}, // under 85% of it too: 425k on is the NEARING line's (nearing_test.go)
 		{"exactly at", "500k", 500_000, true},
 		{"over", "500k", 507_000, true},
 		{"no observation yet", "500k", 0, false},
@@ -328,7 +328,7 @@ func TestBusyHandoffUnderStillDeliversALabelAddressedRow(t *testing.T) {
 	boundedParallel(t)
 	f := newFixture(t)
 	f.initAndHello(t)
-	f.observeB(t, 499_000)
+	f.observeB(t, 424_999) // under 85% of the size as well, where the NEARING line starts
 	f.env[EnvHandoffAt] = "500k"
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.repo, ".git", "buddy.db"))
 	if err != nil {

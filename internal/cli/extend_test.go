@@ -69,9 +69,10 @@ func TestBusyWaitsForTheGrantedSize(t *testing.T) {
 		for _, p := range []struct {
 			prompt      int64
 			base, grant bool
+			near        bool // granted, the NEARING line instead (85% of 400k is 340k; D-274)
 		}{
-			{325_000, true, false}, {375_000, true, false}, {399_999, false, false},
-			{400_000, true, true}, {424_999, false, false}, {425_000, true, true}, {500_000, true, true},
+			{325_000, true, false, false}, {375_000, true, false, true}, {399_999, false, false, false},
+			{400_000, true, true, false}, {424_999, false, false, false}, {425_000, true, true, false}, {500_000, true, true, false},
 		} {
 			want := p.base
 			if granted {
@@ -79,6 +80,13 @@ func TestBusyWaitsForTheGrantedSize(t *testing.T) {
 			}
 			f.observeB(t, p.prompt)
 			got := f.busyLine(t)
+			if granted && p.near {
+				if !strings.HasPrefix(got, "BUDDY: NEARING your handoff size: your prompt was 375k") ||
+					!strings.Contains(got, "past 85% of the 400k you hand off at (extended by alpha; BUDDY_HANDOFF_AT is 300k) — ") {
+					t.Fatalf("granted, at 375k: the NEARING line at the granted size: %q", got)
+				}
+				continue
+			}
 			if (got != "") != want {
 				t.Fatalf("granted=%v at %d: said %q, want a line: %v", granted, p.prompt, got, want)
 			}
@@ -234,7 +242,7 @@ func TestRosterAndWhoShowAGrant(t *testing.T) {
 		t.Fatal(errw)
 	}
 	f.clock = f.clock.Add(2 * time.Minute)
-	if got := row("sessions"); !strings.Contains(got, "prompt 342k granted 400k turn") || strings.Contains(got, "OVER") {
+	if got := row("sessions"); !strings.Contains(got, "prompt 342k NEAR granted 400k turn") || strings.Contains(got, "OVER") {
 		t.Fatalf("under the granted size: %q", got)
 	}
 	out, _, _ := f.run(t, f.repo, "", "who", "bravo")

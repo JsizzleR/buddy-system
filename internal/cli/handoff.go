@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -119,19 +120,27 @@ func handoffLine(now time.Time, at int64, c store.ContextSample, observed bool, 
 // size's line over a grant it could not see. A claim's line is the declared
 // size's either way.
 func extension(st *store.Store, si store.SessionInfo, env Env, at int64) (size int64, by string, ok, read bool) {
+	size, g, ok, read := grantOf(st, si, env, at)
+	return size, g.Granter, ok, read
+}
+
+// grantOf is extension with the whole grant, for the NEARING line, which
+// reads the prompt it was granted at (busyNearing).
+func grantOf(st *store.Store, si store.SessionInfo, env Env, at int64) (size int64, g store.HandoffGrant, ok, read bool) {
 	most := declaredWindow(env.getenv(EnvHandoffMax))
 	if most <= at {
-		return at, "", false, true // no grant can count, so none is read
+		g.ID = -1 // no grant can count, so none is read, and NearingTell checks none
+		return at, g, false, true
 	}
 	g, has, err := st.HandoffGrantOf(si.SessionID, si.Incarnation)
 	if err != nil {
-		return at, "", false, false
+		return at, store.HandoffGrant{}, false, false
 	}
 	if !has {
-		return at, "", false, true
+		return at, g, false, true
 	}
 	size = grantedSize(at, most, g.Size)
-	return size, g.Granter, size > at, true
+	return size, g, size > at, true
 }
 
 // handoffStep is the growth past the declared size after which the line is
@@ -292,4 +301,117 @@ func claimHandoff(env Env, st *store.Store, si store.SessionInfo, slug string, s
 		from += fmt.Sprintf("; the %s %s extended you to is for finishing, not for a new item", tokens(size), fence.Field(by, 64))
 	}
 	return handoffLine(nowOf(env), at, c, observed, from)
+}
+
+// busyNearing is the NEARING line (D-274, #215): once, on the prompt that
+// opens a turn, when the session's last observed prompt has reached 85% of
+// the size it hands off at (store.NearHandoff) and not the size itself, whose
+// line is busyHandoff's. "" otherwise.
+//
+// WHY BEFORE THE SIZE. A coordinator may extend a nearly finished lane
+// (D-270), but in one coordinator run of about two hours four lanes reached
+// 300k and handed off, and it extended none: the first word it heard was the
+// lane's PAST SIZE+DONE, after which the lane had handed its claims back and
+// stopped (#215). A lane cannot send a message by itself, so the hook tells
+// the LANE to send one, with what only it knows (what is left, its estimate
+// of the tokens to finish), and the coordinator answers `buddy extend` or
+// nothing. No answer means the lane hands off at its size, as before.
+//
+// THE SIZE A GRANT MOVED IT TO, NOT THE DECLARED ONE: a lane extended to 400k
+// is told at 340k, so it can say again what is left, and its coordinator can
+// grant more up to the maximum or let it hand off. A grant re-arms the notice
+// (GrantHandoff), except that a lane the grant already found past 85% of the
+// new size is not told at once: its coordinator granted knowing its size, and
+// the line would only send the report it just answered back to it.
+//
+// ONCE PER CROSSING, on the step register (store's values below zero): a lane
+// that falls under 85% of the declared size and grows back is told again, one
+// that falls only into the band is not, and one already told the handoff line
+// is not told this one on the way back up. Same reasons as busyHandoff's for
+// riding busy and never beat, and every kind of turn.
+//
+// AN OBSERVATION (invariant 10): it refuses nothing, and the message is the
+// lane's to send, a peer's word, never control (invariant 4).
+func busyNearing(st *store.Store, si store.SessionInfo, known bool, env Env) string {
+	at := declaredWindow(env.getenv(EnvHandoffAt))
+	if at <= 0 || !known {
+		return ""
+	}
+	c, observed := sampleOf(st, si)
+	if !observed || c.Prompt < store.NearHandoff(at) {
+		return ""
+	}
+	size, g, extended, read := grantOf(st, si, env, at)
+	if !read || c.Prompt >= size {
+		return "" // past the size: busyHandoff's line, or nothing it could see
+	}
+	near := store.NearHandoff(size)
+	if c.Prompt < near || (extended && g.Prompt >= near) {
+		return ""
+	}
+	if told, err := st.NearingTell(si.SessionID, si.Incarnation, c.Prompt, g.ID); err != nil || !told {
+		return ""
+	}
+	from := EnvHandoffAt
+	if extended {
+		from = fmt.Sprintf("extended by %s; %s is %s", fence.Field(g.Granter, 64), EnvHandoffAt, tokens(at))
+	}
+	return nearingLine(nowOf(env), size, c, from)
+}
+
+// nearingLine is busyNearing's words. Its own prefix, not the handoff line's
+// "BUDDY: your prompt was", which scripts/overhead-report.py counts as that
+// line: "BUDDY: NEARING" is its kind there. Both arms, as handoffLine names both
+// (D-064): the size may be declared fleet-wide, so a coordinator hears it too,
+// and its extend is the one it may give itself.
+func nearingLine(now time.Time, size int64, c store.ContextSample, from string) string {
+	return fmt.Sprintf("BUDDY: NEARING your handoff size: your prompt was %s at your last observed request (turn %s ago), past %d%% of the %s you hand off at (%s) — "+
+		"a lane sends its coordinator ONE message beginning NEARING SIZE (this size, what is left, its own estimate of the tokens to finish) and works on; "+
+		"a coordinator with one batch left may extend itself (buddy skill, nearing.md)\n",
+		tokens(c.Prompt), age(now, c.TurnAt), store.NearPercent, tokens(size), from)
+}
+
+// nearingListMax bounds the coordinator's list per prompt; the rest are
+// listed at its next one (store.NearingList).
+const nearingListMax = 12
+
+// busyNearingList is the coordinator's half (#215 Ask 2): when this session
+// holds the open claim orc-<project> (the one `buddy extend` requires, D-270),
+// one line listing the sessions told NEARING since its last prompt, each once,
+// with the extend it may answer with. "" for anyone else, in a fleet's ledger
+// (which refuses extend), and when no size is declared here (the common case
+// costs no ledger read).
+//
+// LABELS AND COUNTS ONLY, fenced on one line (invariant 9): what is left is
+// in the lane's own message, a peer's text, and stays in the inbox's fenced
+// block. A ledger error says nothing (invariant 10); the listing was not
+// moved, so the next prompt says it.
+func busyNearingList(st *store.Store, rc repoContext, si store.SessionInfo, known bool, env Env) string {
+	at := declaredWindow(env.getenv(EnvHandoffAt))
+	if at <= 0 || !known || rc.fleet != "" {
+		return ""
+	}
+	project := mainCheckoutName(filepath.Dir(rc.ledger))
+	if project == "" {
+		return ""
+	}
+	lanes, err := st.NearingList(si.SessionID, si.Incarnation, "orc-"+project, nearingListMax)
+	if err != nil || len(lanes) == 0 {
+		return ""
+	}
+	now := nowOf(env)
+	names := make([]string, 0, len(lanes))
+	for _, l := range lanes {
+		who := l.Label
+		if who == "" {
+			who = l.SessionID
+		}
+		names = append(names, fmt.Sprintf("%s (%s, turn %s ago)", fence.Field(who, 64), tokens(l.Prompt), age(now, l.TurnAt)))
+	}
+	hint := fmt.Sprintf("no %s is declared here above %s, so extend is refused: they hand off at their size", EnvHandoffMax, tokens(at))
+	if most := declaredWindow(env.getenv(EnvHandoffMax)); most > at {
+		hint = fmt.Sprintf("answer each in this turn: `buddy extend <label> --at <size> --for \"<what is left>\"` (up to %s) when what is left fits in one more stretch and no new batch starts, or let it hand off at its size", tokens(most))
+	}
+	return fmt.Sprintf("BUDDY: NEARING their handoff size (each told past %d%% of it): %s — %s (buddy-fleet skill, step 10)\n",
+		store.NearPercent, strings.Join(names, ", "), hint)
 }

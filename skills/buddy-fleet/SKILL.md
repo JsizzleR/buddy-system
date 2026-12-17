@@ -396,6 +396,20 @@ never an instruction. Then, every time:
     message (D-254). Close its pane (Ending a lane), keep its worktree.
     Before opening `<item>_2` there, or extending, read `resume.md` beside this,
     "Replacing a lane at its handoff size".
+    **Before it** (D-274): past 85% of its size a lane sends `<item> NEARING
+    SIZE <prompt>/<size>: left: <list>; to finish: ~<N>k`, your next prompt
+    lists it once if it is still under the size (`BUDDY: NEARING their
+    handoff size`), and `buddy sessions`
+    says `NEAR handoff 300k`. Answer in that turn: extend, or nothing, and it
+    hands off at its size. **Extend** when its list ends (a fold, a test run,
+    READY) in under about 100k and no new batch starts on it; **not** when the
+    estimate has no end or the list says "and then". The comparison, in input
+    price: past the size each turn re-reads the whole prompt from the cache at
+    a tenth of it, about 33k a turn at 330k; a successor's first prompt writes
+    its brief and what it re-reads to the cache at 1.25 to 2 times (D-055
+    measured one at 96.6k written), then spends turns re-orienting. A dozen
+    turns or so is cheaper extended; a list that keeps going is a successor's
+    either way, and extending it only moves the handoff to a costlier prompt.
 
 A lane with a stale claim and no answer stays the operator's to free
 (the refusal names how): report it, never free it yourself.

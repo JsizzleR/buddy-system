@@ -13,6 +13,9 @@ it.
   prompt that opens a turn tells you once when your last observed prompt
   reaches it, and again at each 25k past it, not every turn (D-096; the
   optional `busy` hook must be wired, and a size must have been observed); your row in `buddy sessions` shows it any time (`prompt 521k`).
+  Before that, once, at 85% of it, the line `BUDDY: NEARING your handoff
+  size` (D-274): the moment to judge the next paragraph, with SKILL.md step
+  10's comparison; you send no NEARING SIZE report, it is a lane's.
   **Nearly wrapped up?** You may extend yourself instead (D-270):
   `buddy extend orc-<project> --at <size> --for "<what is left>"`, up to the
   operator's `BUDDY_HANDOFF_MAX`. Only when almost everything is done and the

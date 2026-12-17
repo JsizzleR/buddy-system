@@ -3226,7 +3226,10 @@ func busyTurn(st *store.Store, rc repoContext, fb *fleetBeside, h hookInput, env
 	if h.Harness != "codex" {
 		resampleFootprint(st, h, me, known, env) // Claude's turn that just ended (D-060)
 	}
-	note := busyHandoff(st, me, known, env)
+	// The NEARING line (D-274) and the handoff line never both speak: one is
+	// under the size and the other at it. A coordinator's list of the
+	// sessions told NEARING follows its own line.
+	note := busyNearing(st, me, known, env) + busyHandoff(st, me, known, env) + busyNearingList(st, rc, me, known, env)
 	bound := func(msgs []store.InboxMsg) []store.InboxMsg { return boundDrain(msgs, nowOf(env)) }
 	if fb == nil {
 		return drainHook(st, h.SessionID, label, env, "UserPromptSubmit", note+busyRosterNote(rc, h.SessionID, known, env, false), bound)
@@ -8219,8 +8222,16 @@ func procNote(env Env, procs []store.ProcRef) string {
 // prints with it.
 //
 // granted is the size a finish-up allowance moved the session's to (D-270),
-// handoffAt itself when it has none. Past the declared size and under the
-// granted one the word is `granted 400k`; at or past it, `OVER handoff 400k`.
+// handoffAt itself when it has none. At or past the size, `OVER handoff 400k`.
+//
+// `NEAR handoff 300k` at or past 85% of it (store.NearHandoff), `NEAR granted
+// 400k` under a grant, and `granted 400k` under 85% of a grant, wherever the
+// prompt is (#215 Ask 3, D-274): the roster used to show a grant only past
+// the declared size and nothing before the size, so a coordinator reading it
+// saw a lane near the line only once it had crossed. The issue's spelling
+// `ext 380k` was not taken: D-270's `granted` is the word the skills and
+// USAGE already teach. The same reader's size, one request stale, and a word,
+// never a sort or a refusal (invariant 10).
 func contextNote(now time.Time, c store.ContextSample, handoffAt, granted int64) string {
 	var b strings.Builder
 	// MODEL AND EFFORT, because "which session do I hand this to" is partly a
@@ -8249,12 +8260,17 @@ func contextNote(now time.Time, c store.ContextSample, handoffAt, granted int64)
 	if c.Window > 0 {
 		fmt.Fprintf(&b, "/%s %d%%", tokens(c.Window), c.Prompt*100/c.Window)
 	}
+	size := max(handoffAt, granted)
 	switch {
-	case handoffAt <= 0 || c.Prompt < handoffAt:
-	case c.Prompt < granted:
+	case handoffAt <= 0:
+	case c.Prompt >= size:
+		fmt.Fprintf(&b, " OVER handoff %s", tokens(size))
+	case c.Prompt >= store.NearHandoff(size) && granted > handoffAt:
+		fmt.Fprintf(&b, " NEAR granted %s", tokens(granted))
+	case c.Prompt >= store.NearHandoff(size):
+		fmt.Fprintf(&b, " NEAR handoff %s", tokens(size))
+	case granted > handoffAt:
 		fmt.Fprintf(&b, " granted %s", tokens(granted))
-	default:
-		fmt.Fprintf(&b, " OVER handoff %s", tokens(max(handoffAt, granted)))
 	}
 	fmt.Fprintf(&b, " turn %s", age(now, c.TurnAt))
 	if note := cacheNote(now, c); note != "" {

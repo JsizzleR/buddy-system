@@ -169,6 +169,7 @@ HOOK_KINDS = [
     ("wait-owed", ["no wait is declared, so a reply sent while you rest wakes nothing"]),
     ("wait-status", ["BUDDY: your wait LANDED", "BUDDY: you are WAITING on",
                      "BUDDY: an earlier run of this session id was WAITING"]),
+    ("nearing-size", ["BUDDY: NEARING"]),
     ("handoff-size", ["BUDDY: your prompt was"]),
     ("authority", ["changed on disk"]),
     ("memory-gate", ["MEMORY GATE"]),

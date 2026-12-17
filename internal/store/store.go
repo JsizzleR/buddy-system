@@ -2853,7 +2853,9 @@ type ContextSample struct {
 	// HandoffAt is the observing process's DECLARED handoff size
 	// (BUDDY_HANDOFF_AT), 0 when undeclared. Not stored and not read back: a
 	// sample under it resets handoff_step in RecordContext's own ordered
-	// upsert (D-096), so only the NEWEST observation decides a fall under.
+	// upsert (D-096), so only the NEWEST observation decides a fall under:
+	// to -1 under 85% of it, and a told step to -2 between there and the
+	// size (D-274; the values are handoff.go's).
 	HandoffAt int64
 }
 
@@ -2923,13 +2925,15 @@ func (s *Store) RecordContext(sessionID, incarnation string, c ContextSample) er
 				tier_ms=CASE WHEN excluded.incarnation<>session_context.incarnation OR excluded.tier_ms>=session_context.tier_ms
 					THEN excluded.tier_ms ELSE session_context.tier_ms END,
 				handoff_step=CASE WHEN excluded.incarnation<>session_context.incarnation
-					OR excluded.prompt < ?15 -- under the declared size; 0 (undeclared) never is
-					THEN -1 ELSE session_context.handoff_step END
+					OR excluded.prompt < ?16 -- under 85% of the declared size; 0 (undeclared) never is
+					THEN -1
+					WHEN excluded.prompt < ?15 AND session_context.handoff_step >= 0 -- a told step, back between 85% and the size (D-274)
+					THEN -2 ELSE session_context.handoff_step END
 			WHERE excluded.incarnation<>session_context.incarnation
 				OR excluded.turn_ms>=session_context.turn_ms`,
 			sessionID, inc, c.Observed.Unix(), c.TurnAt.UnixMilli(), c.Model, c.Effort,
 			c.Prompt, c.CacheRead, c.CacheWrite, c.Output, c.Window, c.Cache5m, c.Cache1h, tierMS,
-			c.HandoffAt)
+			c.HandoffAt, NearHandoff(c.HandoffAt))
 		return err
 	})
 }

@@ -1672,13 +1672,33 @@ The annotations after the id are what an orchestrator picks on:
   `… at or past the 400k you hand off at (extended by orc-1; BUDDY_HANDOFF_AT
   is 300k) — …`, and again at each 25k past the declared size. `buddy claim`'s line on a new item
   stays at the declared size, since the allowance is for finishing. The
-  roster prints `prompt 342k granted 400k`, then `OVER handoff 400k`, and
+  roster prints `prompt 320k granted 400k`, from 340k `NEAR granted 400k`,
+  then `OVER handoff 400k`, and
   `buddy who` a `HANDOFF` row. Each reader counts a grant up to the maximum
   its OWN environment declares, so lowering the variable binds a grant
   already made, and a session that declares none is told at 300k as before
   (its `buddy who` says `not counted here`). It refuses and allows no tool
   call. A fleet's own ledger takes none, and `fleet-report.sh`'s count below is
   of the declared size, extended sessions included.
+
+  Before the size, once, at 85% of it (D-274, #215), busy says `BUDDY:
+  NEARING your handoff size: your prompt was 262k at your last observed
+  request (turn 3m ago), past 85% of the 300k you hand off at
+  (BUDDY_HANDOFF_AT) — a lane sends its coordinator ONE message beginning
+  NEARING SIZE (this size, what is left, its own estimate of the tokens to
+  finish) and works on; …`. A grant moves it to 85% of the granted size and
+  re-arms it, unless the grant found the session already past that point. It
+  is said again only after the prompt falls under 85% of the declared size,
+  and not on the way back down from the size line. The session holding
+  `orc-<project>` (a repository's ledger, a size declared) is then told once
+  per session: ``BUDDY: NEARING their handoff size (each told past 85% of it):
+  bravo (262k, turn 3m ago) — answer each in this turn: `buddy extend
+  <label> --at <size> --for "<what is left>"` (up to 500k) …``, at most 12 a
+  prompt, only sessions whose own busy said the line (at their own size) and
+  that have not reached the size since (its line and PAST SIZE+DONE follow).
+  The roster prints `NEAR handoff 300k` from 85% of the reader's size,
+  `granted 400k` wherever a counted grant stands, and `NEAR granted 400k`
+  near it. Both lines refuse nothing; the lane's report is a peer's message.
 
   The roster says it too, to whoever reads it (D-113): a live row whose last
   observed prompt is at or past the size declared in the READER's environment

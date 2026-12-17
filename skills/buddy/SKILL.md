@@ -169,13 +169,11 @@ outcome is the close.
      call, never plain; never fake a commit; leave the worktree.
 4. No item yet? `buddy msg orc-<project> "NEW SESSION <your label>: ready for work"`.
 5. **Told, as a turn opens or at a new claim, that you are past your handoff
-   size?** Finish the tool step in hand and start nothing new (no commit is
-   owed: your worktree is kept). Write no state note: your orchestrator
+   size?** (Past 85% of it: `nearing.md` beside this file.) Finish the tool
+   step in hand and start nothing new (no commit is owed: your worktree is kept). Write no state note: your orchestrator
    assembles your successor's from the ledger and git. A job or subagent
-   of yours still running? Await or stop it: it ends with your pane. A short list left? Once, you may ask,
-   `buddy msg orc-<project> "<item> ASK EXTEND <size>: left: <list>"`, rest on
-   `buddy wait --for-mail --until 4m --block`, and do the list if your
-   `buddy sessions` row says `granted`.
+   of yours still running? Await or stop it: it ends with your pane. A short list left and no
+   grant? You may ask once first (`nearing.md`).
    Else hand on and report in ONE Bash call, and stop; open no successor:
    `buddy release <every claim> --to orc-<project> && buddy msg orc-<project> "<item> PAST SIZE+DONE: <the below>; nothing held, no wait, no job running"`.
    A wait standing? `&& buddy wait clear` before the `msg`, and stop its loop.
