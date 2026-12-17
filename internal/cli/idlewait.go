@@ -360,7 +360,8 @@ func owedOf(env Env, id string, st, fleet *store.Store, tasks json.RawMessage) o
 		if s == nil {
 			continue
 		}
-		if w, armed, err := s.ArmedWait(id, now); err != nil || (armed && waitWillWake(w, block)) {
+		w, armed, err := s.ArmedWait(id, now)
+		if err != nil || (armed && waitWillWake(w, block)) || openMailBlocked(w, block) {
 			return owedState{quiet: true}
 		}
 	}
@@ -371,6 +372,32 @@ func owedOf(env Env, id string, st, fleet *store.Store, tasks json.RawMessage) o
 		return owedState{quiet: true}
 	}
 	return o
+}
+
+// openMailBlocked reports that this ledger still holds the session's mail
+// wait OPEN, whatever its verdict, while the Stop's list names a running
+// mail block: the block has not polled yet, and its exit will wake the
+// session (#217, D-276).
+//
+// WHAT WAS WRONG. Mail drained inside a turn (beat, or the Stop's D-099
+// hold) lands the wait at once, but its block sees that only at its next
+// poll, up to waitBlockPoll later. A Stop in that gap read no PENDING wait
+// (ArmedWait), told the session to arm ONE now (a coordinator: "even with
+// a job ... still running"), and the new declaration made the old block
+// exit 4 REPLACED: a notice that woke a coordinator for nothing, more than
+// once on 2026-12-17. A LANDED or EXPIRED row stays open until the block's
+// poll closes it, and the block exits in that same poll.
+//
+// ONLY WITH AN OPEN MAIL ROW IN THIS LEDGER (Codex code pass). A first cut
+// silenced the line on any running block, and a block another repository's
+// wait runs under the same session silenced a ledger that holds no wait at
+// all: mail there lands nothing, and the session slept to that block's
+// deadline. With no open row here the line is judged as before D-276. OPEN:
+// a `wait check` that closes a landed row before its block polls leaves the
+// gap D-276 closes (the skill says not to re-arm while a block runs); and,
+// as for waitWillWake, a match by text.
+func openMailBlocked(w store.Wait, tasks taskRead) bool {
+	return w.IsMail() && w.Decl != "" && tasks == taskMailBlock
 }
 
 // taskRead is what a Claude Stop's `background_tasks` says about the

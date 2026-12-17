@@ -1314,8 +1314,12 @@ command, word by word, holds `buddy wait` or `buddy fleet wait` and
 `--for-mail` (its block): a missing or null key, a value that is not a list, or
 an entry whose type, status or command is not a string silences as before,
 while a valid `[]` does not (D-261 R3; `msg`, with no Stop input, judges as
-before); and so does a shell at least 1 s old under
-the session's own registered harness process, unless it holds a `.buddy/slot/orc-`
+before). Such a running block also silences it while the ledger still holds
+the mail wait open, LANDED or EXPIRED, a coordinator's included: mail drained
+in the turn lands the wait before the block's next 15 s poll, and a wait
+armed over it would end that block 4, a wake for nothing; its own exit opens
+the next turn (D-276). A shell at least 1 s old under
+the session's own registered harness process silences it too, unless it holds a `.buddy/slot/orc-`
 claim; a sample that cannot say keeps the line (D-263). Under the same exception,
 a `background_tasks` entry of type `subagent` and status `running` silences it
 too; another type or status, or an entry that does not read, does not, and

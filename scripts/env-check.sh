@@ -389,7 +389,7 @@ else
 	rwhy="$((memmb / 1024)) GB RAM over $nexp sessions (the larger of a 12-session fleet and $livetxt) is $per MB a session"
 	if [ "$per" -lt 2048 ]; then
 		verdict WARN ram-sessions "$rwhy (advice under 2048: a session starts near 250 MB, each user-scope MCP server adds about 220 MB to it, one cold Go link peaked at 2.3 GB; 24 GB under about 30 sessions froze twice)"
-		fix "run fewer sessions at once across all repositories, and admit each lane only after the last one's first report and a memory check (the fleet skill's Opening lanes; no sudo; reversible)"
+		fix "run fewer sessions at once across all repositories, and admit each lane only once the last one holds its claim and a memory check admits it (the fleet skill's Opening lanes; no sudo; reversible)"
 	elif [ -z "$PSOUT" ]; then
 		verdict CANNOT-ASSESS ram-sessions "$rwhy, a floor: the sessions running now were not counted, so no PASS"
 		fix "ps -axo comm= by hand, as the user, and count the Claude Code sessions across every repository"

@@ -34,9 +34,11 @@ on the machine is resuming too, so other repositories' lanes count.
    wherever it names the dead coordinator (D-192).
 3. **Rank the lanes** by what waits on them: an item a run is waiting to
    land, one a peer waits on, then the rest. Resume in that order.
-4. **One lane at a time** (Opening lanes): resume it, wait for its first
-   report, and only then, if the memory check admits it (`buddy mem status`
-   where the slot is on), the next. The slot drops bookings from before a
+4. **One lane at a time** (Opening lanes): resume it, and start the next
+   only once its row reads live with a running pid (`buddy who <its id>`;
+   it already holds its claims, so they say nothing) and the memory check
+   admits it (`buddy mem admit lane --wait 600` where `buddy mem status`
+   says ON; else after its RESUMED report, D-276). The slot drops bookings from before a
    reboot by itself; `buddy mem init --reset` (clear every booking) and
    `buddy mem init --floor-gb <n>` are the operator's, never yours. A lane is
    resumed with the harness, with its own session id (`claude --resume <its
@@ -142,7 +144,8 @@ Otherwise:
    operator decides whether another may run. Uncommitted work is part of the
    item: the successor reads it before it edits.
 4. **Open it** (Opening lanes) with its working directory that worktree, and
-   after its first report hand it the claims in one call:
+   once `buddy who <its id>` confirms its start (it sends no start report,
+   D-276) hand it the claims in one call:
    `buddy release <slugs> --to <item>_2`. Not an item it handed you parked
    in a run, which stays parked (a red reopens it), and not a slot no work
    needs now: release that.

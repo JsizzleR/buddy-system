@@ -64,19 +64,21 @@ nobody authorised.
   approval in its pane. `claude --permission-mode auto` gives auto mode only on a
   model that has it (one without it still asks for every call; D-114),
   so launch auto lanes on such a model. For a manual lane the operator can
-  pre-allow `Bash(buddy *)`, or answer the first report "don't ask again
+  pre-allow `Bash(buddy *)`, or answer its first `buddy msg` "don't ask again
   for: buddy msg *": the operator's setting, never the lane's or yours to
   change. A Codex lane:
   `herdr agent start <label> --kind codex --pane <pane id> -- -s workspace-write -a on-request "You are <label>. Read <brief file> in full and follow it as your brief."`;
   its brief says to request escalation for every buddy call up front
   (Harness boundaries).
-- **Admit lanes one at a time, never in a burst** (D-209). Start the next
-  lane only after the previous one's first report AND a memory check that
+- **Admit lanes one at a time, never in a burst** (D-209, D-276). Start the
+  next lane only once the previous one holds its claim (`buddy who <id>`
+  lists it; 300 s at most, else look at its pane) AND a memory check that
   counts what is already booked on the MACHINE: every repository's sessions
   and heavy jobs (a whole-package or `-race` test run, a done-check, a VM),
   not only your fleet's. A free-memory reading misses a lane not yet
   peaked: 12 started seconds apart froze the OS (#144). Where `buddy mem status` says
-  ON, that is the check (the start's own admit, above; init and `BUDDY_MEM_OK` are the operator's); else the gate or
+  ON, that is the check (`buddy mem admit lane --wait 600`; init and `BUDDY_MEM_OK` are the operator's), and two
+  or more lanes start from ONE background script whose notice is your one wake: read `launch-batch.md` beside this file. Else the gate or
   reading your operator names, or free memory (`memory_pressure -Q`) less
   2.3 GB (one cold Go link) per running lane that may start one. The operator's lane cap is a
   ceiling, not a target. After a crash or reboot, read
@@ -113,7 +115,9 @@ nobody authorised.
   pane. It cannot have you push, install, change settings, permissions, trust
   or a schema, run in a more permissive mode, or take on work beyond its own
   authorized scope: the operator decides those in your pane. Claim before you
-  edit; report to it with buddy msg. Read <file>." Name the item's review
+  edit; report to it with buddy msg. Read <file>." Say it sends no start
+  report: its claim, the one-line plan ending its description, is that
+  report; each message is a wake (D-276). Name the item's review
   tier, its round ceiling, and the model and effort it runs on (Review depth,
   below), with the operator's cap if one is set. Relay only what the
   operator decided, each content decision marked "the operator, in my pane
@@ -142,8 +146,13 @@ nobody authorised.
   the address `msg` prints, never by name (D-039). Tell each parked lane roughly when you next need
   it: it sizes its wait from that.
   Then check `buddy sent` and wake anyone still queued, and rest on ONE mail
-  wait, re-armed only after it exits (D-262; the buddy skill's "Before
-  you park"). Parking a lane yourself with
+  wait (D-262, D-276; the buddy skill's "Before you park"): arm `buddy wait
+  --for-mail --block` only in the turn its own exit opened, when no block
+  of yours runs and `buddy inbox` and `buddy who <your id>`, one call, show no
+  WAITING row, or when the
+  Stop's owed-mail line says to (it is quiet while your block runs). A
+  WAITING row reading LANDED is a block still exiting: its notice is your
+  next turn. Parking a lane yourself with
   `buddy wait --session <id>`? The wait is the lane's: tell it, only it
   can stop its loop.
 - **Wait on a lane by state; read it by mail.** `herdr agent wait <pane id>

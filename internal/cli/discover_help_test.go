@@ -181,6 +181,7 @@ var skillFiles = []string{
 	"../../skills/buddy-fleet/codex-lanes.md",
 	"../../skills/buddy-fleet/fleet-of-fleets.md",
 	"../../skills/buddy-fleet/handoff.md",
+	"../../skills/buddy-fleet/launch-batch.md",
 	"../../skills/buddy-fleet/model-pick.md",
 	"../../skills/buddy-fleet/not-code.md",
 	"../../skills/buddy-fleet/outside-git.md",

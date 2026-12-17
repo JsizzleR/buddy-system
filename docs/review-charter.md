@@ -736,8 +736,8 @@ ledger row entered through the CLI (D-006).
     escalated, once for the whole tier (`TestAdapterReportsEscapedToolAtClose` reads the
     process table, which the sandbox refuses, so a sandboxed red says nothing about the
     tree); a Codex session's JOBS line always says "cannot say" (its hooks bind no process,
-    D-068), so its DONE words are its account of its jobs. A Claude lane's start times out, the
-    lane usually up (D-144), confirmed by `buddy who` in its admit's call, foreground unless the admit waits (D-253): one lane at a time (D-209), a
+    D-068), so its DONE words are its account of its jobs. A Claude lane's start times out, lane
+    usually up (D-144), confirmed by `buddy who` (D-253): one lane at a time, each once the last claims (D-209, D-276), a
     start retried only on `agent_pane_busy`. Do not propose a sandbox skip for
     that test, a JOBS arm that anchors a Codex process, a buddy launch helper, or a state list
     in place of the default wait.
@@ -863,8 +863,8 @@ ledger row entered through the CLI (D-006).
     (`store.Drain`), writing first. `idle` reads queued legacy mail and records idle in ONE
     transaction (`store.StopTurn`): mail becomes a Stop `{"decision":"block","reason":…}`
     and no idle mark, never on `stop_hook_active`, a subagent or adapter mail; a failed
-    write rests idle. Owed mail (claim, live mail peer, no live wait, no job or orc- slot) shows
-    there, `msg` first (D-242, D-247, D-262, D-263). `msg` re-reads idle after insert for
+    write rests idle. Owed mail (claim, live mail peer, no live wait or mail block, no job or orc- slot)
+    shows there, `msg` first (D-242, D-247, D-262, D-263, D-276). `msg` re-reads idle after insert for
     the wake. `inbox <id>` re-reads one message of the caller's in any state, marks
     nothing, refuses every other id alike, bodiless. Do not propose marking before writing,
     a lease column, or a wake for every recently seen recipient.

@@ -99,6 +99,32 @@ func TestMailBlockOf(t *testing.T) {
 	}
 }
 
+// landMailWait lands bravo's mail wait the way a coordinator's turn does
+// (#217): alpha replies, and bravo's inbox read drains it, so no Stop hold
+// carries mail and the wait reads LANDED while no block has polled it.
+func landMailWait(t *testing.T, f *fixture) {
+	t.Helper()
+	f.asSession("sess-a", func() {
+		if _, errw, code := f.run(t, f.repo, "", "msg", "bravo", "ok"); code != 0 {
+			t.Fatal(errw)
+		}
+	})
+	f.asSession("sess-b", func() {
+		if _, errw, code := f.run(t, f.wtB, "", "inbox"); code != 0 {
+			t.Fatal(errw)
+		}
+		out, errw, code := f.run(t, f.wtB, "", "who", "sess-b")
+		if code != 0 {
+			t.Fatal(errw)
+		}
+		// The positive control that the fixture made the gap: the wait
+		// is no longer PENDING.
+		if !strings.Contains(out, "LANDED: mail #") {
+			t.Fatalf("want bravo's wait LANDED:\n%s", out)
+		}
+	})
+}
+
 // The task text never reaches the hook's output: the marker in a running
 // command is tested, and the hold that follows carries the hint alone.
 const taskMarker = "zz-task-text-zz"
@@ -117,25 +143,36 @@ func TestStopReadsBackgroundTasksForAMailWait(t *testing.T) {
 		wait  []string // bravo's wait arguments; nil declares none
 		tasks string   // background_tasks raw; "" absent
 		held  bool
+		// landed: alpha replies after the declaration and bravo reads its
+		// inbox, so the wait has LANDED while its block has not yet polled.
+		landed bool
 	}{
 		// The positive control for every silence below: a pending mail
 		// wait and a list naming no running block. The dead block's shape.
-		{"a mail wait, an empty list: held", []string{"--for-mail", "--until", "2h"}, "[]", true},
-		{"a mail wait, only another job running: held", []string{"--for-mail", "--until", "2h"}, running("go test " + taskMarker), true},
-		{"a mail wait, its block finished: held", []string{"--for-mail", "--until", "2h"}, "[" + shellTask("completed", mailBlockCmd) + "]", true},
-		{"a mail wait, its block running: quiet", []string{"--for-mail", "--until", "2h"}, running(mailBlockCmd + " --note " + taskMarker), false},
-		{"a mail wait, the fleet spelling running: quiet", []string{"--for-mail", "--until", "2h"}, running(fleetBlockCmd), false},
+		{"a mail wait, an empty list: held", []string{"--for-mail", "--until", "2h"}, "[]", true, false},
+		{"a mail wait, only another job running: held", []string{"--for-mail", "--until", "2h"}, running("go test " + taskMarker), true, false},
+		{"a mail wait, its block finished: held", []string{"--for-mail", "--until", "2h"}, "[" + shellTask("completed", mailBlockCmd) + "]", true, false},
+		{"a mail wait, its block running: quiet", []string{"--for-mail", "--until", "2h"}, running(mailBlockCmd + " --note " + taskMarker), false, false},
+		{"a mail wait, the fleet spelling running: quiet", []string{"--for-mail", "--until", "2h"}, running(fleetBlockCmd), false, false},
 		// Condition 3: no list to read is today's answer, the wait silences.
-		{"a mail wait, the key absent: quiet", []string{"--for-mail", "--until", "2h"}, "", false},
-		{"a mail wait, null: quiet", []string{"--for-mail", "--until", "2h"}, "null", false},
-		{"a mail wait, not a list: quiet", []string{"--for-mail", "--until", "2h"}, `{"tasks":[]}`, false},
-		{"a mail wait, a malformed entry: quiet", []string{"--for-mail", "--until", "2h"}, `[{"type":"shell","status":"running"}]`, false},
+		{"a mail wait, the key absent: quiet", []string{"--for-mail", "--until", "2h"}, "", false, false},
+		{"a mail wait, null: quiet", []string{"--for-mail", "--until", "2h"}, "null", false, false},
+		{"a mail wait, not a list: quiet", []string{"--for-mail", "--until", "2h"}, `{"tasks":[]}`, false, false},
+		{"a mail wait, a malformed entry: quiet", []string{"--for-mail", "--until", "2h"}, `[{"type":"shell","status":"running"}]`, false, false},
+		// #217: mail drained in the turn lands the wait before its block's
+		// next poll. Its block still running: quiet; gone: held.
+		{"a mail wait landed, its block still running: quiet", []string{"--for-mail", "--until", "2h"}, running(mailBlockCmd), false, true},
+		{"a mail wait landed, the fleet spelling running: quiet", []string{"--for-mail", "--until", "2h"}, running(fleetBlockCmd), false, true},
+		{"a mail wait landed, an empty list: held", []string{"--for-mail", "--until", "2h"}, "[]", true, true},
+		{"a mail wait landed, only another job running: held", []string{"--for-mail", "--until", "2h"}, running("go test " + taskMarker), true, true},
 		// Condition 2: mail waits only. A timer and a claim wait silence
 		// whatever the list says.
-		{"a timer, an empty list: quiet", []string{"--until", "2h"}, "[]", false},
-		{"a claim wait with no block, an empty list: quiet", []string{"--on", "other", "--until", "2h"}, "[]", false},
-		// No wait at all: a running block in the list declares nothing.
-		{"no wait, a mail block listed: held", nil, running(mailBlockCmd), true},
+		{"a timer, an empty list: quiet", []string{"--until", "2h"}, "[]", false, false},
+		{"a claim wait with no block, an empty list: quiet", []string{"--on", "other", "--until", "2h"}, "[]", false, false},
+		// No open wait in this ledger: a running block declares nothing
+		// here; it may be another repository's wait (#217, Codex code pass).
+		{"no wait, a mail block listed: held", nil, running(mailBlockCmd), true, false},
+		{"no wait, an empty list: held", nil, "[]", true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -158,6 +195,9 @@ func TestStopReadsBackgroundTasksForAMailWait(t *testing.T) {
 					}
 				}
 			})
+			if tc.landed {
+				landMailWait(t, f)
+			}
 			out, errw, code := f.run(t, f.wtB, stopPayloadTasks("sess-b", f.wtB, tc.tasks), "idle")
 			if code != 0 {
 				t.Fatalf("idle: exit %d: %s", code, errw)
@@ -190,12 +230,19 @@ func TestStopDeadMailWaitThenTheJobSample(t *testing.T) {
 		job         bool   // a shell of its own, five minutes old
 		tasks       string // background_tasks
 		held        bool
+		landed      bool // landMailWait before the Stop (#217)
 	}{
-		{"no job, the block gone: held", false, false, "[]", true},
-		{"its own job, the block gone: quiet by the sample", false, true, "[]", false},
-		{"a coordinator, its own job, the block gone: held", true, true, "[]", true},
-		{"a coordinator, its own job, the block running: quiet", true, true, running, false},
-		{"a coordinator, no job, the key absent: quiet", true, false, "", false},
+		{"no job, the block gone: held", false, false, "[]", true, false},
+		{"its own job, the block gone: quiet by the sample", false, true, "[]", false, false},
+		{"a coordinator, its own job, the block gone: held", true, true, "[]", true, false},
+		{"a coordinator, its own job, the block running: quiet", true, true, running, false, false},
+		{"a coordinator, no job, the key absent: quiet", true, false, "", false, false},
+		// #217, the shape reported: a coordinator's mail drained in its
+		// turn, its block not yet polled. Told to arm, it replaced the
+		// declaration and the block's exit 4 woke it for nothing.
+		{"a coordinator, the wait landed, its block still running: quiet", true, false, running, false, true},
+		{"a coordinator, its own job, the wait landed, its block still running: quiet", true, true, running, false, true},
+		{"a coordinator, the wait landed, the block gone: held", true, false, "[]", true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -227,6 +274,9 @@ func TestStopDeadMailWaitThenTheJobSample(t *testing.T) {
 					t.Fatal(errw)
 				}
 			})
+			if tc.landed {
+				landMailWait(t, f)
+			}
 			f.procs = []procEntry{
 				{PID: 500, PPID: 1, Comm: "claude", Born: 1},
 				{PID: 30, PPID: 500, Comm: "zsh", Born: f.clock.Add(-5 * time.Minute).UnixMicro()},
