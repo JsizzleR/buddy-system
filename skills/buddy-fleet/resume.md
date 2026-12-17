@@ -105,7 +105,8 @@ Otherwise:
    `<item>_2` is its LABEL, the one after it `<item>_3`, with `_` and never
    `-`: you now hold the old lane's claims, lanes often name a second claim
    with a `-2`, and a label that is another session's open, unparked slug is
-   refused (D-206). Not `.` either: herdr refuses it in an agent name. The brief holds:
+   refused (D-206). Not `.` either: herdr refuses it in an agent name, as it does
+   a name over 32 characters, the `_2` counted. The brief holds:
    - The item's own brief, by path, with its base, tier, round ceiling, model
      and claim description tokens, and every relay or assignment you sent the
      lane since (`buddy sent`), an operator's decision keeping its mark and

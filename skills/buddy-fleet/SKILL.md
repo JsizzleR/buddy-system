@@ -30,11 +30,11 @@ nobody authorised.
 - **Open a lane in a new herdr tab** (the operator can see it and approve in
   it). Your workspace is the part of `$HERDR_PANE_ID` before the colon:
   `herdr tab create --workspace <ws> --cwd <repo> --label <label> --env BUDDY_LABEL=<label> [--env BUDDY_CHAT=off] --no-focus`
-  prints the new tab's `root_pane` id (`BUDDY_LABEL` makes the lane's `hello`
-  wear that label, so `buddy msg <label>` reaches it;
-  a label is `a-z 0-9 . _ -`, a letter or digit at each end, not another
-  session's id or open slug, else the lane wears `<repo>/s-<8hex>`, as every
-  lane does without one, warned in its digest; `BUDDY_CHAT=off` drops the
+  prints the new tab's `root_pane` id (`BUDDY_LABEL` names the lane for
+  `buddy msg`; the label is herdr's agent name too: 1-32 of `a-z 0-9 _ -`, a
+  letter first, or herdr refuses the start; a letter or digit last, not `all`,
+  `operator`, `you`, `agent`, `s-`-led or another session's id or open slug,
+  or the lane wears `<repo>/s-<8hex>`, warned in its digest; `BUDDY_CHAT=off` drops the
   digest's chat line, for a lane that never reads chat); then start and
   confirm a Claude lane in ONE foreground Bash call (tool timeout 120000),
   `buddy mem admit lane && { <start> ><log> 2>&1; <poll>; buddy who <uuid>; }`:

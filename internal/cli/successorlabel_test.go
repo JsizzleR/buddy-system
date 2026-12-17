@@ -21,7 +21,7 @@ import (
 
 // herdrAgentName is herdr's rule for an agent name, as its binary prints it
 // ("start with a lowercase letter and contain only lowercase letters, digits,
-// '-' or '_' (1-32 characters)"), read 2026-12-15.
+// '-' or '_' (1-32 characters)"), read 2026-12-15 and measured on 0.9.5.
 var herdrAgentName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 func TestASuccessorLabelIsFreeWhereItsPredecessorsSlugsAreNot(t *testing.T) {
@@ -51,6 +51,79 @@ func TestASuccessorLabelIsFreeWhereItsPredecessorsSlugsAreNot(t *testing.T) {
 	b.ok(t, "sess-a", "release", "fix-74", "fix-74-2", "--to", label)
 	if out := b.ok(t, "sess-a", "who", "sess-d"); !strings.Contains(out, "CLAIMS HELD  2") {
 		t.Fatalf("the successor does not hold both claims:\n%s", out)
+	}
+}
+
+// The launch recipe's label is a buddy label AND a herdr agent name (#201).
+//
+// THE FAILURE. The recipe gave buddy's rule alone (a-z 0-9 . _ -, 1-64, a
+// letter or digit at each end), so a label with a dot, over 32 characters or
+// starting with a digit followed the recipe and had its start refused. Nor is
+// herdr's rule enough: it admits `ab-`, `all` and `s-ab`, which hello drops.
+//
+// So the recipe's words are pinned, and the predicate they spell is held equal
+// to both rules at once: a change to fence.ValidLabel fails here. A change to
+// herdr's does not (nothing here runs herdr); it is re-measured by hand, with
+// `herdr agent start <name> --kind claude --pane <no such pane>`.
+func TestTheLaunchRecipesLabelRuleIsBuddysAndHerdrs(t *testing.T) {
+	const rule = "the label is herdr's agent name too: 1-32 of `a-z 0-9 _ -`, a letter first, or herdr refuses the start; " +
+		"a letter or digit last, not `all`, `operator`, `you`, `agent`, `s-`-led or another session's id or open slug"
+	b, err := os.ReadFile("../../skills/buddy-fleet/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(strings.Fields(string(b)), " "), rule) {
+		t.Fatalf("the launch recipe does not say:\n%s", rule)
+	}
+	in := func(c byte, set string) bool { return strings.IndexByte(set, c) >= 0 }
+	const letters, digits = "abcdefghijklmnopqrstuvwxyz", "0123456789"
+	stated := func(l string) bool { // the sentence above, clause by clause
+		if len(l) < 1 || len(l) > 32 {
+			return false
+		}
+		for i := range len(l) {
+			if !in(l[i], letters+digits+"_-") {
+				return false
+			}
+		}
+		if !in(l[0], letters) || !in(l[len(l)-1], letters+digits) {
+			return false
+		}
+		return l != "all" && l != "operator" && l != "you" && l != "agent" && !strings.HasPrefix(l, "s-")
+	}
+	// Every string of up to four bytes over one of each class, then the words
+	// and the lengths a short string cannot reach.
+	names := []string{"", "all", "operator", "you", "agent", "s-abcdef", "alls", "operator_2"}
+	for _, n := range []int{31, 32, 33, 64, 65} {
+		names = append(names, strings.Repeat("a", n))
+	}
+	short := []string{""}
+	for range 4 {
+		var next []string
+		for _, n := range short {
+			for _, c := range []string{"a", "s", "0", "_", "-", ".", "A", " "} {
+				next = append(next, n+c)
+			}
+		}
+		names, short = append(names, next...), next
+	}
+	var both, buddyOnly, herdrOnly int
+	for _, n := range names {
+		buddy, herdr := fence.ValidLabel(n), herdrAgentName.MatchString(n)
+		if got := stated(n); got != (buddy && herdr) {
+			t.Errorf("%q: the recipe's rule says %v, buddy %v, herdr %v", n, got, buddy, herdr)
+		}
+		switch {
+		case buddy && herdr:
+			both++
+		case buddy:
+			buddyOnly++
+		case herdr:
+			herdrOnly++
+		}
+	}
+	if both == 0 || buddyOnly == 0 || herdrOnly == 0 {
+		t.Fatalf("the names do not tell the two rules apart: both %d, buddy only %d, herdr only %d", both, buddyOnly, herdrOnly)
 	}
 }
 

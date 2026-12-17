@@ -15877,6 +15877,8 @@ that comment: NOT FIXED, 4 raised, 4 fixed in the comment alone (`all` broadcast
 two rows wear refuses as ambiguous; a known session's refused refresh keeps its row; an
 unregistered session's write is not refused for that), unverified at the ceiling (Open).
 
+*Amended 2026-12-16 (two-wordings, run r1216b, issue #201):* the rule here is buddy's own and does not change. The fleet skill's launch recipe passes the same label to `herdr agent start` as the agent's name, where herdr's rule is narrower (0.9.5, its name check alone, no agent started: `a.b`, `1ab`, `Ab` and 33 characters are `invalid_agent_name`; 32 characters and `a_b-2` pass, and so do `ab-`, `ab_` and `s-ab`, which this rule refuses). So the recipe states what satisfies both: 1-32 of `a-z 0-9 _ -`, a letter first, a letter or digit last, no reserved word, not `s-`-led. A label worn outside herdr keeps this entry's rule.
+
 ## D-207 — `buddy-adapter` reads each Codex method's own fields by exact key; a field a state-moving method cannot read ends the transport, never drops the event; a request with no native refusal on offer stays pending only under its own tracked turn, published as `observation_gap` (else the transport ends); Claude's F-07 answers carry the write deadline (amends D-202)
 
 2026-11-17 · run r1117b, lane adapter-drops (Opus 5.5 at high), under orc-3. Class code, tier full.
