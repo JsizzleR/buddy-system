@@ -129,37 +129,51 @@ func TestMsgNamesTheOwedWaitExactlyWhenTheStopWouldHold(t *testing.T) {
 		to    string // the judged send's target
 		codex bool   // the sender runs under Codex (no Stop holds there)
 		owed  bool
+		// stop: the Stop holds where the send is quiet. Only an open mail
+		// row whose verdict is in: the send cannot see whether its block
+		// still runs, and this Stop has no list to say (#218).
+		stop bool
 	}{
-		{"a claim, a READY to a live peer, no wait", claimB, "alpha", false, true},
-		{"a ruling received earlier, a reply sent", func(t *testing.T, f *fixture) { claimB(t, f); ruling(t, f) }, "alpha", false, true},
-		{"no claim held", func(*testing.T, *fixture) {}, "alpha", false, false},
+		{"a claim, a READY to a live peer, no wait", claimB, "alpha", false, true, false},
+		{"a ruling received earlier, a reply sent", func(t *testing.T, f *fixture) { claimB(t, f); ruling(t, f) }, "alpha", false, true, false},
+		{"no claim held", func(*testing.T, *fixture) {}, "alpha", false, false, false},
 		{"a timer declared first", func(t *testing.T, f *fixture) {
 			claimB(t, f)
 			as(t, f, "sess-b", f.wtB, "wait", "--until", "2h")
-		}, "alpha", false, false},
+		}, "alpha", false, false, false},
 		{"a mail wait declared first", func(t *testing.T, f *fixture) {
 			claimB(t, f)
 			as(t, f, "sess-b", f.wtB, "wait", "--for-mail", "--until", "2h")
-		}, "alpha", false, false},
-		// A landed mail wait is spent (D-208): owed again.
-		{"a mail wait that landed", func(t *testing.T, f *fixture) {
+		}, "alpha", false, false, false},
+		// A landed mail wait is spent (D-208): owed again, at the Stop. While
+		// its row is open its block may not have polled yet, and a send that
+		// said to arm made the session replace it, exit 4 (#218): the send is
+		// quiet, as for a PENDING wait whose block it cannot see either.
+		{"a mail wait that landed, its row open", func(t *testing.T, f *fixture) {
 			claimB(t, f)
 			as(t, f, "sess-b", f.wtB, "msg", "alpha", "READY")
 			as(t, f, "sess-b", f.wtB, "wait", "--for-mail", "--until", "2h")
 			ruling(t, f)
-		}, "alpha", false, true},
-		{"a send to itself", claimB, "bravo", false, false},
-		{"a broadcast, no direct exchange", claimB, "all", false, false},
-		{"a broadcast after a direct exchange", func(t *testing.T, f *fixture) { claimB(t, f); ruling(t, f) }, "all", false, true},
+		}, "alpha", false, false, true},
+		{"a mail wait that landed, its row closed by a check", func(t *testing.T, f *fixture) {
+			claimB(t, f)
+			as(t, f, "sess-b", f.wtB, "msg", "alpha", "READY")
+			as(t, f, "sess-b", f.wtB, "wait", "--for-mail", "--until", "2h")
+			ruling(t, f)
+			as(t, f, "sess-b", f.wtB, "wait", "check")
+		}, "alpha", false, true, false},
+		{"a send to itself", claimB, "bravo", false, false, false},
+		{"a broadcast, no direct exchange", claimB, "all", false, false, false},
+		{"a broadcast after a direct exchange", func(t *testing.T, f *fixture) { claimB(t, f); ruling(t, f) }, "all", false, true, false},
 		{"a send to an ended peer", func(t *testing.T, f *fixture) {
 			claimB(t, f)
 			if _, errw, code := f.run(t, f.repo, hookJSON("sess-a", f.repo, "", ""), "bye"); code != 0 {
 				t.Fatal(errw)
 			}
-		}, "sess-a", false, false},
+		}, "sess-a", false, false, false},
 		// Owed by every clause, but Codex's idle is unsupported: no Stop
 		// would hold, so the clause would promise what nothing does.
-		{"under Codex", claimB, "alpha", true, false},
+		{"under Codex", claimB, "alpha", true, false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -189,7 +203,7 @@ func TestMsgNamesTheOwedWaitExactlyWhenTheStopWouldHold(t *testing.T) {
 				t.Fatalf("idle: exit %d: %s", code, errw)
 			}
 			reason, _ := stopBlock(t, sout)
-			if held := strings.Contains(reason, hint); held != tc.owed {
+			if held := strings.Contains(reason, hint); held != (tc.owed || tc.stop) {
 				t.Fatalf("Stop held for the line=%v, the send said %v:\n%s", held, tc.owed, reason)
 			}
 		})

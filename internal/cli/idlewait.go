@@ -341,6 +341,12 @@ type owedState struct {
 // questions are asked of it (mailBlockOf, subagentWillWake), and a caller
 // without one passes nil, which answers both as before either was asked.
 func owedOf(env Env, id string, st, fleet *store.Store, tasks json.RawMessage) owedState {
+	return owedRead(env, id, st, fleet, tasks, mailBlockOf(tasks))
+}
+
+// owedRead is owedOf with the block already read: a Stop reads it from its
+// list (mailBlockOf), and msg, which has none, passes taskNoList (#218).
+func owedRead(env Env, id string, st, fleet *store.Store, tasks json.RawMessage, block taskRead) owedState {
 	now := nowOf(env)
 	var o owedState
 	var err error
@@ -355,13 +361,12 @@ func owedOf(env Env, id string, st, fleet *store.Store, tasks json.RawMessage) o
 	if !o.home && !o.fleet {
 		return o
 	}
-	block := mailBlockOf(tasks)
 	for _, s := range []*store.Store{st, fleet} {
 		if s == nil {
 			continue
 		}
 		w, armed, err := s.ArmedWait(id, now)
-		if err != nil || (armed && waitWillWake(w, block)) || openMailBlocked(w, block) {
+		if err != nil || (armed && waitWillWake(w, block)) || openMailBlocked(w, block, now) {
 			return owedState{quiet: true}
 		}
 	}
@@ -396,8 +401,23 @@ func owedOf(env Env, id string, st, fleet *store.Store, tasks json.RawMessage) o
 // a `wait check` that closes a landed row before its block polls leaves the
 // gap D-276 closes (the skill says not to re-arm while a block runs); and,
 // as for waitWillWake, a match by text.
-func openMailBlocked(w store.Wait, tasks taskRead) bool {
-	return w.IsMail() && w.Decl != "" && tasks == taskMailBlock
+//
+// AND AT A SEND (#218). msg has no list (taskNoList), and judged the open
+// landed row as no wait: a coordinator that drained its mail and answered a
+// lane in the same turn, inside the block's poll, read "no wait declared ...
+// run `buddy wait --for-mail --block`", re-declared, and the running block
+// exited 4: the wake D-276 removed at the Stop, back at the send. An open
+// mail row that LANDED now silences the send's clause, as a PENDING one
+// already did there (waitWillWake); the Stop, which reads the list, judges
+// again at the turn's end and holds where the block is gone. Only LANDED
+// (Codex code pass): an EXPIRED row left open by a wait with no block is a
+// session that needs telling, and a block over one exits at its own poll
+// anyway. A Stop with no list to read (taskUnknown) is judged as before.
+func openMailBlocked(w store.Wait, tasks taskRead, now time.Time) bool {
+	if !w.IsMail() || w.Decl == "" {
+		return false
+	}
+	return tasks == taskMailBlock || (tasks == taskNoList && w.Verdict(now) == store.WaitLanded)
 }
 
 // taskRead is what a Claude Stop's `background_tasks` says about the
@@ -407,12 +427,15 @@ type taskRead int
 const (
 	// taskUnknown: no list to read (the key missing or null, a value that is
 	// not a list of objects, a shell entry whose status or command is not a
-	// string; a Codex Stop; msg, which has no Stop input). Today's answer.
+	// string; a Codex Stop). Today's answer. msg has its own: taskNoList.
 	taskUnknown taskRead = iota
 	// taskNoMailBlock: a list, `[]` included, naming no running mail wait.
 	taskNoMailBlock
 	// taskMailBlock: a running shell task whose command is a mail wait's block.
 	taskMailBlock
+	// taskNoList: the caller has no Stop input at all (msg's owedAtSend): an
+	// open mail row may have a block running, and only the Stop can see it.
+	taskNoList
 )
 
 // waitWillWake reports that a PENDING wait can still wake the session, so it
@@ -733,7 +756,8 @@ const owedSendNoteCoordinator = "no wait declared: if this response ends your tu
 // not owing, so a turn a Stop already continued is still told (its Stop is
 // silent: D-242's Recorded open (1)). A send has no Stop input, so a mail
 // wait whose block is gone silences the clause as before D-261 R3 and only
-// the Stop's line catches it (no list: taskUnknown). For the same reason a
+// the Stop's line catches it (no list: taskNoList), and so does an open mail
+// row whose verdict is in, its block not yet polled (#218, openMailBlocked). For the same reason a
 // lane whose subagent runs is still told here what its Stop will not say
 // (#194), the one case where the two differ that way. Left so: no ledger row
 // names a subagent, and the clause is conditional ("to rest for a reply").
@@ -780,7 +804,7 @@ func owedAtSend(st *store.Store, rc repoContext, env Env) string {
 		defer fb.close()
 		fleet = fb.st
 	}
-	o := owedOf(env, id, home, fleet, nil)
+	o := owedRead(env, id, home, fleet, nil, taskNoList)
 	v := o.verb(true, true)
 	if v == "" {
 		return ""

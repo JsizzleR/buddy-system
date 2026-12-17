@@ -137,6 +137,32 @@ USAGE = ("usage: overhead-report.sh [--weeks N] [--repo] [--jobs N]\n"
 #                      3 expired, 4 replaced (cleared or replaced), 5
 #                      session-ended; stopped; other. It is the CALL's exit
 #                      status: a call with a later segment reports that one.
+#
+# Added by #218 (what a coordinator pays per lane launch; none moves a number
+# above, each is a new table, W and W2):
+#   wake cause         what opened a coordinator's turn (WAKE_CAUSES), from
+#                      its trigger and the inbox lines read in the WHOLE turn
+#                      (BUDDY MESSAGES hook text, `buddy inbox` results):
+#                      operator (operator-typed); for a mail turn (a
+#                      peer:buddy-wake, or a mail wait's notice that landed,
+#                      exit 0): lane-mail (a line from a peer sender that is
+#                      not a hand-on), other-mail (lines from the operator or
+#                      a coordinator only), hand-on (every line read is
+#                      release --to's notice, "handed you ..."), mail-unread
+#                      (no inbox line read in the turn); peer-message (any
+#                      other cross-session message); mail-wait-replaced (a
+#                      mail wait's notice, exit 4: re-armed over itself or
+#                      cleared); wait-other (any other wait's notice);
+#                      background-job (a test, subagent or other job's
+#                      notice, a subagent's handback); keep-alive
+#                      (scheduled); other.
+#   lane               a distinct label a coordinator started (`herdr agent
+#                      start <label>`, `claude --bg ... -n <label>`) or read
+#                      mail from (a peer-class inbox sender), per week, held
+#                      as a digest and never printed. A batch script's lanes
+#                      count once they mail: its argv names none.
+#   run                a distinct slug a coordinator claimed with a
+#                      `.buddy/slot/main` scope (a run forming), per week.
 # ======================================================================
 HANDOFF_AT = 300000
 
@@ -275,7 +301,7 @@ IN_RUN = re.compile(r"^--?in-run(?:=|$)")
 # Literals of buddy's non-test Go source the #150 definitions rest on;
 # check-overhead-report.sh greps each beside the marker needles: the wake
 # line, an inbox line's head, the park flag.
-SOURCE_NEEDLES = [WAKE_NEEDLE, "buddy mail #", "  #%d ", "--in-run"]
+SOURCE_NEEDLES = [WAKE_NEEDLE, "buddy mail #", "  #%d ", "--in-run", "handed you "]
 # Adjacent turns one message can cause twice: a SendMessage wake and the
 # landing of a `buddy wait --block` the recipient had open (#150).
 DOUBLE_WAKE = frozenset([("peer:buddy-wake", "task:wait"), ("task:wait", "peer:buddy-wake")])
@@ -297,6 +323,18 @@ WAIT_ENDS = ["landed", "expired", "replaced", "session-ended", "stopped", "other
 WAIT_EXITS = {"0": "landed", "3": "expired", "4": "replaced", "5": "session-ended"}
 WAIT_SUBS = frozenset(["check", "clear", "ls"])
 GO_FALSE = frozenset(["0", "f", "F", "false", "FALSE", "False"])  # strconv.ParseBool's
+# #218. One inbox line (inboxLine; `buddy inbox` prints it without its two
+# leading spaces, hook text with them: Codex code pass): its [sender] slot (fence.Slot: bare, or a
+# quoted string) and whether its body is release --to's notice to the new
+# holder (cli.go's "handed you "; SOURCE_NEEDLES holds the literal).
+WAKE_CAUSES = ["operator", "lane-mail", "hand-on", "other-mail", "mail-unread", "peer-message",
+               "mail-wait-replaced", "wait-other", "background-job", "keep-alive", "other"]
+INBOX_LINE = re.compile(r'(?m)^(?:  )?#\d+ (?:(?:CORRECTS|SUPERSEDED|declared) [^\n]*? — )?'
+                        r'\[(?:"((?:[^"\\\n]|\\.){0,256})"|([^\]\n]{0,64}))\] (handed you )?')
+HANDON_BODY = "handed you "
+SLOT_MAIN = ".buddy/slot/main"
+SCOPE_FLAG = re.compile(r"^--?scope(?:=(.*))?$")
+BG_JOBS = frozenset(["task:test", "task:subagent", "task:other", "peer:subagent-handback"])
 WAIT_ON = re.compile(r"^--?on(?:=|$)")
 # The harness's own words closing a background job's notice (counted over
 # this machine's transcripts on 2026-12-01: `completed (exit code 0)`,
@@ -676,8 +714,9 @@ def judge(cmd, depth=0):
     """-> (verbs in order, other segment count, has_commit, test segments,
     non-test segments, buddy segments found inside a substitution, acts: the
     #150 act of each outer segment, waits: the #185 wait kind of each outer
-    wait segment)."""
+    wait segment, marks: #218's lane starts and run claims, outer only)."""
     verbs, other, commit, ntest, nontest, insub, acts, waits = [], 0, False, 0, 0, 0, set(), []
+    marks = []
     segs = split_segments(cmd)
     if not depth:
         for i, s in enumerate(segs):
@@ -690,6 +729,8 @@ def judge(cmd, depth=0):
         bodies, outer = substitutions(s) if depth < SUBST_DEPTH else ([], s)
         tok = strip_prefix(tokens(outer))
         v = buddy_verb(tok)
+        if not depth:
+            marks += launch_marks(v, tok)
         if v is not None:
             verbs.append(v)
             if depth:
@@ -724,17 +765,17 @@ def judge(cmd, depth=0):
         # move its coordination-only share (1,048 -> 1,034 requests, week of
         # 11-16, measured).
         for body in bodies:
-            sv, _so, _sc, _st, _sn, si, _sa, _sw = judge(body, depth + 1)
+            sv, _so, _sc, _st, _sn, si, _sa, _sw, _sm = judge(body, depth + 1)
             verbs += sv
             insub += si
-    return verbs, other, commit, ntest, nontest, insub, acts, waits
+    return verbs, other, commit, ntest, nontest, insub, acts, waits, marks
 
 
 def classify_bash(cmd):
     """-> dict(verb=first or None, verbs, coord, commit, testonly, loose, insub,
     acts). A test-only call's acts are test-run alone: a `| tail` or a
     `buddy mem admit` wrapper is the cost of running it."""
-    verbs, other, commit, ntest, nontest, insub, acts, waits = judge(cmd)
+    verbs, other, commit, ntest, nontest, insub, acts, waits, marks = judge(cmd)
     if ntest > 0 and nontest == 0:
         acts = {"test-run"} | (acts & {"state-note"})
     loose = 0
@@ -744,7 +785,7 @@ def classify_bash(cmd):
             loose = max(loose, 2 if w in VERBS else 1)
     return dict(verb=verbs[0] if verbs else None, verbs=verbs, coord=bool(verbs) and other == 0,
                 commit=commit, testonly=ntest > 0 and nontest == 0, loose=loose, insub=insub,
-                acts=acts, waits=waits)
+                acts=acts, waits=waits, marks=marks)
 
 
 # ---------------------------------------------------------------- per file
@@ -786,6 +827,69 @@ def senders_of(s):
         out.add("operator" if lb == "operator" or lb.startswith("operator (") else
                 "coordinator" if lb.startswith("orc-") else "peer")
     return frozenset(out)
+
+
+def digest(v):
+    """A value held to tell two apart, never printed (#218)."""
+    return hashlib.sha1(v.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+def inbox_reads(s):
+    """#218: (the kinds of the inbox lines in s, digests of their peer-class
+    senders' labels). A kind is hand-on (release --to's notice), lane-mail
+    (any other line from a peer) or other-mail (the operator, a coordinator)."""
+    kinds, lanes = set(), set()
+    for m in INBOX_LINE.finditer(s):
+        lb = m.group(1) if m.group(1) is not None else (m.group(2) or "")
+        peer = not (lb == "operator" or lb.startswith("operator (") or lb.startswith("orc-"))
+        if m.group(3):
+            kinds.add("hand-on")
+        else:
+            kinds.add("lane-mail" if peer else "other-mail")
+        if peer and lb:
+            lanes.add(digest(lb.split(" (", 1)[0]))  # `--from <tag>` reads "<label> (<tag>)"
+    return frozenset(kinds), frozenset(lanes)
+
+
+def wake_cause(trig, kind, end, kinds):
+    """#218: a coordinator turn's cause (WAKE_CAUSES). kind and end are its
+    wait's (task:wait only); kinds, the inbox line kinds read in the turn."""
+    if trig == "operator-typed":
+        return "operator"
+    if trig == "peer:buddy-wake" or (trig == "task:wait" and kind == "mail" and end == "landed"):
+        for k in ("lane-mail", "other-mail", "hand-on"):
+            if k in kinds:
+                return k
+        return "mail-unread"
+    if trig == "peer:session":
+        return "peer-message"
+    if trig == "task:wait":
+        return "mail-wait-replaced" if kind == "mail" and end == "replaced" else "wait-other"
+    if trig in BG_JOBS:
+        return "background-job"
+    return "keep-alive" if trig == "scheduled" else "other"
+
+
+def launch_marks(v, tok):
+    """#218: ("lane", digest) for a lane start, ("run", digest) for a run's
+    forming claim, from one stripped segment (v its buddy verb or None)."""
+    if v == "claim":
+        a = tok[2:]
+        sc = [m.group(1) if m.group(1) is not None else (a[i + 1] if i + 1 < len(a) else "")
+              for i, t in enumerate(a) for m in [SCOPE_FLAG.match(t)] if m]
+        if a and not a[0].startswith("-") and SLOT_MAIN in sc and not bool_flag(a, "dry-run"):
+            return [("run", digest(a[0]))]
+        return []
+    if v is not None or not tok:
+        return []
+    w = os.path.basename(tok[0])
+    if w == "herdr" and tok[1:3] == ["agent", "start"] and len(tok) > 3 and not tok[3].startswith("-"):
+        return [("lane", digest(tok[3]))]
+    if w == "claude" and "--bg" in tok:
+        for i, t in enumerate(tok[:-1]):
+            if t in ("-n", "--name"):
+                return [("lane", digest(tok[i + 1]))]
+    return []
 
 
 def turn_trigger(o, m):
@@ -944,9 +1048,10 @@ def parse_file(job):
                             tid = b.get("tool_use_id")
                             if isinstance(tid, str):
                                 ti = tools.get(tid) or {}
-                                snd = (senders_of(s) if "inbox" in (ti.get("verbs") or ())
-                                       or "BUDDY MESSAGES" in s else frozenset())
-                                results[tid] = (ordn, blen(s), dk, bool(CLAIM_REFUSED.search(s)), side, snd)
+                                ib = ("inbox" in (ti.get("verbs") or ())) or "BUDDY MESSAGES" in s
+                                snd = senders_of(s) if ib else frozenset()
+                                results[tid] = (ordn, blen(s), dk, bool(CLAIM_REFUSED.search(s)), side, snd,
+                                                inbox_reads(s) if ib else None)
                         elif b.get("type") == "text" and isinstance(src, str) and o.get("isMeta"):
                             tx = b.get("text") if isinstance(b.get("text"), str) else ""
                             R["metas"][src] = R["metas"].get(src, 0) + blen(tx)
@@ -963,7 +1068,7 @@ def parse_file(job):
             elif t == "attachment":
                 a = o.get("attachment") if isinstance(o.get("attachment"), dict) else {}
                 at = a.get("type") or ""
-                ev = a.get("hookEvent") if a.get("hookEvent") in HOOK_EVENTS else "(other)"
+                ev = a.get("hookEvent") if isinstance(a.get("hookEvent"), str) and a.get("hookEvent") in HOOK_EVENTS else "(other)"
                 txt = None
                 if at == "hook_additional_context":
                     txt, _ = text_of(a.get("content"))
@@ -983,7 +1088,8 @@ def parse_file(job):
                     key = (tu if isinstance(tu, str) else "", ev,
                            hashlib.sha1(txt.encode("utf-8", "surrogatepass")).hexdigest()[:16])
                     R["hooks"].append((ordn, ts, key, ev, kind, blen(txt), side, uuid,
-                                       senders_of(txt) if kind == "inbox" else frozenset()))
+                                       senders_of(txt) if kind == "inbox" else frozenset(),
+                                       inbox_reads(txt) if kind == "inbox" else None))
     return R
 
 
@@ -1151,6 +1257,11 @@ def aggregate(files, repo_prefix):
     V2 = {s: dd(lambda: [0, 0, 0, 0]) for s in scopes}
     V3 = {s: dd(lambda: [0, 0, 0]) for s in scopes}
     V4 = {s: dd(lambda: [0, 0]) for s in scopes}
+    # #218 (coordinator turns by cause; lanes, runs and coordinator sessions per week)
+    W = {s: dd(lambda: [0, 0, 0]) for s in scopes}
+    WL = {s: dd(set) for s in scopes}
+    WR = {s: dd(set) for s in scopes}
+    WS = {s: dd(set) for s in scopes}
     cav = collections.Counter()
     for k in ("files", "lines", "bad_lines", "unreadable_files", "synth", "dup_requests_dropped",
               "requests_no_ts", "compaction_boundaries", "tool_use_no_result", "hook_dup_dropped",
@@ -1381,7 +1492,8 @@ def aggregate(files, repo_prefix):
         # hook text (F)
         ssb = 0
         inbox_ords, handoff_ords, hook_list = [], [], []
-        for (o, ts, key, ev, kind, nb, side, uuid, snd) in R["hooks"]:
+        reads = []  # #218: (ord, week, inbox reads) of the main thread
+        for (o, ts, key, ev, kind, nb, side, uuid, snd, ib) in R["hooks"]:
             if side or ts is None:
                 continue
             k2 = (sess, key)
@@ -1400,6 +1512,8 @@ def aggregate(files, repo_prefix):
             if ev == "SessionStart":
                 ssb += nb
             hook_list.append((o, kind, snd))
+            if ib is not None:
+                reads.append((o, wk, ib))
             if kind == "inbox":
                 inbox_ords.append(o)
             elif kind == "handoff-size":
@@ -1410,6 +1524,22 @@ def aggregate(files, repo_prefix):
         # hook text since the previous request
         turns = sorted(R["turns"])
         t_ords = [x[0] for x in turns]
+        # #218: inbox reads in results join the hook's, each keyed by its request's week
+        for t, v in results.items():
+            if len(v) > 6 and v[6] is not None and not v[4] and (tools.get(t) or {}).get("mid") in req_of:
+                reads.append((v[0], req_of[tools[t]["mid"]][2], v[6]))
+        reads.sort(key=lambda x: x[0])
+        r_ords = [x[0] for x in reads]
+        if role == "coordinator":
+            for (_o, rw, ib) in reads:
+                for s in sc:
+                    WL[s][rw] |= ib[1]
+            for info in tools.values():
+                if info["mid"] not in req_of:
+                    continue
+                for (mk, dg) in info.get("marks") or ():
+                    for s in sc:
+                        (WL if mk == "lane" else WR)[s][req_of[info["mid"]][2]].add(dg)
         mail = sorted([(h[0], h[2]) for h in hook_list if h[2]] +
                       [(v[0], v[5]) for v in results.values() if v[5] and not v[4]])
         m_ords = [x[0] for x in mail]
@@ -1491,6 +1621,21 @@ def aggregate(files, repo_prefix):
                         v2[1] += tsize[t0]
                         v2[2] += tprompt[t0]
                         v2[3] += cls in ("no-call", "rearm-only")
+            if first[o] and role == "coordinator":
+                t0 = tstart[o]
+                wj = (tjob.get(t0) or {}).get("waits") or []
+                kind = next((k for k in wj if k != "not-a-wait"), "not-a-wait")
+                nx = t_ords[bisect.bisect_right(t_ords, t0)] if bisect.bisect_right(t_ords, t0) < len(t_ords) else 1 << 62
+                kinds = set()
+                for (ro, _rw, ib) in reads[bisect.bisect_right(r_ords, t0):bisect.bisect_left(r_ords, nx)]:
+                    kinds |= ib[0]
+                cause = wake_cause(trig[o], kind, R["ends"].get(t0, "other"), kinds)
+                for s in sc:
+                    w_ = W[s][(wk, cause)]
+                    w_[0] += 1
+                    w_[1] += tsize[t0]
+                    w_[2] += tprompt[t0]
+                    WS[s][wk].add(sess)
             if first[o]:
                 for s in sc:
                     TT[s][(wk, trig[o])].append((prompt, tsize[tstart[o]], tprompt[tstart[o]]))
@@ -1595,7 +1740,7 @@ def aggregate(files, repo_prefix):
     return dict(scopes=scopes, A=A, PROMPTS=PROMPTS, SESS_WEEK=SESS_WEEK, BIG=BIG, PREFIX=PREFIX,
                 C=C, DV=DV, F=F, SS=SS, G=G, GCLAIM=GCLAIM, H=H, I=I, J=J, K=K, L=L, MB=MB,
                 MW=MW, NS=NS, P=P, P2=P2, P3=P3, Q=Q, Q2=Q2, Q3=Q3, RW=RW, SP=SP, SP2=SP2, TT=TT, T2=T2,
-                U=U, U2=U2, U3=U3, V=V, V2=V2, V3=V3, V4=V4, cav=cav)
+                U=U, U2=U2, U3=U3, V=V, V2=V2, V3=V3, V4=V4, W=W, WL=WL, WR=WR, WS=WS, cav=cav)
 
 
 TAIL_BUCKETS = ["1-coord-only", "2-mixed", "3-text-only", "4-test-run", "5-other"]
@@ -1903,6 +2048,31 @@ def render_wakes(X, s, weeks, table):
           "request after it (week of that request) and the trigger of the turn after that one "
           "scope=%s" % s,
           ["week", "role", "next_act", "next_turn_trigger", "holds", "next_request_prompt_tok"], rows)
+    # #218: what a coordinator pays per lane launch and per run
+    def per(n, d):
+        return "%.2f" % (float(n) / d) if d else "NA"
+
+    rows = []
+    for k, v in sorted(X["W"][s].items(), key=lambda kv: (kv[0][0], ix(WAKE_CAUSES, kv[0][1]))):
+        if k[0] in weeks:
+            nl, nr = len(X["WL"][s][k[0]]), len(X["WR"][s][k[0]])
+            rows.append(k + tuple(v) + (per(v[0], nl), per(v[0], nr)))
+    table("W coordinator turns by wake cause (definitions: role, wake cause, lane, run; week of the "
+          "turn's first request); per_lane and per_run divide by W2's counts scope=%s" % s,
+          ["week", "cause", "turns", "requests", "prompt_tok", "turns_per_lane", "turns_per_run"], rows)
+    rows = []
+    for wk in weeks:
+        nt = sum(v[0] for k, v in X["W"][s].items() if k[0] == wk)
+        if not nt:
+            continue
+        nl, nr = len(X["WL"][s][wk]), len(X["WR"][s][wk])
+        mail = sum(v[0] for k, v in X["W"][s].items() if k[0] == wk and k[1] in (
+            "lane-mail", "hand-on", "other-mail", "mail-unread", "peer-message", "mail-wait-replaced"))
+        rows.append((wk, len(X["WS"][s][wk]), nt, nl, nr, per(nt, nl), per(nt, nr), per(mail, nl)))
+    table("W2 coordinator turns per lane and per run: lanes started or heard from, runs formed "
+          "(definitions: lane, run); mail_turns: W's mail causes and replaced mail waits scope=%s" % s,
+          ["week", "coordinator_sessions", "turns", "lanes", "runs", "turns_per_lane", "turns_per_run",
+           "mail_turns_per_lane"], rows)
 
 
 # ---------------------------------------------------------------- main
@@ -2061,6 +2231,7 @@ def _fixture(root):
     bash("m14", "t14", "cat README.md " + S, "text " + S, usage=(10, 2000, 100, 5))
     hook("Stop", "hook_blocking_error", "BUDDY: no wait is declared, so a reply sent while you rest wakes nothing " + S)
     hook(S, "hook_additional_context", "BUDDY CHAT ALERT " + S)   # event outside the fixed table
+    hook([S], "hook_additional_context", "BUDDY CHAT ALERT " + S, uid="h-list")  # an event that is no string
     lines.append('{"type":"assistant","message":{"content":"torn ' + S)                     # torn line
     lines.append(json.dumps({"type": "assistant", "timestamp": ts(),
                              "message": {"model": "<synthetic>", "content": [{"type": "text", "text": S}]}}))
@@ -2200,6 +2371,48 @@ def _fixture(root):
     res("t70b", "ok " + S)
     bash("m71", "t71", "buddy inbox && buddy wait --until 2h", "declared " + S)
     with open(os.path.join(proj, "s6.jsonl"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    # s7, week of 2025-12-22 (#218): a coordinator by its digest's label opens two lanes and forms a
+    # run in a typed turn (the run's claim twice: one run), then rests on a mail wait. Its notice
+    # (exit 0) opens a turn whose inbox read is a hand-on alone; a peer wake's turn reads a READY
+    # beside a hand-on (lane-mail: one turn carried both); a mail wait re-armed over itself (exit
+    # 4); a keep-alive fire; a test's notice; a wake whose turn reads no inbox line; a wake reading a
+    # hand-on from a third, quoted label, by hook text. Three lanes, one run, eight turns.
+    lines[:] = []
+    clock[0] = 35 * 86400
+    hook("SessionStart", "hook_success", "BUDDY: you are session orc-9 (%s). Claim " % S, uid="h7-1")
+    turn("human", "go " + S)
+    bash("m80", "t80", "herdr agent start lane-a --kind claude --pane p1 -- -n lane-a '%s'" % S, "x " + S)
+    bash("m81", "t81", "env -u CLAUDE_CODE_SESSION_ID claude --bg -n lane-b '%s'" % S, "x " + S)
+    bash("m82", "t82", "buddy claim r9 --desc '%s' --scope .buddy/slot/main --scope=.buddy/slot/r9 && "
+         "buddy claim r9 --desc x --scope .buddy/slot/r9 --scope .buddy/slot/main" % S, "ok " + S)
+    bash("m83", "t83", "buddy wait --for-mail --block", "started " + S)
+    notice("t83", "completed (exit code 0)")
+    bash("m84", "t84", "buddy inbox", '#3 [lane-a] handed you claim "x" (release --to) %s\n' % S)
+    bash("m85", "t85", "buddy wait --for-mail --block", "started " + S)
+    turn("peer", "<cross-session-message>" + S, meta=True,
+         origin={"kind": "peer", "from": "uds:/" + S,
+                 "body": "buddy mail #4 is queued for you (10:04:00Z): run buddy inbox"})
+    bash("m86", "t86", "buddy inbox", '#4 [lane-a] handed you x %s\n#5 ["lane-a (review)"] READY %s\n' % (S, S))
+    asst("m86b", [], text="ok " + S)
+    notice("t85", "failed with exit code 4")
+    bash("m87", "t87", "buddy wait --for-mail --block", "started " + S)
+    turn("scheduled", "tick " + S)
+    asst("m88", [], text="tick " + S)
+    bash("m89", "t89", "go test ./... " + S, "ok " + S)
+    notice("t89", "completed (exit code 0)")
+    asst("m90", [], text="tested " + S)
+    turn("peer", "<cross-session-message>" + S, meta=True,
+         origin={"kind": "peer", "from": "uds:/" + S,
+                 "body": "buddy mail #6 is queued for you (10:05:00Z): run buddy inbox"})
+    asst("m91", [], text="later " + S)
+    turn("peer", "<cross-session-message>" + S, meta=True,
+         origin={"kind": "peer", "from": "uds:/" + S,
+                 "body": "buddy mail #7 is queued for you (10:06:00Z): run buddy inbox"})
+    hook("UserPromptSubmit", "hook_additional_context",
+         'BUDDY MESSAGES (x):\n  #7 ["lane c"] handed you %s\n' % S, uid="h7-2")
+    asst("m92", [], text="noted " + S)
+    with open(os.path.join(proj, "s7.jsonl"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     return repo
 
@@ -2403,7 +2616,7 @@ def self_test(out, err):
     want(cav.get("bad_lines") == "1", "CAVEATS: the torn line is counted")
     want(cav.get("dup_requests_dropped") == "1", "CAVEATS: the resumed copy is dropped")
     want(cav.get("buddy_segments_inside_command_substitution") == "1", "CAVEATS: one segment inside $( )")
-    want(cav.get("calls_with_more_than_one_buddy_segment") == "3", "CAVEATS: m2, m62 and m71 have two segments or more")
+    want(cav.get("calls_with_more_than_one_buddy_segment") == "4", "CAVEATS: m2, m62, m71 and m82 have two segments or more")
     # #150/#153, over s3 (week of 2025-12-01)
     W3 = "2025-12-01"
 
@@ -2510,6 +2723,38 @@ def self_test(out, err):
          and row("V4@machine", WK, "other", "(no request)") == [WK, "other", "(no request)", "(none)", "1", "0"],
          "V4: a hold answered by a wait whose notice opens the next turn, and s1's hold with no "
          "request after it: %r" % (T.get("V4@machine"),))
+    # #218: s7's coordinator turns by cause, and per lane and per run
+    W7 = "2025-12-22"
+    for cause, n in (("operator", "1"), ("hand-on", "2"), ("lane-mail", "1"), ("mail-wait-replaced", "1"),
+                     ("keep-alive", "1"), ("background-job", "1"), ("mail-unread", "1")):
+        want(col("W@machine", 2, W7, cause) == n, "W: %s %s: %r" % (cause, n, T.get("W@machine")))
+    want(row("W@machine", W7, "operator") == [W7, "operator", "1", "4", "4440", "0.33", "1.00"],
+         "W: the typed turn's four requests, per lane (3) and per run (1): %r" % (row("W@machine", W7, "operator"),))
+    want(len([r for r in T.get("W@machine", []) if r[0] == W7]) == 7
+         and not [r for r in T.get("W@machine", []) if r[0] == W7 and r[1] in ("other", "wait-other", "other-mail")]
+         and not [r for r in T.get("W@machine", []) if r[0] in (WK, W3, W4)]
+         and col("W@machine", 2, W5, "wait-other") == "2" and col("W@machine", 2, W5, "mail-wait-replaced") == "1"
+         and col("W@machine", 2, W5, "mail-unread") == "1",
+         "W: seven causes in s7, none other; none for a session that is not a coordinator (s1, s3, s4); "
+         "s5's expired mail wait and landed claim wait are wait-other, its exit 4 replaced: %r"
+         % (T.get("W@machine"),))
+    want(row("W2@machine", W7) == [W7, "1", "8", "3", "1", "2.67", "8.00", "1.67"],
+         "W2: one coordinator, eight turns, three lanes (started, by --bg, heard by hook text), one run: %r"
+         % (row("W2@machine", W7),))
+    want(row("W2@repo", W7) == row("W2@machine", W7), "W2: the repo scope holds s7 too")
+    for txt, got in (('  #1 [lane-a] handed you x', ({"hand-on"}, 1)), ('#1 [lane-a] READY', ({"lane-mail"}, 1)), ('  #1 [orc-2] go\n  #2 [operator] hi', ({"other-mail"}, 0)),
+                     ('  #1 ["a] b"] handed you x', ({"hand-on"}, 1)), ('  #1 declared LEAD — [l] x', ({"lane-mail"}, 1)),
+                     ('  #1 [l] says handed you x', ({"lane-mail"}, 1)), ('no line [l] handed you', (set(), 0))):
+        k, ls = inbox_reads(txt)
+        want((set(k), len(ls)) == got, "inbox_reads %r: %r" % (txt, (set(k), len(ls))))
+    for cmd, marks in (("herdr agent start x --kind claude", ["lane"]), ("herdr agent start --help", []),
+                       ("buddy mem admit lane && { herdr agent start x >l 2>&1; buddy who u; }", ["lane"]),
+                       ("herdr tab create --label x", []), ("claude --bg -n y 'go'", ["lane"]), ("claude -n y", []),
+                       ("buddy claim r --scope .buddy/slot/main", ["run"]), ("buddy claim r --scope=.buddy/slot/main", ["run"]),
+                       ("buddy claim r --scope .buddy/slot/mainx", []), ("buddy claim --scope .buddy/slot/main", []),
+                       ("buddy claim r --scope .buddy/slot/main --dry-run", []),
+                       ('echo "$(herdr agent start z)"', [])):
+        want([m[0] for m in classify_bash(cmd)["marks"]] == marks, "marks of %r: %r" % (cmd, classify_bash(cmd)["marks"]))
     for cmd, kinds in (("buddy wait --for-mail --block", ["mail"]), ("buddy wait --on r --ready HEAD", ["claim-noblock"]),
                        ("buddy fleet wait --until 2h --block", ["timer"]), ("buddy wait check", ["not-a-wait"]),
                        ("buddy fleet wait check", ["not-a-wait"]), ("buddy fleet wait --for-mail", ["mail-noblock"]),

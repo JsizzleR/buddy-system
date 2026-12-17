@@ -69,6 +69,13 @@
 #      those straight after the Stop's owed-wait line
 #   V4 Stops held for the owed-wait line, by role, what the held step did and
 #      what opened the next turn (the session's own job, or mail)
+#   #218 (definitions wake cause, lane, run): what a coordinator pays per
+#   lane launch, the count #217's three wakes per launch went unseen without:
+#   W  every coordinator turn by what opened it (the operator, a lane's mail,
+#      a hand-on notice, a mail wait re-armed over itself, another job's
+#      notice, a keep-alive ...), per lane and per run
+#   W2 per week: coordinator sessions, turns, lanes, runs, and turns and mail
+#      turns per lane
 #   CAVEATS  counts of what was dropped, skipped or not counted
 #
 # WHAT IT MISSES (the CAVEATS lines count each):
@@ -91,6 +98,11 @@
 #     status, so `buddy wait --block; <more>` reports the later segment's;
 #     turn class `work` holds a wake turn that only looked around with git
 #     or a Read before re-arming;
+#   - W's mail causes read the inbox lines read in the turn: a turn that
+#     read none is mail-unread, and one that read a hand-on beside a READY is
+#     lane-mail (one wake carried both); a lane launched by a script counts
+#     only once it mails, and a run only by its forming claim's
+#     `.buddy/slot/main` scope;
 #   - edge weeks are partial; transcripts older than Claude Code keeps
 #     (about 30 days) are gone.
 #
