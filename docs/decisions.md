@@ -19071,3 +19071,21 @@ L2 is the positive control: the gate was in the loop and R's brake armed. The ho
 - GIVEN: 53 (stub and part `install`)
 - skill: core, "Upgrading buddy"; fleet, "Upgrading buddy itself"; USAGE "buddy update"
 - amends: D-135 (a third opt-in flag; settings edited under this one too), D-110 (update forwards it), D-064 (step 7 reported the size only)
+
+## D-272 — `codex-review.sh` pins Codex's approval policy to `never` and verifies the run header's `approval:` line as it verifies model and effort; anything else is a HEADER MISMATCH (issue #204)
+
+2026-12-17 (UTC) · lane codex-pin (Opus 5.5 at high, class code, tier lite) under orc-26, run r1216d, base b692f11. **The operator's word**, in orc-25's pane 2026-12-17T04:39Z: "yes" to opening a lane for #204 first once the fleet skill's run was pushed and installed.
+
+**The failure** (measured 2026-12-16 on codex-cli 0.178.0, the issue's record). The script ran `codex exec -s read-only` and pinned no approval policy, so the policy was the user's `~/.codex/config.toml`'s. With `approvals_reviewer = "auto_review"` there (this machine's), a pass ran `approval: on-request`, and an automatic reviewer could approve a command's request to leave the sandbox: a small run asked to write a marker file with `require_escalated` wrote it; the same run with `-c approval_policy=never` said `approval: never` and the model declined without sending the command. A real pass (2026-12-01, Codex 0.172.0) ran `python3` escalated five times and fetched public source over HTTPS. 604 of 617 of the machine's December read-only `codex exec` rollouts ran `on-request` with `auto_review`. 0.174.0 also dropped exec's forced `never`, so the policy has depended on the config for everyone since. "A constrained Codex reviewer cannot build or test" (CLAUDE.md, the charter) had nothing enforcing it.
+
+**The rule.** The argv carries `-c approval_policy=never`; `APPROVAL` is a constant, not a knob, because a caller who could set it could hand the reviewer the way out and no review needs one. The header's `approval:` line, read by the same anchored `hdr` as model and effort, must be exactly `never`: `on-request`, or no such line (a codex that stops printing it or renames the key), is `header=MISMATCH`, exit 3, the out-file's first line saying so, as a downgrade does. The stderr explanation names which pin failed. The status line's `got=` gains the third word (`got=gpt-6-astra/xhigh/never`). Under `never` codex rejects any command that asks for escalation (read in `core/src/tools/handlers/unified_exec/preparation.rs`, rust-v0.178.0), so the charter's line now cites this entry. **The cost**: a reviewer can no longer fetch from the web by asking; a pass that needs an outside source gets it inlined in the prompt, as the charter already prefers.
+
+**Rejected:** a `CODEX_APPROVAL` knob (above); checking the sandbox line too (not the issue, and `-s read-only` was always honoured: every header read says `sandbox: read-only`). A missing marker file is not evidence (the model may simply not have tried), so no escalation experiment was set up: the header is.
+
+**Tests and mutants.** `scripts/check-codex-review.sh`: the stub codex echoes `approval:` from the `-c approval_policy` it was handed, defaulting to `on-request` (this machine's unpinned value), and logs what it was handed; the `ok` case requires `never` handed over and `got=gpt-6-astra/xhigh/never`; two new mismatch cases, `approval` (the pin handed over, the header saying `on-request`) and `noapproval` (no approval line), each exit 3 with HEADER MISMATCH first and stderr naming the approval. Three mutants in a private rsync'd copy, each killed: the `-c` dropped from the argv, the approval dropped from the verdict's condition, the header never read for it. The one real pass this item's "Done when" asks for is this lane's code pass, run with the lane's own script; its header line is quoted in the lane's report.
+
+### Where it lives
+- code: `scripts/codex-review.sh` (`APPROVAL`, the argv, the header check and its messages, item 3 of the header)
+- check: `scripts/check-codex-review.sh` (the stub's approval, `ok`, `approval`, `noapproval`)
+- index: CLAUDE.md "Review, models" line
+- charter: Review conventions, the "cannot build or test" line

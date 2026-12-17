@@ -1265,8 +1265,8 @@ ledger row entered through the CLI (D-006).
 
 ## Review conventions
 
-- **A constrained Codex reviewer cannot build or test.** This charter is prepended to
-  that read-only workflow by `scripts/codex-review.sh`. Authorized drivers and workers
+- **A constrained Codex reviewer cannot build or test:** `scripts/codex-review.sh` runs
+  it read-only, approval `never` (D-272). Authorized drivers and workers
   follow `AGENTS.md` and may build and test within their assigned scope. A review
   verdict is never test evidence; report executed checks separately, and watch a
   defect's reproducing test fail without the fix.

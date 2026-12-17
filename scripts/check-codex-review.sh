@@ -61,14 +61,17 @@ echo "$argmax" > "$STUB_LOG.argmax"
 [ "$argmax" -lt 131072 ] || { echo "stub codex: Argument list too long (an argument of $argmax bytes)" >&2; exit 126; }
 echo launched >> "$STUB_LOG"
 echo $$ > "$STUB_LOG.pid"
-# Like real codex, the header echoes what argv asked for (-m, -c model_reasoning_effort),
-# and a default when it asked for nothing, so dropping a pin is a mismatch here too.
-reply= prompt= prev= model=stub-default-model effort=stub-default-effort
+# Like real codex, the header echoes what argv asked for (-m, -c model_reasoning_effort,
+# -c approval_policy), and a default when it asked for nothing, so dropping a pin is a
+# mismatch here too. The approval default is `on-request`, what this machine's config
+# (`approvals_reviewer = "auto_review"`) gave every unpinned pass (D-272, #204).
+reply= prompt= prev= model=stub-default-model effort=stub-default-effort approval=on-request
 for a; do
   [ "$prev" = -o ] && reply=$a
   [ "$prev" = -m ] && model=$a
   case $prev$a in -cmodel_reasoning_effort=*) effort=${a#model_reasoning_effort=} ;; esac
   case $prev$a in -cservice_tier=*) echo "${a#service_tier=}" > "$STUB_LOG.tier" ;; esac
+  case $prev$a in -capproval_policy=*) approval=${a#approval_policy=}; echo "$approval" > "$STUB_LOG.approval" ;; esac
   prev=$a prompt=$a
 done
 # Like real codex, `-` reads the prompt from stdin; any other last word IS the prompt.
@@ -78,10 +81,14 @@ if [ "$prompt" = - ]; then
 else
   echo argv > "$STUB_LOG.via"; printf '%s' "$prompt" > "$STUB_LOG.prompt"
 fi
-rc=0 sleep=0 write=1 nomodel=0
+rc=0 sleep=0 write=1 nomodel=0 noapproval=0
 case ${STUB_MODE:-ok} in
   ok) ;;
   nomodel) nomodel=1 ;;
+  # The pin handed over and not honoured (a codex that ignores the -c), and a header
+  # with no approval line at all (one that stops printing it): each must fail the pass.
+  approval) approval=on-request ;;
+  noapproval) noapproval=1 ;;
   downgrade) model=gpt-5-mini ;;
   prefix) model=gpt-6-astra-mini ;;
   effort) effort=high ;;
@@ -97,6 +104,7 @@ echo "--------"
 echo "workdir: $PWD"
 [ "$nomodel" -eq 1 ] || echo "model: $model"
 echo "provider: openai"
+[ "$noapproval" -eq 1 ] || echo "approval: $approval"
 echo "sandbox: read-only"
 echo "reasoning effort: $effort"
 echo "session id: ${STUB_SESSION:-00000000-0000-0000-0000-000000000001}"
@@ -174,7 +182,7 @@ run() {
   : > "$T/log"
   # The route and argv records are per launch: one left by an earlier case would let
   # onstdin pass a case whose launch never recorded either.
-  rm -f "$T/log.via" "$T/log.argmax" "$T/log.tier"
+  rm -f "$T/log.via" "$T/log.argmax" "$T/log.tier" "$T/log.approval"
   # Each case's rollouts in a fresh CODEX_HOME of the check's own (RUN_CODEX_HOME= for
   # one left to default to $HOME/.codex), so one case's rollout cannot serve another.
   rm -rf "$T/codexhome"
@@ -234,7 +242,9 @@ has "$O.transcript" "# Review charter" || fail "ok: the charter did not reach co
 awk '/^# Review charter/ { c = NR } /^You are a constrained review pass, and the charter above/ { l = NR } /^Review this. Do not explore./ { p = NR } END { exit !(c && l && p && c < l && l < p) }' "$T/log.prompt" || fail "ok: the reviewer line is not between the charter and the prompt"
 st=$(tail -1 "$O")
 case $st in "codex-review: status rc=0 exit=0 "*) ;; *) fail "ok: last line is '$st', want the status line" ;; esac
-for k in "header=ok" "model=gpt-6-astra" "effort=xhigh" "tokens=12345" "B(core+install+testinfra)" "prompt=" "elapsed="; do
+# D-272: codex was handed the approval pin, and the header that echoed it was read.
+[ "$(cat "$T/log.approval" 2>/dev/null)" = never ] || fail "ok: codex was asked for approval_policy '$(cat "$T/log.approval" 2>/dev/null)', want never"
+for k in "header=ok" "got=gpt-6-astra/xhigh/never" "model=gpt-6-astra" "effort=xhigh" "tokens=12345" "B(core+install+testinfra)" "prompt=" "elapsed="; do
   case $st in *"$k"*) ;; *) fail "ok: status line lacks '$k': $st" ;; esac
 done
 [ "$(tail -1 "$O.transcript")" = "$st" ] || fail "ok: the transcript does not end with the status line"
@@ -290,7 +300,9 @@ for c in 20261209::fast 20261231::fast 20270101::default 20991231::default garba
 done
 
 # --- header mismatches exit 3 and say so first ---
-for m in downgrade prefix effort; do
+# approval and noapproval (D-272): the model and effort are right and only the approval
+# line is not `never`, so these die only if that line is checked.
+for m in downgrade prefix effort approval noapproval; do
   O=$T/out/$m.txt; stale "$O"
   run "$m" 3 "$O" STUB_MODE=$m
   case $(first "$O") in "codex-review: HEADER MISMATCH"*) ;; *) fail "$m: first line '$(first "$O")', want HEADER MISMATCH" ;; esac
@@ -298,6 +310,9 @@ for m in downgrade prefix effort; do
   has "$O" "status rc=0 exit=3 " || fail "$m: status line does not show codex rc 0 and exit 3"
   has "$O" SENTINEL-7f3a && fail "$m: stale verdict survived"
 done
+grep -q 'approval=on-request, not gpt-6-astra / xhigh / never' "$T/stderr.approval" || fail "approval: stderr does not name the header's approval on-request"
+grep -q 'approval=<none>, not' "$T/stderr.noapproval" || fail "noapproval: stderr does not say the header had no approval line"
+has "$T/out/approval.txt" "got=gpt-6-astra/xhigh/on-request" || fail "approval: status line does not show got=gpt-6-astra/xhigh/on-request"
 # The anchor: a prompt and a reply that both quote the pinned header do not rescue a
 # downgraded run (the old grep over the whole output passed it).
 O=$T/out/quote.txt
@@ -932,4 +947,4 @@ if [ "$fails" -ne 0 ]; then
   echo "check-codex-review: RED ($fails failure(s))" >&2
   exit 1
 fi
-echo "check-codex-review: GREEN (ok + reviewer line + pass record, no-out, 9 default tiers by date + override (D-269), 3 header mismatches + quoted header + no model line, fold, busy 75, default 8 slots, 15 knob refusals + control, 4 charter parts on stdin, a prompt over 128 KiB, 21 CODEX_DIFF picks + 28 area paths + every TestMain listed + 6 refusals, 17 core selections (D-250) + the real table, killed mid-run, INT + HUP + TERM to the group and TERM to perl end codex, read-only dir, missing prompt, missing dir, watchdog 124, no reply 3, codex failure, hostile record values, -n, no git, 19 reviewed ranges (#191), record write failure, prompt footer, token split read + 7 missing + HOME default + no HOME)"
+echo "check-codex-review: GREEN (ok + reviewer line + pass record, no-out, 9 default tiers by date + override (D-269), 5 header mismatches (2 of the approval pin, D-272) + quoted header + no model line, fold, busy 75, default 8 slots, 15 knob refusals + control, 4 charter parts on stdin, a prompt over 128 KiB, 21 CODEX_DIFF picks + 28 area paths + every TestMain listed + 6 refusals, 17 core selections (D-250) + the real table, killed mid-run, INT + HUP + TERM to the group and TERM to perl end codex, read-only dir, missing prompt, missing dir, watchdog 124, no reply 3, codex failure, hostile record values, -n, no git, 19 reviewed ranges (#191), record write failure, prompt footer, token split read + 7 missing + HOME default + no HOME)"

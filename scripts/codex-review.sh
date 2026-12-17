@@ -28,8 +28,8 @@
 # Exit codes: codex's own, or 1 a refusal before the run (usage, a knob, the charter,
 # the prompt, an out-file that cannot be written), 75 all slots busy (EX_TEMPFAIL: come
 # back later, nothing ran), 124 the watchdog fired, 3 codex exited 0 but the result is
-# not a pass at the pin (a header that does not name the pinned model and effort, or no
-# reply). A downgrade used to exit 0 with a stderr WARNING and an unmarked out-file.
+# not a pass at the pin (a header that does not name the pinned model, effort and
+# approval policy, or no reply). A downgrade used to exit 0 with a stderr WARNING and an unmarked out-file.
 # Without an out-file, stdout is the whole transcript then the status line; with one,
 # stdout is what the out-file holds.
 #
@@ -61,7 +61,15 @@
 #     is untouched).
 #  3. MODEL AND EFFORT PINNED, and the run header VERIFIED rather than eyeballed.
 #     A silent downgrade turns a cross-model review into a same-family one — that is not
-#     a weaker gate, it is no gate at all, and it fails silently. The service TIER is
+#     a weaker gate, it is no gate at all, and it fails silently. The APPROVAL POLICY is
+#     pinned to `never` and verified the same way (D-272, #204): `-s read-only` alone left
+#     it to ~/.codex/config.toml, and with `approvals_reviewer = "auto_review"` there the
+#     run was `approval: on-request` and an automatic reviewer approved a command's
+#     request to leave the sandbox (measured on 0.178.0: a marker file written; a real
+#     pass of 2026-12-01 ran python3 escalated and fetched over HTTPS). Under `never`
+#     codex rejects any command that asks for escalation, so "a constrained reviewer
+#     cannot build or test" is enforced, not hoped. The cost: a pass that needs an
+#     outside source has it inlined in the prompt. The service TIER is
 #     REQUESTED, not pinned: it is passed, but no run header and no rollout records it (0
 #     of 7,497 `turn_context` lines, Codex report "stop doing" 4), so nothing can verify
 #     it. The status line says `tier=<tier>(requested)`.
@@ -116,6 +124,9 @@
 set -eu
 
 MODEL=${CODEX_MODEL:-gpt-6-astra}
+# Not a knob (3, D-272): a caller who could set it could hand the reviewer the sandbox's
+# way out, and no review needs one.
+APPROVAL=never
 # EFFORT: run xhigh FIRST, always. This is about what a FAILURE COSTS, not about
 # capability — both efforts find real defects. A timed-out `max` that was your only pass
 # leaves you with no coverage at all; the same timeout after an xhigh pass costs time and
@@ -646,7 +657,7 @@ perl -MPOSIX -e '
   exit($status >> 8);
 ' "$BUDGET" \
   codex exec -s read-only -m "$MODEL" -c model_reasoning_effort="$EFFORT" \
-  -c service_tier="$TIER" -o "$TMP/reply" \
+  -c approval_policy="$APPROVAL" -c service_tier="$TIER" -o "$TMP/reply" \
   - < "$TMP/prompt" > "$TMP/out" 2>&1
 rc=$?
 T1=$(date +%s)
@@ -656,16 +667,24 @@ set -e
 # between codex's first two `--------` lines, which precedes the echoed prompt, and each
 # line matched whole. The old check was an unanchored grep over the entire output, so a
 # prompt or a reply that quoted `model: gpt-6-astra` satisfied it, and so did
-# `model: gpt-6-astra-mini` for a prefix.
+# `model: gpt-6-astra-mini` for a prefix. The approval line is held to the pin the same
+# way (D-272): `on-request`, or no `approval:` line at all, is a MISMATCH, so a codex that
+# stops honouring the `-c` (or renames the key) fails the pass instead of passing silently.
 hdr() { awk -v k="$1" '/^--------$/ { if (++n == 2) exit; next } n == 1 && index($0, k ": ") == 1 { print substr($0, length(k) + 3); exit }' "$TMP/out"; }
 got_model=$(hdr model)
 got_effort=$(hdr "reasoning effort")
-if [ "$got_model" = "$MODEL" ] && [ "$got_effort" = "$EFFORT" ]; then
+got_approval=$(hdr approval)
+if [ "$got_model" = "$MODEL" ] && [ "$got_effort" = "$EFFORT" ] && [ "$got_approval" = "$APPROVAL" ]; then
   header=ok
 else
   header=MISMATCH
-  echo "codex-review: HEADER MISMATCH -- the run header says model=${got_model:-<none>} effort=${got_effort:-<none>}, not $MODEL / $EFFORT." >&2
-  echo "  A silent downgrade makes this a same-model-family review, i.e. no gate at all." >&2
+  echo "codex-review: HEADER MISMATCH -- the run header says model=${got_model:-<none>} effort=${got_effort:-<none>} approval=${got_approval:-<none>}, not $MODEL / $EFFORT / $APPROVAL." >&2
+  if [ "$got_model" != "$MODEL" ] || [ "$got_effort" != "$EFFORT" ]; then
+    echo "  A silent downgrade makes this a same-model-family review, i.e. no gate at all." >&2
+  fi
+  if [ "$got_approval" != "$APPROVAL" ]; then
+    echo "  Under an approval policy other than $APPROVAL the reviewer can run commands outside its read-only sandbox (D-272)." >&2
+  fi
 fi
 
 # codex's own token count: the number on the line after its last `tokens used` line
@@ -679,7 +698,7 @@ tokens=
 # status line carries both: rc is codex's, exit is this script's.
 xrc=$rc
 if [ "$rc" -eq 0 ] && { [ "$header" != ok ] || [ ! -s "$TMP/reply" ]; }; then xrc=3; fi
-STATUS="codex-review: status rc=$rc exit=$xrc elapsed=$((T1 - T0))s model=$MODEL effort=$EFFORT header=$header got=${got_model:-none}/${got_effort:-none} tier=$TIER(requested) $CHARTER_NOTE prompt=$(wc -c < "$TMP/prompt" | tr -d ' ')B tokens=${tokens:-none}"
+STATUS="codex-review: status rc=$rc exit=$xrc elapsed=$((T1 - T0))s model=$MODEL effort=$EFFORT header=$header got=${got_model:-none}/${got_effort:-none}/${got_approval:-none} tier=$TIER(requested) $CHARTER_NOTE prompt=$(wc -c < "$TMP/prompt" | tr -d ' ')B tokens=${tokens:-none}"
 
 # The record's counts. A command is the line after an `exec` line; one naming the
 # three files AGENTS.md's read line names is a charter re-read (A1). Counted over the
@@ -781,7 +800,7 @@ TR=${OUT:+$OUT.transcript}
     echo "codex-review: NO VERDICT -- codex exited 0 but wrote no reply; the transcript is ${TR:-on stdout}."
   else
     if [ "$header" != ok ]; then
-      echo "codex-review: HEADER MISMATCH -- the run header says model=${got_model:-<none>} effort=${got_effort:-<none>}: this reply is NOT a $MODEL@$EFFORT pass, and no receipt may cite it as one."
+      echo "codex-review: HEADER MISMATCH -- the run header says model=${got_model:-<none>} effort=${got_effort:-<none>} approval=${got_approval:-<none>}: this reply is NOT a $MODEL@$EFFORT pass under approval $APPROVAL, and no receipt may cite it as one."
     fi
     cat "$TMP/reply"
     echo
