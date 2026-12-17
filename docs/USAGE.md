@@ -357,6 +357,7 @@ replace `/absolute/path/to/buddy` before installing it in a `hooks.json` layer
       "matcher": "^(apply_patch|Bash)$",
       "hooks": [{
         "type": "command",
+        "onFailure": "block",
         "command": "{ BUDDY_HARNESS=codex /absolute/path/to/buddy gate; } 2>/dev/null || { echo \"buddy gate failed (status $?); refusing the tool call (the gate fails closed). Operator: rebuild the binary this hook names\" >&2; exit 2; }"
       }]
     }]
@@ -369,8 +370,11 @@ dies before it decides (a panic, SIGKILL, a corrupt binary) exits 2, which Codex
 reads as a block with stderr as the reason, and the redirect keeps a crash's own
 multi-line text out of that reason. There is no `[ -x ]` guard, because wiring an
 absolute path is the opt-in here, so a binary missing from that path refuses
-too. Codex has no `onFailure`: a hook that times out or fails to start is a
-failed hook and the call goes ahead.
+too. Since Codex `0.173.0`, `"onFailure": "block"` also blocks on hook timeouts,
+failed starts, or invalid output (keep the `exit 2` wrapper for older builds and
+clearer stderr diagnostics). Note that adding or changing `"onFailure"` changes
+the hook's trust hash, so Codex skips the hook until it is trusted again in
+`/hooks`.
 
 The explicit `BUDDY_HARNESS=codex` marker identifies a Codex hook even if the
 hook process lacks the shell's native thread variable. It does not grant
