@@ -14,6 +14,7 @@ are checked, and a proxy whose injection target is missing must refuse to
 build, naming the unarmed injector.
 """
 import contextlib
+import http.client
 import importlib.util
 import io
 import json
@@ -402,6 +403,94 @@ class ForcedCloseIsRecorded(unittest.TestCase):
             native.close()
             self.assertEqual(native.process.returncode, 0, "control: the stand-in should exit 0 on TERM")
             self.assertEqual(native.forced, ["SIGTERM"])
+
+
+class CodexFixtureRoute(unittest.TestCase):
+    """qualify-codex.py's fixture model calls a tool only by the route a request
+    offers it (D-279). 0.178.0 and 0.179.0 offer Code Mode's `exec` alone and
+    still run a direct call, so the suite passed 15 of 15 over calls no session
+    can make. No codex runs here: the requests are the shapes those builds sent."""
+    EXEC = {"input": [{"type": "additional_tools", "tools": [{"type": "namespace", "name": "functions", "tools": [
+        {"type": "custom", "name": "exec"}, {"type": "function", "name": "wait"}]}]}]}
+    DIRECT = {"tools": [{"type": "function", "name": "exec_command"}, {"type": "custom", "name": "apply_patch"}]}
+
+    def answer(self, request, shell=False):
+        """(what the fixture recorded, the item it answered with)."""
+        q = load("qualify-codex.py")
+        server = q.http.server.HTTPServer(("127.0.0.1", 0), q.Fixture)
+        server.requests, server.patches, server.work, server.shell_patch = [], [q.DENY_PATCH], "/fixture", shell
+        worker = q.threading.Thread(target=server.handle_request)
+        worker.start()
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+        try:
+            conn.request("POST", "/v1/responses", json.dumps(request))
+            body = conn.getresponse().read().decode()
+        finally:
+            conn.close()
+            worker.join(10)
+            server.server_close()
+        events = [json.loads(v[len("data: "):]) for v in body.splitlines() if v.startswith("data: ")]
+        return server.requests[0], events[-1]["response"]["output"][0]
+
+    def test_exec_offered(self):
+        patch = load("qualify-codex.py").DENY_PATCH
+        for shell, tool in ((False, "apply_patch"), (True, "exec_command")):
+            seen, item = self.answer(self.EXEC, shell)
+            self.assertEqual((seen["route"], seen["offered"], seen["sent"]),
+                             ("exec", ["functions.exec", "functions.wait"], ["custom_tool_call", "exec"]))
+            self.assertIn("await tools.%s(" % tool, item["input"])
+            self.assertIn(json.dumps(patch)[1:-1], item["input"])
+            # Uncaught: the model must read Codex's own words for a refusal.
+            self.assertNotIn("catch", item["input"])
+
+    def test_direct_offered(self):
+        patch = load("qualify-codex.py").DENY_PATCH
+        seen, item = self.answer(self.DIRECT)
+        self.assertEqual((seen["route"], seen["sent"], item["input"]), ("direct", ["custom_tool_call", "apply_patch"], patch))
+        seen, item = self.answer(self.DIRECT, shell=True)
+        self.assertEqual((seen["route"], seen["sent"]), ("direct", ["function_call", "exec_command"]))
+        self.assertIn(patch, json.loads(item["arguments"])["cmd"])
+
+    def test_no_call_where_no_one_route_is_offered(self):
+        for name, request in {
+                "nothing": {}, "both": dict(self.DIRECT, **self.EXEC),
+                "an MCP server's exec": {"tools": [{"type": "namespace", "name": "mcp__other", "tools": [
+                    {"type": "custom", "name": "exec"}]}]},
+                "the direct route without the tool this call needs": {"tools": self.DIRECT["tools"][:1]},
+                "exec in another shape": {"tools": [{"type": "function", "name": "exec"}]}}.items():
+            with self.subTest(name):
+                seen, item = self.answer(request)
+                self.assertEqual((seen["route"], seen["sent"], item["type"]),
+                                 ("direct" if name.startswith("the direct") else None, None, "message"))
+
+    def test_the_run_and_its_checker_name_one_route(self):
+        q, c = load("qualify-codex.py"), load("check-codex-gate.py")
+        for names, want in ((["functions.exec"], "exec"), (["apply_patch"], "direct"), (["exec", "apply_patch"], None),
+                            (["exec_command", "mcp__x.exec"], "direct"), (["mcp__x.exec"], None), (["exec(function)"], None),
+                            ([], None)):
+            self.assertEqual((q.route_of(names), c.route_of(names)), (want, want), names)
+        # The checker's expected calls, written out: its self-test builds runs from the same sent().
+        patch, shell, script = ["custom_tool_call", "apply_patch"], ["function_call", "exec_command"], ["custom_tool_call", "exec"]
+        self.assertEqual(c.sent("direct", True, 4), [shell, patch, patch, patch, None])
+        self.assertEqual(c.sent("direct", False, 3), [patch, patch, patch, None])
+        self.assertEqual(c.sent("exec", True, 4), [script, script, script, script, None])
+        self.assertEqual(q.run_route([{"route": "exec"}, {"route": "exec"}]), "exec")
+        self.assertIsNone(q.run_route([{"route": "exec"}, {"route": "direct"}]))
+
+    def test_a_scripts_result_is_read_without_its_header(self):
+        shown = load("qualify-codex.py").shown
+        self.assertEqual(shown([{"type": "input_text", "text": "Script failed\n"},
+                                {"type": "input_text", "text": "Script error:\napply_patch verification failed"}]),
+                         "apply_patch verification failed")
+        self.assertEqual(shown("apply_patch verification failed"), "apply_patch verification failed")
+
+    def test_children_get_an_empty_stdin(self):
+        # `buddy hello` reads a hook payload there; a harness's open stdin failed the run at setup.
+        q = load("qualify-codex.py")
+        with mock.patch.object(q.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+            q.run(["x"], cwd="/", env={})
+            q.run(["x"], cwd="/", env={}, input="given")
+        self.assertEqual([v.kwargs["input"] for v in run.call_args_list], ["", "given"])
 
 
 class JobProbeCleanup(unittest.TestCase):

@@ -19384,3 +19384,37 @@ So the newer model takes about 1.3x the time and 1.44x the uncached input. Its l
 - scripts: `scripts/probe-codex-hooks.py`, `scripts/measured-versions.tsv`
 - index: CLAUDE.md "Gate recognition" line
 - amends: D-266 (its dated note on ruling 1); D-236 and D-237 (no longer the codex row's record)
+
+## D-279 — The Codex gate and adapter suites send each call by the one route a request offers, and their checkers derive the route again and hold every call to it; by `exec` the close may show one ended process, Codex's `codex-code-mode-host`; all three modes pass on 0.179.0 by `exec` (follow-up of #205; amends D-077, D-081)
+
+2026-12-21 (UTC) · begun by session b72f0f93, finished by 241d4da9 (Opus 5.5), no orchestrator live, class code, tier lite, on D-278's commit. The operator, in b72f0f93's pane 2026-12-20: "take care of that follow-up now too"; the launches as in D-278.
+
+**The gap.** `qualify-codex.py`'s fixture sent direct `apply_patch` and `exec_command` calls whatever the build offered. 0.178.0 and 0.179.0 offer the model `functions.exec` alone (D-278) and still run those calls, so the unmodified suite passed 15 of 15 on 0.179.0 over calls no session can make. `qualify-adapters.py` shares the fixture.
+
+**What it does now.**
+- The fixture reads the offer in `tools` and `additional_tools`, and sends each call by the one route offered. Neither or both: no call, so the checks fail. Each request records `offered`, `route` and `sent`; `qualify-adapters.py` now saves `requests.json` too; each result names the run's `route`.
+- `check-codex-gate.py` (both modes) and `check-adapters.py` derive the route from what was offered (`route_driven`) and refuse a call sent another way. A receipt from before this recorded no offer and is refused; the committed records are not re-judged.
+- What the model read is judged in the route's own shape: a script that `failed`, then `Script error:` and Codex's words, for a denial; `{}` for a landed patch, the worktree saying what landed.
+- `run()` gives children an empty stdin: `buddy hello` reads a hook payload there, and an agent harness's open stdin failed the run at setup.
+
+**The escaped process, measured.** By `exec` both adapter runs reported "1 escaped descendant(s) captured, 1 ended", and the checkers' `clean_close` failed. Two adapter-mode runs of 0.179.0 side by side, their process trees sampled: the `exec` one started `codex-code-mode-host --listen grpc+stdio://`, a child of the app-server leading its own group; main's direct one started none and captured none. It ends with the server; nothing was left running in any run. So by `exec` the checkers require exactly one captured process, a direct child of the worker leading its own group, ended, with no survivor and none unknown, the close line and `.proc` agreeing; by `direct`, none, as before. The record holds no argv, so a checker cannot say WHICH process it was. The adapter's own behaviour (D-077) is unchanged.
+
+**Measured on 0.179.0 (sha256 dff4bebb18d0), 2026-12-21, route `exec`:** gate mode 15 of 15, adapter mode 17 of 17, `qualify-adapters.py` 9 of 9; each receipt passes its checker under `--candidate` (receipts e9fa8e94a49a, 08ebb05c4bb8, decd8db5d3e4); the gate receipt without it fails `contract` alone. The denial text still reaches the adapter's stderr by this route. Main's direct adapter run is refused by the new checker. No admission record was made: none is owed before a planned adapter run (D-156).
+
+**Recorded open.**
+- The checkers read a held file with newlines normalized, so `original\r\n` for `original\n` passes, in every suite and before this change too (Codex finding 4).
+- A closing request that offers no tool at all fails `route_driven`. No build was seen to send one; it fails closed (Codex finding 6).
+- `mixed_fleet_provider.py` has the same gap (mixed-fleet, recovery, interrupted, compaction, interrupted-compaction, uncertain): #219. Their checkers will meet the code-mode host too.
+- One call per script, one route per run: a build offering both routes fails here, where the probe (D-278) drives each.
+- Real `direct` evidence is from builds before 0.178.0; here that route is held by synthetic runs and the fixture test only.
+
+**Checks.** The four checkers' self-tests this touches and `check-claude-jobs.py`'s pass. Mutants in private copies after passing controls: 27 of the checkers, 12 of the runner, all killed; eight survived a first run and each got a case of its own.
+
+**Review (lite).** Self-review: 2 raised, 2 fixed (the checkers' `clean_close` refused every honest `exec` run; the runner's route code had only native launches to hold it, now `CodexFixtureRoute`). Codex@xhigh code, one pass (gpt-6.3-astra, adapter charter, 127 s): 8 raised, 6 fixed, 2 answered. Fixed: a direct call to the one of the two tools a request did not offer (1); `check-adapters.py` judged nothing the model was told (2, now `model_told`); an output shown before its call, or dropped or changed later (3, `tool_outputs`, both suites); an `ended` that is no list (5); expected calls and routes written out in a test, not taken from the code under test (7); USAGE and two docstrings on what the close and the receipt identify (8). Answered: 4 and 6, recorded open. The three native runs above are on the folded code.
+
+### Where it lives
+- scripts: `scripts/qualify-codex.py` (`offered_tools`, `route_of`, `tool_item`), `scripts/qualify-adapters.py`, `scripts/check-codex-gate.py` (`route_driven`, `told`, `closed`), `scripts/check-adapters.py`, `scripts/check-claude-gate.py` (`ended` in `proc_record`, `close_line`)
+- tests: `scripts/test_native_proxy.py` (`CodexFixtureRoute`)
+- docs: USAGE's Codex qualification command and "Structured adapters"
+- index: CLAUDE.md "Admission, qualification" line
+- amends: D-077 (what a clean close is by `exec`, for these checkers), D-081 (what these suites' receipts carry)

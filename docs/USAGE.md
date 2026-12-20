@@ -506,7 +506,10 @@ python3 scripts/qualify-codex.py --lifecycle --app-server --edge-cases --shell-p
 ```
 
 `--shell-patch` is the V-01 case (a held-path patch routed through the native
-shell); without it the shell route goes unexercised. `--codex` must name a
+shell); without it the shell route goes unexercised. Each call goes by the one
+route the build offers its model, its own tools or a script inside Code Mode's
+`exec` (D-279); the result names it as `route`, and a build offering neither or
+both fails. `--codex` must name a
 build an admission record names (see "Admission records" below): the default is
 whichever `codex` is first on PATH, and the runner records that version in its
 result but does not refuse a newer one.
@@ -3624,7 +3627,9 @@ Both endpoint and peer cases have separate native receipts for 2.1.289 and
 Run the isolated opt-in Codex exercise with
 `python3 scripts/qualify-adapters.py`. It builds temporary binaries, creates a
 disposable ledger and exact-hash test configuration, and uses a deterministic
-loopback provider. It does not install anything, use real provider inference,
+loopback provider, which calls tools only by the route the build offers (D-279).
+By `exec` the close names one escaped process that ended, by pid only; the
+measured one was Codex's own `codex-code-mode-host`. It does not install anything, use real provider inference,
 or establish Claude/mixed-fleet/recovery readiness. The canonical receipt in
 `CODEX-ORCHESTRATOR-PLAN.md` names the exact checks that have run.
 

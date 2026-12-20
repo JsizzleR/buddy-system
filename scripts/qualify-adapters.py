@@ -76,8 +76,8 @@ finally:
  try:p.wait(timeout=10)
  except subprocess.TimeoutExpired:p.terminate();p.wait(timeout=5)
  server.shutdown()
- (root/'events.json').write_text(json.dumps(events,indent=2))
- result={'root':str(root),'checks':checks,'passed':all(checks.values()) and len(checks)==9,'adapter_exit':p.returncode,'buddy_sha256':hashlib.sha256(buddy.read_bytes()).hexdigest(),'adapter_sha256':hashlib.sha256(adapter.read_bytes()).hexdigest(),'fixture_sha256':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),'native_version':fixture.CODEX_VERSION,'qualification_candidates':[binding],'codex_sha256':binding['sha256'],'provider':'deterministic loopback fixture; no real inference'}
+ (root/'events.json').write_text(json.dumps(events,indent=2));(root/'requests.json').write_text(json.dumps(server.requests,indent=2))
+ result={'root':str(root),'checks':checks,'passed':all(checks.values()) and len(checks)==9,'adapter_exit':p.returncode,'buddy_sha256':hashlib.sha256(buddy.read_bytes()).hexdigest(),'adapter_sha256':hashlib.sha256(adapter.read_bytes()).hexdigest(),'fixture_sha256':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),'native_version':fixture.CODEX_VERSION,'qualification_candidates':[binding],'codex_sha256':binding['sha256'],'route':fixture.run_route(server.requests),'provider':'deterministic loopback fixture; no real inference'}
  (root/'result.json').write_text(json.dumps(result,indent=2));print('RECEIPT='+str(root/'result.json'),flush=True)
 # Not `assert`: under `python -O` a failed qualification exited 0 (F-39).
 fixture.require(result['passed'],json.dumps(result))

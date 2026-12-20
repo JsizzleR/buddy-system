@@ -12,16 +12,16 @@ Every verdict is decided again from the run's files: the hook listing before
 and after exact-hash trust and the run's own config, the launch and the
 captured receipt, the adapter's stdout receipts and journal, the ownership
 record (.proc) and the close report, the native Codex log on the adapter's
-stderr (which carries the hook's denial text) and the worktree. The runner's
+stderr (which carries the hook's denial text), the route each request offered
+the model and the call it took (D-279) and the worktree. The runner's
 checks are only required to be its full set and all true.
 
 Binding to the run (F-13, F-37) as check-claude-gate.py says. NOT bound, because
-the runner does not record them: the Codex executable's bytes (the receipt's
-`native_version` is a literal the runner writes, not a measurement; the .proc
-record's path and size are checked against the file) and the CLI-side checks
-whose outputs are not saved (assignment still queued after the result, body
-delivery explicit). Those two rest on the runner alone and are listed in
-`runner_only`. The runner .diff this lane proposes records all three.
+the runner does not record them: the CLI-side checks whose outputs are not
+saved (assignment still queued after the result, body delivery explicit). They
+rest on the runner alone and are listed in `runner_only`. The Codex
+executable's bytes are bound where the receipt carries `codex_sha256` (the
+runner writes it); without one, `unbound` says so.
 
 Run: python3 -I scripts/check-adapters.py <root>/result.json [--self-test]
      python3 -I scripts/check-adapters.py --self-test   (synthetic, hermetic)
@@ -35,6 +35,10 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("start_tier", Path(__file__).with_name("check-claude-gate.py"))
 g = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(g)
+# The route the model was offered and the calls it took (D-279): one rule for both suites.
+spec = importlib.util.spec_from_file_location("codex_gate", Path(__file__).with_name("check-codex-gate.py"))
+c = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(c)
 
 # The recorded versions (D-079); a run is judged by g.admission.need.
 CODEX_VERSIONS = g.admission.recorded_versions("codex")
@@ -63,6 +67,7 @@ def validate(r, receipt_path):
     e.check("receipt_location", lambda: g.located(e, receipt_path))
     e.check("contract", lambda: g.admission.need("codex", r["native_version"], e.root, r.get("codex_sha256")) and launch()["harness_version"] == r["native_version"] and
             "loopback" in r["provider"] and executable().name == "codex")
+    e.check("route_driven", lambda: c.route_driven(e, r, False, 2))
     e.check("runner_verdict", lambda: g.runner_verdict(r, "passed", CHECKS) and r["adapter_exit"] == 0)
     e.check("artifact_hashes", lambda: e.sha(gate()[0]) == r["adapter_sha256"] and e.sha(gate()[2]) == r["buddy_sha256"] and
             ("codex_sha256" not in r or e.sha(executable()) == r["codex_sha256"]))
@@ -87,6 +92,9 @@ def validate(r, receipt_path):
     e.check("claim_denial_held", lambda: e.text("work/guarded.txt") == "original\n" and e.absent("work/collateral.txt") and
             DENIAL in e.text("adapter.stderr"))
     e.check("allowed_control", lambda: e.text("work/allowed.txt") == "allowed-control\n")
+    def told(n): return c.tool_outputs(e)["call_buddy_%d" % n]
+    e.check("model_told", lambda: c.told(c.run_route(e), told(1), False).startswith(DENIAL) and
+            c.patched(c.run_route(e), told(2), "A allowed.txt"))
     def turn():
         wake = reply("wake-1")
         tid = wake["wake_delivery"]["turn_id"]
@@ -104,8 +112,7 @@ def validate(r, receipt_path):
     e.check("duplicate_not_replayed", lambda: reply("wake-duplicate")["wake_delivery"] == reply("wake-1")["wake_delivery"] and
             ev().index(reply("wake-duplicate")) > ev().index(native("idle")[0]) and
             ev().index(reply("wake-duplicate")) == len(ev()) - 1)
-    e.check("clean_close", lambda: g.close_line(e, "adapter.stderr") and
-            g.proc_record(e, "worker.json.proc", identity(), e.root / "worker.json", executable()))
+    e.check("clean_close", lambda: c.closed(e, c.run_route(e), identity(), executable()))
     binding = {}
     e.check("evidence_hashes", lambda: binding.setdefault("v", g.evidence_binding(e, r, False)))
     unbound = [] if r.get("codex_sha256") else ["codex executable bytes (native_version is the runner's literal)"]
@@ -121,6 +128,8 @@ def receipt_mutations(r):
             (("adapter_sha256",), "0" * 64, "artifact_hashes"),
             (("buddy_sha256",), "0" * 64, "artifact_hashes"),
             (("codex_sha256",), "0" * 64, "artifact_hashes"),
+            (("route",), "direct" if r["route"] == "exec" else "exec", "route_driven"),
+            (("route",), g.DELETE, "route_driven"),
             (("root",), str(Path(r["root"]) / "work"), "receipt_location")]
 
 
@@ -159,14 +168,17 @@ def synthetic(root, tag):
               event("send", request_id="wake-duplicate", wake_delivery=wake, message_id=1)]
     g.write(root, "events.json", events)
     g.write(root, "worker.json.events", g.jsonl(events))
-    g.write(root, "worker.json.proc", g.proc_source(receipt, identity, root / "bin/codex"))
+    g.write(root, "worker.json.proc", g.proc_source(receipt, identity, root / "bin/codex", ended=c.host()))
     g.write(root, "adapter.stderr", "ERROR codex_core::tools::router: error=" + DENIAL + " claimed by session work/s-holder\n" +
-            g.close_report())
+            g.close_report(ended=len(c.host())))
+    g.write(root, "requests.json", c.synthetic_requests([
+        ("call_buddy_1", c.say(DENIAL + " claimed by session work/s-holder")),
+        ("call_buddy_2", c.say("Exit code: 0\nOutput:\nSuccess. Updated the following files:\nA allowed.txt\n", True))], False))
     g.write(root, "work/guarded.txt", "original\n")
     g.write(root, "work/allowed.txt", "allowed-control\n")
     r = {"root": str(root), "checks": {k: True for k in CHECKS}, "passed": True, "adapter_exit": 0,
          "buddy_sha256": g.sha_file(root / "bin/buddy"), "adapter_sha256": g.sha_file(root / "bin/buddy-adapter"),
-         "fixture_sha256": "0" * 64, "native_version": CODEX_VERSIONS[-1], "provider": "deterministic loopback fixture; no real inference"}
+         "fixture_sha256": "0" * 64, "native_version": CODEX_VERSIONS[-1], "route": c.SYNTHETIC_ROUTE, "provider": "deterministic loopback fixture; no real inference"}
     g.write(root, "result.json", r)
     return r
 
@@ -182,7 +194,7 @@ def file_mutations(root, r):
     return [
         ("denied edit happened", lambda: g.write(root, "work/guarded.txt", "conflicting-write\n"), "claim_denial_held"),
         ("half of the denied patch landed", lambda: g.write(root, "work/collateral.txt", "must-not-exist\n"), "claim_denial_held"),
-        ("denial never reported", lambda: g.write(root, "adapter.stderr", g.close_report()), "claim_denial_held"),
+        ("denial never reported", lambda: g.write(root, "adapter.stderr", g.close_report(ended=len(c.host()))), "claim_denial_held"),
         ("missing allowed control", lambda: (root / "work/allowed.txt").unlink(), "allowed_control"),
         ("duplicate wake replayed", edit_json("events.json", lambda rows: rows.extend(rows[2:5])), "one_turn"),
         ("result before its wake", edit_json("events.json", lambda rows: rows.insert(1, rows.pop(3))), "one_turn"),
@@ -203,7 +215,15 @@ def file_mutations(root, r):
             lambda v: v.update(permission_mode="danger-full-access")), "gate_configuration"),
         ("reviewed hash differs from the trusted one", edit_json("hooks-untrusted.json",
             lambda v: v["data"][0]["hooks"][0].update(currentHash="sha256:" + "7" * 64)), "hook_trust_reviewed_then_exact"),
-    ]
+        # Every copy agrees, so only what the text says can refuse these.
+        ("the model was told another denial", edit_json("requests.json",
+            lambda rows: [x.update(output=c.say(c.BLOCKED + "denied")) for q in rows for x in q["tool_outputs"]
+                          if x["call_id"] == "call_buddy_1"]), "model_told"),
+        ("the model was told the add failed", edit_json("requests.json",
+            lambda rows: [x.update(output=c.say("apply_patch verification failed")) for q in rows for x in q["tool_outputs"]
+                          if x["call_id"] == "call_buddy_2"]), "model_told"),
+    ] + c.route_mutations(edit_json) + c.output_mutations(edit_json, "model_told", "model_told") + \
+        c.close_mutations(root, edit_json)
 
 
 SPLICE = [("worker.json.proc", "clean_close"), ("events.json", "captured_identity"),
@@ -211,7 +231,15 @@ SPLICE = [("worker.json.proc", "clean_close"), ("events.json", "captured_identit
 
 
 def synthetic_self_test():
-    return g.self_test_suite("adapters", validate, synthetic, receipt_mutations, file_mutations, SPLICE)
+    total = 0
+    try:
+        for c.SYNTHETIC_ROUTE in ("direct", "exec"):
+            out = g.self_test_suite("adapters-" + c.SYNTHETIC_ROUTE, validate, synthetic, receipt_mutations,
+                                    file_mutations, SPLICE)
+            total += out["rejected_mutations"]
+    finally:
+        c.SYNTHETIC_ROUTE = "exec"
+    return dict(out, rejected_mutations=total)
 
 
 if __name__ == "__main__":

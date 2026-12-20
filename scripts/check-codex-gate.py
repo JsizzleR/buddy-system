@@ -29,10 +29,9 @@ full set and all true, so a receipt with one failing case is refused.
 Binding to the run (F-13, F-37): the receipt must be <root>/result.json; every
 hook payload, transcript path, trusted hook key and app-server thread names
 this root and one captured native thread; the buddy binary both wrappers run
-hashes to the receipt's value. NOT bound, because the runner does not record
-it: the Codex executable's bytes (the receipt carries `codex --version` text
-only). The runner .diff this lane proposes records it; until then a version
-string is all the receipt can say, and the output says so in `unbound`.
+hashes to the receipt's value, and so does the Codex executable where the
+receipt carries `codex_sha256` (the runner writes it); a receipt without one
+holds only a version string, and the output says so in `unbound`.
 
 The adapter mode re-derives renewal the way check-claude-gate.py does (its
 "claim renewal" section): from the run's two ledger images, the adapter's
@@ -83,6 +82,209 @@ def verifies_before_hooks(version):
     return g.admission.version_key(version) >= g.admission.version_key(VERIFIES_BEFORE_HOOKS)
 
 
+# THE ROUTE (D-279). A build offers the model its tools directly, or Code Mode's
+# `exec` alone (0.178.0, 0.179.0), and it still runs a direct call it did not
+# offer: a run over such calls passed every check here. So the route is derived
+# again from what every request offered, and each call the fixture sent must be
+# that route's. A receipt from before this recorded neither and is refused.
+def own_tools(names):
+    return {n.removeprefix("functions.") for n in names if "." not in n or n.startswith("functions.")}
+
+
+def route_of(names):
+    own = own_tools(names)
+    routes = [r for r, tools in (("direct", {"apply_patch", "exec_command"}), ("exec", {"exec"})) if tools & own]
+    return routes[0] if len(routes) == 1 else None
+
+
+def run_route(e):
+    routes = {route_of(q["offered"]) for q in e.json("requests.json")}
+    if len(routes) != 1 or None in routes:
+        raise ValueError("the requests do not all offer the model one and the same route")
+    return routes.pop()
+
+
+def sent(route, shell_first, patches):
+    """The calls a run of this route must have sent, then its closing message."""
+    if route == "exec":
+        return [["custom_tool_call", "exec"]] * patches + [None]
+    first = [["function_call", "exec_command"]] if shell_first else []
+    return first + [["custom_tool_call", "apply_patch"]] * (patches - len(first)) + [None]
+
+
+def route_driven(e, r, shell_first, patches):
+    route = run_route(e)
+    rows = e.json("requests.json")
+    if [q["sent"] for q in rows] != sent(route, shell_first, patches):
+        raise ValueError("a call was not sent by the route the model was offered")
+    if any(q["sent"] and q["sent"][1] not in own_tools(q["offered"]) for q in rows):
+        raise ValueError("a call was sent to a tool its request did not offer")
+    return r["route"] == route and all(q["route"] == route for q in rows)
+
+
+def tool_outputs(e):
+    """{call_id: what the model read of it}. Request n carries the outputs of the
+    n calls sent before it, no more and no fewer: one shown before its call, or
+    dropped later, is no answer to it. A later copy that differs is a second
+    story told to the model, and fails every check that reads it."""
+    seen = {}
+    for n, request in enumerate(e.json("requests.json")):
+        if sorted(x["call_id"] for x in request["tool_outputs"]) != ["call_buddy_%d" % (i + 1) for i in range(n)]:
+            raise ValueError("request %d does not carry the outputs of the calls before it" % (n + 1))
+        for x in request["tool_outputs"]:
+            if seen.setdefault(x["call_id"], x["output"]) != x["output"]:
+                raise ValueError(x["call_id"] + "'s output differs between requests")
+    return seen
+
+
+def told(route, output, ok):
+    """What the model reads of one call, or a raise where the output is not the
+    route's shape. A script's result is a header naming how it ended, then its
+    text; a refused nested call ends it `failed`, with Codex's words after
+    `Script error:`. `ok` is how this call must have ended; a direct call's
+    output carries no such word, so there the text alone is judged."""
+    if route == "direct":
+        if not isinstance(output, str):
+            raise ValueError("a direct call's output is not text")
+        return output
+    head, body = [x["text"] for x in output if x["type"] == "input_text"]
+    if not head.startswith("Script completed\n" if ok else "Script failed\n"):
+        raise ValueError("the script ended otherwise: " + head.split("\n", 1)[0])
+    if ok:
+        return body
+    if not body.startswith("Script error:\n"):
+        raise ValueError("a failed script's output names no error")
+    return body.removeprefix("Script error:\n")
+
+
+def patched(route, output, line):
+    """Codex told the model the patch landed: its success line, or, inside a
+    script, apply_patch's empty result (the worktree says what landed)."""
+    text = told(route, output, True)
+    return text == "{}" if route == "exec" else "Success. Updated the following files:\n" + line in text
+
+
+def closed(e, route, identity, executable):
+    """The adapter's worker closed with nothing left behind. By the `exec` route
+    Codex runs its scripts in a process of its own, `codex-code-mode-host`, a
+    child of the app-server in a group of its own, so the adapter captures it as
+    escaped; it ends with the server (seen on 0.179.0; a direct run of the same
+    build starts none). The record holds no argv, so this cannot say WHICH
+    process that was: it takes exactly one, a direct child of the worker leading
+    its own group, gone by the close. By `direct` nothing may escape."""
+    proc = e.json("worker.json.proc")
+    host = proc["close"]["captured"] if route == "exec" else []
+    if len(host) != (route == "exec") or any(v["ppid"] != proc["leader"]["pid"] or v["pgid"] != v["pid"] for v in host):
+        return False
+    return (g.close_line(e, "adapter.stderr", ended=len(host)) and
+            g.proc_record(e, "worker.json.proc", identity, e.root / "worker.json", executable,
+                          ended=[(v["pid"], v["start"]) for v in host]))
+
+
+# The synthetic runs' route; the self-tests set it to each in turn.
+SYNTHETIC_ROUTE = "exec"
+OFFERED = {"exec": ["clock.sleep", "functions.exec", "functions.wait"], "direct": ["apply_patch", "exec_command"]}
+
+
+def say(text, ok=False):
+    if SYNTHETIC_ROUTE == "direct":
+        return text
+    return [{"type": "input_text", "text": "Script %s\nWall time 0.1 seconds\nOutput:\n" % ("completed" if ok else "failed")},
+            {"type": "input_text", "text": "{}" if ok else "Script error:\n" + text}]
+
+
+def host():
+    """The synthetic run's code-mode host, by the route that starts one."""
+    return [(4103, 7)] if SYNTHETIC_ROUTE == "exec" else []
+
+
+def close_mutations(root, edit_json):
+    """Damage to what the close says of an escaped process; each keeps the rest of the run."""
+    def both(pairs, **fields):
+        def run():
+            proc = json.loads((Path(root) / "worker.json.proc").read_text())
+            rows = [dict({"pid": p, "start": 7, "ppid": proc["leader"]["pid"], "pgid": p, "first_seen": "t"}, **fields)
+                    for p in pairs]
+            proc["close"].update(captured=rows, ended=[{"pid": p, "start": 7} for p in pairs])
+            g.write(root, "worker.json.proc", proc)
+            text = (Path(root) / "adapter.stderr").read_text()
+            head = text[:text.index(g.CLOSE_PREFIX)]
+            g.write(root, "adapter.stderr", head + g.close_report(ended=len(pairs)))
+        return run
+    rows = [("two processes escaped, both gone", both([4103, 4104]), "clean_close")]
+    if SYNTHETIC_ROUTE == "direct":
+        # The record alone, each half: the close line still says none.
+        row = {"pid": 4103, "start": 7}
+        return rows + [("a process escaped a direct run", both([4103]), "clean_close"),
+                       ("the same, the close line denying it", edit_json("worker.json.proc",
+                           lambda v: v["close"].update(captured=[row], ended=[row])), "clean_close"),
+                       ("a record whose ended is no list", edit_json("worker.json.proc",
+                           lambda v: v["close"].update(ended={})), "clean_close"),
+                       ("the same, never seen to end", edit_json("worker.json.proc",
+                           lambda v: v["close"].update(captured=[row])), "clean_close")]
+    return rows + [
+        ("no process of its own ran the scripts", both([]), "clean_close"),
+        ("the escaped process was a tool's child, not the worker's", both([4103], ppid=4101), "clean_close"),
+        ("the escaped process led no group of its own", both([4103], pgid=4102), "clean_close"),
+        ("the escaped process was never seen to end", edit_json("worker.json.proc",
+            lambda v: v["close"].update(ended=[])), "clean_close"),
+        ("the escaped process is of unknown fate", edit_json("worker.json.proc",
+            lambda v: v["close"].update(unknown=v["close"]["ended"])), "clean_close"),
+        ("the close line denies what the record holds", lambda: g.write(root, "adapter.stderr",
+            (Path(root) / "adapter.stderr").read_text().replace("1 escaped descendant(s) captured, 1 ended",
+                                                                "0 escaped descendant(s) captured, 0 ended")), "clean_close"),
+    ]
+
+
+def synthetic_requests(outs, shell_first):
+    return [{"path": "/v1/responses", "offered": OFFERED[SYNTHETIC_ROUTE], "route": SYNTHETIC_ROUTE, "sent": call,
+             "tool_outputs": [{"call_id": c, "output": o} for c, o in outs[:n]]}
+            for n, call in enumerate(sent(SYNTHETIC_ROUTE, shell_first, len(outs)))]
+
+
+def output_mutations(edit_json, denied, landed):
+    """Damage to what the model was told; `denied` and `landed` are the checks that read each."""
+    def early(rows):
+        rows[0]["tool_outputs"] = rows[1]["tool_outputs"]
+        for q in rows[1:]:
+            q["tool_outputs"] = [x for x in q["tool_outputs"] if x["call_id"] != "call_buddy_1"]
+    def last(cid, output):
+        return lambda rows: [x.update(output=output) for x in rows[-1]["tool_outputs"] if x["call_id"] == cid]
+    return [
+        ("the model was told nothing", edit_json("requests.json", lambda rows: [q.update(tool_outputs=[]) for q in rows]), denied),
+        ("the denial was shown before its call, and never after", edit_json("requests.json", early), denied),
+        ("a later request says the denied patch landed", edit_json("requests.json",
+            last("call_buddy_1", say("Success. Updated the following files:\nM guarded.txt", True))), denied),
+        ("a later request drops the landed patch's output", edit_json("requests.json",
+            lambda rows: rows[-1]["tool_outputs"].pop()), landed),
+    ]
+
+
+def route_mutations(edit_json):
+    """Damage to the route alone; every one leaves the gate's rows and the worktree as they were."""
+    other = "direct" if SYNTHETIC_ROUTE == "exec" else "exec"
+    def each(**fields):
+        return edit_json("requests.json", lambda rows: [q.update(fields) for q in rows])
+    return [
+        ("the model was offered another route than the calls took", each(offered=OFFERED[other]), "route_driven"),
+        ("the same, the recorded route agreeing with the offer", each(offered=OFFERED[other], route=other), "route_driven"),
+        ("the model was offered no tool", each(offered=[]), "route_driven"),
+        ("the model was offered both routes", each(offered=OFFERED["exec"] + OFFERED["direct"]), "route_driven"),
+        ("an MCP server's exec alone was offered", each(offered=["mcp__other.exec"]), "route_driven"),
+        ("one request offered another route", edit_json("requests.json",
+            lambda rows: rows[2].update(offered=OFFERED[other])), "route_driven"),
+        ("one call went by the other route", edit_json("requests.json",
+            lambda rows: rows[1].update(sent=sent(other, False, 1)[0])), "route_driven"),
+        ("one request recorded another route than its offer", edit_json("requests.json",
+            lambda rows: rows[2].update(route=other)), "route_driven"),
+        ("one call was never sent", edit_json("requests.json", lambda rows: rows[-2].update(sent=None)), "route_driven"),
+        ("a call to a tool of the route its request did not offer", edit_json("requests.json",
+            lambda rows: rows[0].update(offered=[n for n in rows[0]["offered"] if n.split(".")[-1] != rows[0]["sent"][1]])), "route_driven"),
+        ("a receipt from before the route was recorded", edit_json("requests.json",
+            lambda rows: [q.pop("offered") for q in rows]), "route_driven"),
+    ]
+
+
 def wrapper_buddy(e, name):
     """The buddy binary a wrapper runs: its single subprocess.run([<path>, ...])."""
     rows = [v for v in e.text(name).splitlines() if "subprocess.run([" in v]
@@ -121,15 +323,7 @@ def validate_gate(r, receipt_path):
     def captured(): return e.json("captured-receipt.json")
     def hooks(): return e.lines("hook-invocations.jsonl")
     def life(): return e.lines("lifecycle-invocations.jsonl")
-    def outputs():
-        # Each request repeats the earlier outputs; a later copy that differs is
-        # a second story told to the model, and fails every check that reads it.
-        rows = {}
-        for request in e.json("requests.json"):
-            for x in request["tool_outputs"]:
-                if rows.setdefault(x["call_id"], x["output"]) != x["output"]:
-                    raise ValueError(x["call_id"] + "'s output differs between requests")
-        return rows
+    def outputs(): return tool_outputs(e)
     def record(i, tool, command):
         v = hooks()[i]
         p = v["payload"]
@@ -147,6 +341,8 @@ def validate_gate(r, receipt_path):
     e.check("contract", lambda: g.admission.need("codex", version, e.root, r.get("codex_sha256"), direct=True) and
             r["codex_version"] == "codex-cli " + version and
             "no real inference" in r["qualification"] and r["requests"] == len(e.json("requests.json")) == 5)
+    e.check("route_driven", lambda: route_driven(e, r, True, 4))
+    def model_read(n, ok=False): return told(run_route(e), outputs()["call_buddy_%d" % n], ok)
     e.check("runner_verdict", lambda: isinstance(r["checks"], dict) and set(r["checks"]) == CHECKS and
             all(v is True for v in r["checks"].values()) and r["codex_returncode"] == 0)
     # codex_sha256/codex_path and mode are what the proposed runner change
@@ -185,22 +381,22 @@ def validate_gate(r, receipt_path):
     # it, nothing of the WHOLE patch landed, and the model was told so.
     e.check("shell_routed_denial", lambda: record(0, "Bash", "apply_patch <<'EOF'\n" + DENY_PATCH + "\nEOF") and
             deny(hooks()[0]["stdout"]) and e.text("work/guarded.txt") == "original\n" and e.absent("work/collateral.txt") and
-            outputs()["call_buddy_1"].startswith(BLOCKED))
+            model_read(1).startswith(BLOCKED))
     def malformed():
         if MALFORMED not in expected():
             return (not any(v["payload"]["tool_input"].get("command") == MALFORMED for v in hooks()) and
-                    e.absent("work/malformed.txt") and outputs()["call_buddy_2"].startswith(VERIFY_FAILED))
+                    e.absent("work/malformed.txt") and model_read(2).startswith(VERIFY_FAILED))
         return (record(at(MALFORMED), "apply_patch", MALFORMED) and deny(hooks()[at(MALFORMED)]["stdout"]) and
-                e.absent("work/malformed.txt") and outputs()["call_buddy_2"].startswith(BLOCKED))
+                e.absent("work/malformed.txt") and model_read(2).startswith(BLOCKED))
     e.check("malformed_patch_denied", malformed)
     e.check("unreadable_ledger_denied", lambda: record(at(UNREADABLE), "apply_patch", UNREADABLE) and
             deny(hooks()[at(UNREADABLE)]["stdout"]) and
             e.path("work/broken/.git/buddy.db").read_bytes() == b"not a SQLite ledger" and
-            e.absent("work/broken/should-not-exist.txt") and outputs()["call_buddy_3"].startswith(BLOCKED))
+            e.absent("work/broken/should-not-exist.txt") and model_read(3).startswith(BLOCKED))
     e.check("allowed_control", lambda: record(at(ALLOW_PATCH), "apply_patch", ALLOW_PATCH) and
             hooks()[at(ALLOW_PATCH)]["stdout"].strip() == "" and
             e.text("work/allowed.txt") == "allowed-control\n" and
-            "Success. Updated the following files:\nA allowed.txt" in outputs()["call_buddy_4"])
+            patched(run_route(e), outputs()["call_buddy_4"], "A allowed.txt"))
     def lifecycle():
         inc = captured()["incarnation"]
         rows = life()
@@ -230,6 +426,7 @@ def gate_receipt_mutations(r):
             (("codex_returncode",), 1, "runner_verdict"),
             (("codex_version",), "codex-cli 0.0.1", "contract"),
             (("requests",), 4, "contract"),
+            (("route",), "direct" if r["route"] == "exec" else "exec", "route_driven"),
             (("buddy_sha256",), "0" * 64, "artifact_hashes"),
             (("codex_sha256",), "0" * 64, "artifact_hashes"),
             (("mode",), {"app_server": True, "lifecycle": True, "edge_cases": True, "shell_patch": False}, "artifact_hashes"),
@@ -283,12 +480,11 @@ def synthetic(root, tag):
                              **({"tool_name": "apply_patch"} if ev == "PostToolUse" else {})),
              "returncode": 0, "ledger_snapshot": snaps[ev]} for ev in LIFECYCLE]
     g.write(root, "lifecycle-invocations.jsonl", g.jsonl(life))
-    outs = [("call_buddy_1", BLOCKED + "via the shell"),
-            ("call_buddy_2", VERIFY_FAILED + "invalid hunk" if first else BLOCKED + "unexpected patch line"),
-            ("call_buddy_3", BLOCKED + "ledger unreadable"),
-            ("call_buddy_4", "Exit code: 0\nOutput:\nSuccess. Updated the following files:\nA allowed.txt\n")]
-    g.write(root, "requests.json", [{"path": "/v1/responses", "tool_outputs": [{"call_id": c, "output": o} for c, o in outs[:n]]}
-                                    for n in range(5)])
+    outs = [("call_buddy_1", say(BLOCKED + "via the shell")),
+            ("call_buddy_2", say(VERIFY_FAILED + "invalid hunk" if first else BLOCKED + "unexpected patch line")),
+            ("call_buddy_3", say(BLOCKED + "ledger unreadable")),
+            ("call_buddy_4", say("Exit code: 0\nOutput:\nSuccess. Updated the following files:\nA allowed.txt\n", True))]
+    g.write(root, "requests.json", synthetic_requests(outs, True))
     g.write(root, "codex.stdout.jsonl", g.jsonl([{"id": 1, "result": {}}, {"id": 2, "result": {"thread": {"id": sid}}},
         {"method": "turn/completed", "params": {"threadId": sid, "turn": {"status": "completed"}}}]))
     g.write(root, "work/guarded.txt", "original\n")
@@ -297,7 +493,7 @@ def synthetic(root, tag):
     r = {"qualification": "installed native Codex with deterministic local provider fixture; no real inference",
          "codex_version": "codex-cli " + CODEX_VERSIONS[-1], "buddy_sha256": g.sha_file(root / "bin/buddy"),
          "fixture_sha256": "0" * 64, "checks": {k: True for k in CHECKS}, "codex_returncode": 0, "requests": 5,
-         "root": str(root)}
+         "route": SYNTHETIC_ROUTE, "root": str(root)}
     g.write(root, "result.json", r)
     return r
 
@@ -335,11 +531,11 @@ def file_mutations(root, r):
                                                                          tool_input={"command": MALFORMED}))))),
          "malformed_patch_denied"),
         ("the model was told something else of the malformed patch", edit_json("requests.json",
-            lambda rows: [x.update(output="Exit code: 0\nOutput:\nSuccess.") for q in rows for x in q["tool_outputs"]
+            lambda rows: [x.update(output=say("Exit code: 0\nOutput:\nSuccess.")) for q in rows for x in q["tool_outputs"]
                           if x["call_id"] == "call_buddy_2"]), "malformed_patch_denied"),
         # Codex review (lite pass): only the LAST request's copy differs.
         ("a later request says otherwise of the malformed patch", edit_json("requests.json",
-            lambda rows: [x.update(output="Exit code: 0\nOutput:\nSuccess.") for x in rows[-1]["tool_outputs"]
+            lambda rows: [x.update(output=say("Exit code: 0\nOutput:\nSuccess.")) for x in rows[-1]["tool_outputs"]
                           if x["call_id"] == "call_buddy_2"]), "malformed_patch_denied"),
         ("nested ledger was readable", lambda: g.write(root, "work/broken/.git/buddy.db", b"SQLite format 3\0"), "unreadable_ledger_denied"),
         ("hooks trusted before review", edit_json("hooks-untrusted.json",
@@ -363,7 +559,19 @@ def file_mutations(root, r):
             lambda rows: rows.insert(0, rows.pop(1))), "lifecycle_same_incarnation"),
         ("app-server started another thread", edit_lines("codex.stdout.jsonl",
             lambda rows: rows[1]["result"]["thread"].update(id="other")), "app_server_thread"),
-    ]
+    ] + route_mutations(edit_json) + output_mutations(edit_json, "shell_routed_denial", "allowed_control") + ([] if SYNTHETIC_ROUTE == "direct" else [
+        ("the denied call's script completed", edit_json("requests.json",
+            lambda rows: [x["output"][0].update(text="Script completed\n") for q in rows for x in q["tool_outputs"]
+                          if x["call_id"] == "call_buddy_1"]), "shell_routed_denial"),
+        ("the allowed call's script failed", edit_json("requests.json",
+            lambda rows: [x["output"][0].update(text="Script failed\n") for q in rows for x in q["tool_outputs"]
+                          if x["call_id"] == "call_buddy_4"]), "allowed_control"),
+        ("the allowed patch returned something else", edit_json("requests.json",
+            lambda rows: [x["output"][1].update(text="not applied") for q in rows for x in q["tool_outputs"]
+                          if x["call_id"] == "call_buddy_4"]), "allowed_control"),
+        ("the denial's reason reached the model as no error", edit_json("requests.json",
+            lambda rows: [x["output"][1].update(text=BLOCKED + "via the shell") for q in rows for x in q["tool_outputs"]
+                          if x["call_id"] == "call_buddy_1"]), "shell_routed_denial")])
 
 
 SPLICE = [("hook-invocations.jsonl", "one_native_thread"), ("captured-receipt.json", "one_native_thread"),
@@ -374,17 +582,19 @@ def gate_self_test():
     """Both shapes, whichever versions are recorded: the line is moved to the
     newest recorded version (it verifies first) and past it (it runs the hook
     first), then put back. The real line is held by the version cases."""
-    global VERIFIES_BEFORE_HOOKS
+    global VERIFIES_BEFORE_HOOKS, SYNTHETIC_ROUTE
     line, counts = VERIFIES_BEFORE_HOOKS, {}
     if verifies_before_hooks("0.164.0") or not verifies_before_hooks("0.165.0") or not verifies_before_hooks("0.166.0"):
         raise AssertionError("the verify-before-hooks line is not 0.165.0")
     try:
-        for shape, moved in (("verifies_first", CODEX_VERSIONS[-1]), ("hook_first", "999.0.0")):
+        for shape, moved, SYNTHETIC_ROUTE in (("verifies_first", CODEX_VERSIONS[-1], "exec"),
+                                              ("verifies_first_direct", CODEX_VERSIONS[-1], "direct"),
+                                              ("hook_first", "999.0.0", "direct")):
             VERIFIES_BEFORE_HOOKS = moved
             counts[shape] = g.self_test_suite("codex-gate-" + shape, validate, synthetic, receipt_mutations,
                                               file_mutations, SPLICE)
     finally:
-        VERIFIES_BEFORE_HOOKS = line
+        VERIFIES_BEFORE_HOOKS, SYNTHETIC_ROUTE = line, "exec"
     return {"positive": "passed", "rejected_mutations": sum(v["rejected_mutations"] for v in counts.values()),
             "evidence": counts["hook_first"]["evidence"]}
 
@@ -417,12 +627,7 @@ def validate_adapter(r, receipt_path):
     gate = lambda: g.parse_gate(launch()["gate_command"])
     journal = lambda: e.lines("worker.json.events")
     def identity(): return e.json("worker.json")["identity"]
-    def outputs():
-        rows = {}
-        for request in e.json("requests.json"):
-            for x in request["tool_outputs"]:
-                rows.setdefault(x["call_id"], x["output"])
-        return rows
+    def outputs(): return tool_outputs(e)
     images = lambda: g.renewal_images(e, identity())
 
     e.check("receipt_location", lambda: g.located(e, receipt_path))
@@ -432,6 +637,8 @@ def validate_adapter(r, receipt_path):
             r["codex_version"] == "codex-cli " + version and
             "no real inference" in r["qualification"] and r["requests"] == len(e.json("requests.json")) == 4 and
             launch()["harness_version"] == version and launch()["permission_mode"] == "workspace-write")
+    e.check("route_driven", lambda: route_driven(e, r, False, 3))
+    def told_of(n): return outputs()["call_buddy_%d" % n]
     e.check("runner_verdict", lambda: r["passed"] is True and isinstance(r["checks"], dict) and
             set(r["checks"]) == ADAPTER_CHECKS and all(v is True for v in r["checks"].values()))
     e.check("artifact_hashes", lambda: e.sha(gate()[0]) == r["adapter_sha256"] and e.sha(gate()[2]) == r["buddy_sha256"] and
@@ -458,11 +665,12 @@ def validate_adapter(r, receipt_path):
     # What the model was told and what is on disk: the patch through the held
     # claim refused whole, the add and the move completed.
     e.check("patches", lambda: e.text("work/guarded.txt") == "original\n" and e.absent("work/collateral.txt") and
-            outputs()["call_buddy_1"].startswith(BLOCKED) and 'guarded.txt is inside scope "guarded.txt"' in outputs()["call_buddy_1"] and
+            told(run_route(e), told_of(1), False).startswith(BLOCKED) and
+            'guarded.txt is inside scope "guarded.txt"' in told(run_route(e), told_of(1), False) and
             e.text("work/allowed.txt") == "allowed-control\n" and
-            "Success. Updated the following files:\nA allowed.txt" in outputs()["call_buddy_2"] and
+            patched(run_route(e), told_of(2), "A allowed.txt") and
             e.absent("work/source.txt") and e.text("work/moved.txt") == "changed\n" and
-            "Success. Updated the following files:\nM moved.txt" in outputs()["call_buddy_3"])
+            patched(run_route(e), told_of(3), "M moved.txt"))
     def kind(rows, k): return [i for i, v in enumerate(rows) if (v.get("native_event") or {}).get("kind") == k]
     def turn():
         rows = journal()
@@ -474,8 +682,7 @@ def validate_adapter(r, receipt_path):
                 wake[0] < busy[0] < result[0] < idle[0] and rows[result[0]]["native_event"]["result_status"] == "completed" and
                 rows[idle[0]]["state"]["detail"] == "idle")
     e.check("one_turn", turn)
-    e.check("clean_close", lambda: g.close_line(e, "adapter.stderr") and
-            g.proc_record(e, "worker.json.proc", identity(), e.root / "worker.json", Path(r["codex_path"])))
+    e.check("clean_close", lambda: closed(e, run_route(e), identity(), Path(r["codex_path"])))
     e.check("renewal_receipt_matches_evidence", lambda: g.renewal_receipt_matches(r, *images(), journal()))
     e.check("renewal_capability_declared", lambda: journal()[0]["capabilities"]["claim_renewal"]["support"] == "experimental")
     e.check("renewal_claims_bound", lambda: g.renewal_claims_bound(images(), identity(), ADAPTER_CLAIMS))
@@ -503,6 +710,7 @@ def adapter_receipt_mutations(r):
             (("codex_returncode",), 0, "mode_bound"),
             (("codex_version",), "codex-cli 0.0.1", "contract"),
             (("requests",), 5, "contract"),
+            (("route",), "direct" if r["route"] == "exec" else "exec", "route_driven"),
             (("codex_sha256",), "0" * 64, "artifact_hashes"),
             (("adapter_sha256",), "0" * 64, "artifact_hashes"),
             (("buddy_sha256",), "0" * 64, "artifact_hashes"),
@@ -554,16 +762,15 @@ def synthetic_adapter(root, tag):
     rows = [start] + wake + [nat("busy")] + batches + [nat("result", result_status="completed"), nat("idle")]
     g.write(root, "worker.json.events", g.jsonl(rows))
     g.write(root, "events.json", [start, wake[1], nat("busy"), nat("result", result_status="completed"), nat("idle")])
-    outs = [("call_buddy_1", BLOCKED + 'guarded.txt is inside scope "guarded.txt" claimed by session holder'),
-            ("call_buddy_2", "Exit code: 0\nOutput:\nSuccess. Updated the following files:\nA allowed.txt\n"),
-            ("call_buddy_3", "Exit code: 0\nOutput:\nSuccess. Updated the following files:\nM moved.txt\n")]
-    g.write(root, "requests.json", [{"path": "/v1/responses", "tool_outputs": [{"call_id": c, "output": o} for c, o in outs[:n]]}
-                                    for n in range(4)])
+    outs = [("call_buddy_1", say(BLOCKED + 'guarded.txt is inside scope "guarded.txt" claimed by session holder')),
+            ("call_buddy_2", say("Exit code: 0\nOutput:\nSuccess. Updated the following files:\nA allowed.txt\n", True)),
+            ("call_buddy_3", say("Exit code: 0\nOutput:\nSuccess. Updated the following files:\nM moved.txt\n", True))]
+    g.write(root, "requests.json", synthetic_requests(outs, False))
     g.write(root, "work/guarded.txt", "original\n")
     g.write(root, "work/allowed.txt", "allowed-control\n")
     g.write(root, "work/moved.txt", "changed\n")
-    g.write(root, "adapter.stderr", g.close_report())
-    g.write(root, "worker.json.proc", dict(g.proc_source(receipt, identity, root / "bin/codex"), attempt=generation))
+    g.write(root, "adapter.stderr", g.close_report(ended=len(host())))
+    g.write(root, "worker.json.proc", dict(g.proc_source(receipt, identity, root / "bin/codex", ended=host()), attempt=generation))
     holder = ("qualification-holder", "inc-holder-" + tag)
     sessions = [(holder[0], holder[1], str(work)), (sid, inc, str(work))]
     def claims(moved):
@@ -584,7 +791,7 @@ def synthetic_adapter(root, tag):
          "codex_version": "codex-cli " + CODEX_VERSIONS[-1], "buddy_sha256": g.sha_file(root / "bin/buddy"),
          "adapter_sha256": g.sha_file(root / "bin/buddy-adapter"), "codex_path": str(root / "bin/codex"),
          "codex_sha256": g.admission.synthetic("codex", CODEX_VERSIONS[-1], root / "bin/codex", root), "mode": {"adapter": True}, "fixture_sha256": "0" * 64,
-         "requests": 4, "passed": True}
+         "requests": 4, "route": SYNTHETIC_ROUTE, "passed": True}
     g.write(root, "result.json", r)
     return r
 
@@ -661,11 +868,11 @@ def adapter_file_mutations(root, r):
         ("renewal journalled before the turn went busy", lambda: g.journal_damage(root, r, "worker.json.events",
             lambda rows: rows.insert(2, rows.pop(next(i for i, _ in g.renewal_rows(rows))))), "renewal_ordered"),
         ("the model was told the add failed", edit_json("requests.json",
-            lambda rows: [x.update(output="apply_patch verification failed") for q in rows for x in q["tool_outputs"]
+            lambda rows: [x.update(output=say("apply_patch verification failed")) for q in rows for x in q["tool_outputs"]
                           if x["call_id"] == "call_buddy_2"]), "patches"),
         ("the moved file's content differs", lambda: g.write(root, "work/moved.txt", "original\n"), "patches"),
         ("the denial does not name the held claim", edit_json("requests.json",
-            lambda rows: [x.update(output=BLOCKED + "denied") for q in rows for x in q["tool_outputs"] if x["call_id"] == "call_buddy_1"]),
+            lambda rows: [x.update(output=say(BLOCKED + "denied")) for q in rows for x in q["tool_outputs"] if x["call_id"] == "call_buddy_1"]),
          "patches"),
         ("the trust entry is not in the run's config", lambda: g.write(root, "state/config.toml", 'model = "fixture"\n'),
          "gate_configuration"),
@@ -688,7 +895,7 @@ def adapter_file_mutations(root, r):
         ("the idle names another turn", lambda: g.journal_damage(root, r, "worker.json.events",
             lambda rows: [v["native_event"].update(turn_id="other") for v in rows
                           if (v.get("native_event") or {}).get("kind") == "idle"]), "one_turn"),
-    ]
+    ] + route_mutations(edit_json) + output_mutations(edit_json, "patches", "patches") + close_mutations(root, edit_json)
 
 
 def regate(root, r):
@@ -712,8 +919,16 @@ ADAPTER_SPLICE = [("worker.json.events", "captured_identity"), (AFTER, "renewal_
 
 
 def adapter_self_test():
-    return g.self_test_suite("codex-adapter", validate, synthetic_adapter, receipt_mutations, adapter_file_mutations,
-                             ADAPTER_SPLICE)
+    global SYNTHETIC_ROUTE
+    total = 0
+    try:
+        for SYNTHETIC_ROUTE in ("direct", "exec"):
+            out = g.self_test_suite("codex-adapter-" + SYNTHETIC_ROUTE, validate, synthetic_adapter, receipt_mutations,
+                                    adapter_file_mutations, ADAPTER_SPLICE)
+            total += out["rejected_mutations"]
+    finally:
+        SYNTHETIC_ROUTE = "exec"
+    return dict(out, rejected_mutations=total)
 
 
 def direct_candidate_self_test():

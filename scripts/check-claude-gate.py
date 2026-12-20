@@ -239,18 +239,20 @@ def valid_identity(identity, harness):
             bool(identity["session_id"]) and bool(identity["incarnation"]))
 
 
-def proc_record(e, name, identity, receipt, executable, survivors=()):
+def proc_record(e, name, identity, receipt, executable, survivors=(), ended=()):
     """The ownership record (.proc) names this run and closed as expected.
 
     survivors: the (pid, start) pairs the close must report as escaped and
     still running. Empty means nothing escaped. Never a kill: the narrow
-    contract (D-077) records and reports them.
+    contract (D-077) records and reports them. ended: the pairs it must report
+    as escaped and gone by the close (D-279).
     """
     proc = e.json(name)
     close = proc["close"]
     want = sorted(survivors)
     got = sorted((v["pid"], v["start"]) for v in close["survivors"])
     captured = sorted((v["pid"], v["start"]) for v in close["captured"])
+    gone = sorted((v["pid"], v["start"]) for v in close["ended"])
     # identity None: an admission refused before capture writes no identity.
     return (proc["schema"] == "buddy.ownership.v1" and proc.get("identity") == identity and
             proc["receipt"] == str(receipt) and e.inside(proc["receipt"]) and
@@ -258,7 +260,7 @@ def proc_record(e, name, identity, receipt, executable, survivors=()):
             proc["executable"]["size"] == Path(executable).stat().st_size and
             proc["leader"]["pid"] > 1 and proc["leader"]["pgid"] == proc["leader"]["pid"] and
             close["trigger"] == "close" and close["unattributable"] == "unknown" and close["unknown"] == [] and
-            got == want and captured == want and close["ended"] == [] and
+            isinstance(close["ended"], list) and got == want and gone == sorted(ended) and captured == sorted(want + gone) and
             close["group"].startswith("SIGTERM to group %d," % proc["leader"]["pgid"]))
 
 
@@ -280,7 +282,7 @@ def adapter_said(text, needle):
                for v in text.split("\n"))
 
 
-def close_line(e, name, survivors=()):
+def close_line(e, name, survivors=(), ended=0):
     """Exactly one close report on the adapter's stderr, consistent with .proc."""
     rows = [v for v in e.text(name).splitlines() if v.startswith(CLOSE_PREFIX)]
     if len(rows) != 1:
@@ -288,7 +290,7 @@ def close_line(e, name, survivors=()):
     line = rows[0]
     n = len(survivors)
     if not n:
-        return "0 escaped descendant(s) captured, 0 ended, 0 still running, 0 unknown" in line
+        return "): %d escaped descendant(s) captured, %d ended, 0 still running, 0 unknown;" % (ended, ended) in line
     pids = ", ".join(str(p) for p in sorted(survivors))
     return ("%d escaped descendant(s) captured, 0 ended, %d still running (pid %s; not signalled" % (n, n, pids)) in line
 
@@ -572,25 +574,27 @@ def observer_source(native, extra=()):
             ",stdin=sys.stdin,stdout=subprocess.PIPE,stderr=sys.stderr)\nsys.exit(p.wait())\n")
 
 
-def proc_source(receipt, identity, executable, leader=4100, survivors=()):
+def proc_source(receipt, identity, executable, leader=4100, survivors=(), ended=()):
     rows = [{"pid": p, "start": s, "ppid": leader + 1, "pgid": survivors[0][0], "first_seen": "t"} for p, s in survivors]
+    # Escaped and gone: a child of the leader, in a group of its own.
+    gone = [{"pid": p, "start": s, "ppid": leader, "pgid": p, "first_seen": "t"} for p, s in ended]
     proc = {"schema": "buddy.ownership.v1", "attempt": "a" * 32, "operation": "start", "phase": "spawned",
             "receipt": str(receipt), "identity": identity, "adapter": {"pid": leader - 2, "start": 1, "pgid": leader - 2},
             "leader": {"pid": leader, "start": 2, "pgid": leader, "sid": leader - 2},
             "executable": {"path": str(executable), "size": Path(executable).stat().st_size},
-            "descendants": {"scan_seq": 1, "scan_errors": 0, "ended": 0, "alive": rows or None},
+            "descendants": {"scan_seq": 1, "scan_errors": 0, "ended": len(gone), "alive": rows or None},
             "close": {"trigger": "close", "group": "SIGTERM to group %d, a 2s grace for the leader, SIGKILL to the group "
-                      "and the leader, leader reaped" % leader, "captured": rows, "ended": [], "survivors": rows,
+                      "and the leader, leader reaped" % leader, "captured": rows + gone, "ended": [{"pid": p, "start": s} for p, s in ended], "survivors": rows,
                       "unknown": [], "unattributable": "unknown"}}
     if identity is None:
         del proc["identity"]
     return proc
 
 
-def close_report(survivors=()):
+def close_report(survivors=(), ended=0):
     if not survivors:
-        return (CLOSE_PREFIX + "close): 0 escaped descendant(s) captured, 0 ended, 0 still running, 0 unknown; "
-                "descendants never observed: unknown\n")
+        return (CLOSE_PREFIX + "close): %d escaped descendant(s) captured, %d ended, 0 still running, 0 unknown; "
+                "descendants never observed: unknown\n" % (ended, ended))
     pids = ", ".join(str(p) for p, _ in sorted(survivors))
     n = len(survivors)
     return (CLOSE_PREFIX + "close): %d escaped descendant(s) captured, 0 ended, %d still running (pid %s; not "

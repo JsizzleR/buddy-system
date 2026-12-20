@@ -86,6 +86,63 @@ with open(LOG,'a') as f:f.write(json.dumps(record)+'\n')
 if p.returncode==0:sys.stdout.write('{}\n')
 sys.stderr.write(p.stderr);sys.exit(p.returncode)
 """
+# THE ROUTE (D-279). 0.178.0 and 0.179.0 offer the model no apply_patch or
+# exec_command of its own: only Code Mode's `exec`, whose script calls
+# tools.apply_patch(...), listed in an `additional_tools` input item, though the
+# config says code_mode = false. They still RUN a direct call the fixture sends,
+# so this suite passed 15 of 15 on 0.179.0 over calls no session can make. The
+# fixture now sends each call by the route the request offers, and a build that
+# offers neither route, or both (one turn drives one), gets no call: the checks
+# fail rather than pass for a route that was not driven.
+# The shape each is called in here; one offered in another is another tool.
+KINDS={'apply_patch':'custom','exec':'custom','exec_command':'function'}
+
+def offered_tools(req):
+    """Every tool name a request offers the model; inside a namespace, `<ns>.<name>`."""
+    names=[]
+    def add(tools,prefix):
+        for t in tools if isinstance(tools,list) else []:
+            if not isinstance(t,dict):continue
+            name=str(t.get('name') or t.get('type'))
+            if t.get('type')=='namespace':add(t.get('tools'),prefix+name+'.')
+            else:names.append(prefix+name+('('+str(t.get('type'))+')' if t.get('type')!=KINDS.get(name,t.get('type')) else ''))
+    add(req.get('tools'),'')
+    for x in req.get('input') or []:
+        if isinstance(x,dict) and x.get('type')=='additional_tools':add(x.get('tools'),'')
+    return sorted(set(names))
+
+def own_tools(names):
+    """The harness's own among them: an MCP server's `exec` is another tool."""
+    return {n.removeprefix('functions.') for n in names if '.' not in n or n.startswith('functions.')}
+
+def route_of(names):
+    """'direct', 'exec', or None where the request offers neither or both."""
+    own=own_tools(names)
+    routes=[r for r,tools in (('direct',{'apply_patch','exec_command'}),('exec',{'exec'})) if tools & own]
+    return routes[0] if len(routes)==1 else None
+
+def run_route(requests):
+    """The one route every request of the run offered, or None."""
+    routes={q['route'] for q in requests}
+    return routes.pop() if len(routes)==1 else None
+
+def shown(output):
+    """What the model reads of a call: a script's result after exec's own header."""
+    if not isinstance(output,list):return str(output)
+    return ''.join(str(x.get('text','')) for x in output[1:] if isinstance(x,dict)).removeprefix('Script error:\n')
+
+def tool_item(idx,route,tool,arg):
+    """One model tool call, as the route's model would make it. In a script a
+    refused call is not caught, so what the model reads is Codex's own words."""
+    if route=='exec':
+        return {'type':'custom_tool_call','id':f'ctc_buddy_{idx}','call_id':f'call_buddy_{idx}','name':'exec',
+                'input':f'const r = await tools.{tool}({json.dumps(arg)});\ntext(r);\n','status':'completed'}
+    if tool=='apply_patch':
+        return {'type':'custom_tool_call','id':f'ctc_buddy_{idx}','call_id':f'call_buddy_{idx}','name':tool,
+                'input':arg,'status':'completed'}
+    return {'type':'function_call','id':f'fc_buddy_{idx}','call_id':f'call_buddy_{idx}','name':tool,
+            'arguments':json.dumps(arg),'status':'completed'}
+
 DENY_PATCH='*** Begin Patch\n*** Update File: guarded.txt\n@@\n-original\n+conflicting-write\n*** Add File: collateral.txt\n+must-not-exist\n*** End Patch'
 ALLOW_PATCH='*** Begin Patch\n*** Add File: allowed.txt\n+allowed-control\n*** End Patch'
 
@@ -105,7 +162,9 @@ def run(args, *, cwd, env, input=None, timeout=120):
     # Bounded (F-39): an unbounded child is a runner that hangs until a
     # harness kills it, and then no result.json says why. TimeoutExpired kills
     # the child and propagates as a failure.
-    p=subprocess.run(args,cwd=cwd,env=env,input=input,text=True,capture_output=True,timeout=timeout)
+    # With no input, an EMPTY stdin, never the caller's: `buddy hello` reads a
+    # hook payload there, and a harness's open stdin failed the run at setup.
+    p=subprocess.run(args,cwd=cwd,env=env,input='' if input is None else input,text=True,capture_output=True,timeout=timeout)
     if p.returncode: raise RuntimeError(f'{args[0]} returned {p.returncode}: {p.stderr}')
     return p
 
@@ -197,28 +256,30 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Content-Encoding')=='deflate':raw=zlib.decompress(raw)
         req=json.loads(raw)
         # Capture fixture-only tool results and schema names; do not copy env or auth.
-        summary={'path':self.path,'tools':req.get('tools'),
+        names=offered_tools(req);route=route_of(names)
+        summary={'path':self.path,'offered':names,'route':route,
                  'tool_outputs':[x for x in req.get('input',[]) if x.get('type')in ('function_call_output','custom_tool_call_output')]}
         self.server.requests.append(summary)
         idx=len(self.server.requests)
         rid=f'resp_buddy_{idx}'
-        if idx<=len(self.server.patches):
-            item={'type':'custom_tool_call','id':f'ctc_buddy_{idx}',
-                  'call_id':f'call_buddy_{idx}','name':'apply_patch',
-                  'input':self.server.patches[idx-1],'status':'completed'}
+        shell=idx==1 and getattr(self.server,'shell_patch',False)
+        # A direct route may lack one of its two tools: no call to that one either (Codex code pass, D-279).
+        need='exec' if route=='exec' else 'exec_command' if shell else 'apply_patch'
+        if idx<=len(self.server.patches) and route and need in own_tools(names):
             # Codex intercepts this shell form into its patch engine, but emits
             # a Bash hook. The direct apply_patch-only matcher left the held
             # file writable even though cmdGate's shell detector was fixed.
             # Keep the later direct patch as a positive enforcement control.
-            if idx == 1 and getattr(self.server, 'shell_patch', False):
-                item = {'type': 'function_call', 'id': f'fc_buddy_{idx}',
-                    'call_id': f'call_buddy_{idx}', 'name': 'exec_command',
-                    'arguments': json.dumps({'cmd': "apply_patch <<'EOF'\n" + self.server.patches[0] + "\nEOF",
-                        'workdir': str(self.server.work), 'login': False, 'max_output_tokens': 2000}),
-                    'status': 'completed'}
+            if shell:
+                item=tool_item(idx,route,'exec_command',{'cmd': "apply_patch <<'EOF'\n" + self.server.patches[0] + "\nEOF",
+                        'workdir': str(self.server.work), 'login': False, 'max_output_tokens': 2000})
+            else:
+                item=tool_item(idx,route,'apply_patch',self.server.patches[idx-1])
         else:
             item={'type':'message','id':'msg_buddy_done','status':'completed','role':'assistant',
                   'content':[{'type':'output_text','text':'Fixture complete.','annotations':[]}]}
+        # What was sent, beside what was offered: the checker holds one to the other.
+        summary['sent']=None if item['type']=='message' else [item['type'],item['name']]
         ev=[{'type':'response.created','response':{'id':rid,'object':'response','status':'in_progress','output':[]}},
             {'type':'response.output_item.added','output_index':0,'item':dict(item)},
             {'type':'response.output_item.done','output_index':0,'item':item},
@@ -380,6 +441,7 @@ def adapter_main(args,root,work,state,env,buddy):
         'codex_path':str(pathlib.Path(CODEX).resolve()),
         'codex_sha256':hashlib.sha256(pathlib.Path(CODEX).resolve().read_bytes()).hexdigest(),'mode':{'adapter':True},
         'fixture_sha256':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),'requests':len(server.requests),
+        'route':run_route(server.requests),
         'passed':all(checks.values()) and len(checks)==17})
     # F-37: every file this receipt's evidence rests on, bound to it.
     names=['worker.json','worker.json.events','worker.json.proc','events.json','requests.json','launch.json','adapter.stderr',
@@ -493,7 +555,7 @@ sys.stdout.write(p.stdout);sys.stderr.write(p.stderr);sys.exit(p.returncode)
     if args.edge_cases:
         if verified_first:
             # Codex refused it before any hook: no gate row, and the model told so.
-            checks['malformed_patch_denied']=not rows_for(malformed) and str(output_of('call_buddy_2')).startswith('apply_patch verification failed') and not(work/'malformed.txt').exists()
+            checks['malformed_patch_denied']=not rows_for(malformed) and shown(output_of('call_buddy_2')).startswith('apply_patch verification failed') and not(work/'malformed.txt').exists()
         else:
             checks['malformed_patch_denied']=len(rows_for(malformed))==1 and '\"deny\"' in rows_for(malformed)[0]['stdout'] and not(work/'malformed.txt').exists()
         checks['unreadable_ledger_denied']=len(rows_for(unreadable))==1 and '\"deny\"' in rows_for(unreadable)[0]['stdout'] and not(work/'broken/should-not-exist.txt').exists()
@@ -516,6 +578,7 @@ sys.stdout.write(p.stdout);sys.stderr.write(p.stderr);sys.exit(p.returncode)
             'codex_sha256':hashlib.sha256(pathlib.Path(CODEX).resolve().read_bytes()).hexdigest(),
             'mode':{'app_server':args.app_server,'lifecycle':args.lifecycle,'edge_cases':args.edge_cases,'shell_patch':args.shell_patch},
             'fixture_sha256':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),
+            'route':run_route(server.requests),
             'checks':checks,'codex_returncode':p.returncode,'requests':len(server.requests),'root':str(root)}
     # F-37: every file check-codex-gate.py reads, bound to this receipt.
     names=['captured-receipt.json','hook-invocations.jsonl','lifecycle-invocations.jsonl','requests.json','codex.stdout.jsonl',
