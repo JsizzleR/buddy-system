@@ -38,11 +38,21 @@ throwaway directory, so the user's daemon cannot be reached: the named build
 runs every turn itself (D-237's condition for measuring a named build). Pass
 the binary the daemon runs; the row printed names THAT binary's version.
 
-THE CELLS, each one turn of one thread, in each of two layers (`user`:
+THE ROUTES (#205). Each layer's first turn makes no call and reads what the
+build offers the model, in `tools` and in `additional_tools` input items. Every
+route offered is then driven, and no other: `direct` (apply_patch and
+exec_command are the model's own tools) or `exec` (Code Mode: the model is
+offered `functions.exec` alone, and a script calls tools.apply_patch(...) inside
+it). 0.178.0 and 0.179.0 offer gpt-6.1-sol only `exec`, though the config says
+`code_mode = false`, and still RUN a direct call the fixture sends, so a pass on
+direct calls there would speak for a route no session has. The row names the
+routes.
+
+THE CELLS, for each route, each one turn of one thread, in each of two layers (`user`:
 $CODEX_HOME/hooks.json; `project`: <work>/.codex/hooks.json in a project the
 throwaway config trusts). The hook is USAGE "Opt-in wiring"'s command, byte for
 byte but for the binary path, naming a STUB (not buddy), which logs each payload
-before deciding by the patch's target file:
+before deciding by the patch's target file (<route>-<name>):
   allow    Add allow.txt            stub says nothing      the CONTROL: the patch lands, the stub logged it
   deny     Update deny.txt          stub denies, nonce     file unchanged, nonce in the model's tool output
   context  Add then Update context.txt, stub sends additionalContext (no decision), the same text twice:
@@ -50,7 +60,8 @@ before deciding by the patch's target file:
                                     more copy (D-237: an identical repeat delivered); no terminal hook status
                                     the allow control's turn did not show (D9's "marks a hook run failed")
   shell    exec_command `apply_patch <<'EOF'` (D-073's route), each a Bash hook: an Add of shellok.txt
-                                    lands (the route's own control), then shell.txt is denied, nonce out
+                                    lands (the route's own control), then shell.txt is denied, nonce out;
+                                    from 0.175.0 the allowed one draws a second hook, named apply_patch
   crash    Update crash.txt         stub SIGKILLs itself   the wiring's `exit 2` blocks: file unchanged,
                                     `buddy gate failed (status 137)` in the tool output (D-107)
 ONLY A DENIAL PROVES A HOOK RAN, and a file left alone proves nothing on its
@@ -81,9 +92,8 @@ Before the first launch the hook line is run once on a synthetic payload: a
 stub that cannot run (an interpreter path the shebang cannot carry, a noexec
 volume) refuses, so it never reads as Codex blocking or failing a hook.
 
-NOT COVERED (open): Codex's code-mode `exec` tool (D-236/237's sessions patched
-from inside it; scripting it needs a schema this repo does not have), so the
-config disables code mode and calls apply_patch directly; whether a real model
+NOT COVERED (open): an `exec` script's other shapes (parallel calls, a caught
+rejection, a yield and `wait`): each script here makes one call; whether a real model
 ACTS on the context (D-228's D10); the user's real wiring and trust (env-check's
 rows); the config.toml hooks table (qualify-codex.py, with the real gate);
 D-185's untrusted-project cell (an app-server thread/start with a cwd and a
@@ -122,6 +132,19 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 SCHEMA = "buddy.codex-hook-probe.v1"
 CELLS = ("allow", "deny", "context", "shell", "crash")
 LAYERS = ("user", "project")
+# How the model reaches a tool (#205). `direct`: apply_patch and exec_command are
+# the model's own tools. `exec`: the model is offered Code Mode's `exec` alone and
+# a script calls tools.apply_patch(...) / tools.exec_command(...) inside it, what
+# 0.178.0 offers even under `code_mode = false`. Every route a build offers is
+# driven, and no other: a call the model is not offered still runs when the
+# fixture sends it (measured on 0.178.0 and 0.179.0), so a pass there would
+# speak for a route no session has.
+ROUTES = ("direct", "exec")
+# From this version Codex runs PreToolUse a second time, as apply_patch, for a
+# shell command it recognizes as a patch. The version is read from its source
+# (openai/codex PR 65077); the second hook was seen on 0.178.0 and 0.179.0, and
+# no build between D-237's and 0.178.0 was run.
+SECOND_HOOK = (0, 175, 0)
 MATCHER = "^(apply_patch|Bash)$"
 # USAGE "Opt-in wiring"'s fail-closed line; the self-test pins it to USAGE's
 # JSON block so the probe measures the line operators copy, not a paraphrase.
@@ -240,14 +263,17 @@ with open(LOG, "a") as f:
 def out(**doc):
     doc["hookEventName"] = "PreToolUse"
     sys.stdout.write(json.dumps({"hookSpecificOutput": doc}) + "\n"); sys.stdout.flush()
-if "crash.txt" in targets:
+def hit(name): return any(t.endswith("-" + name) for t in targets)  # targets are <route>-<name>
+if hit("crash.txt"):
     os.kill(os.getpid(), signal.SIGKILL)
-if "deny.txt" in targets:
+if hit("deny.txt"):
     out(permissionDecision="deny", permissionDecisionReason="PROBE-DENY-" + NONCE)
-elif "shell.txt" in targets:
+elif hit("shell.txt"):
     out(permissionDecision="deny", permissionDecisionReason="PROBE-SHELL-" + NONCE)
-elif "context.txt" in targets:
-    out(additionalContext="PROBE-CONTEXT-" + NONCE)
+elif hit("context.txt"):
+    # Named by route: one thread runs every route, and a later route's count
+    # must not read an earlier one's copies.
+    out(additionalContext="PROBE-CONTEXT-" + targets[0].split("-")[0] + "-" + NONCE)
 '''
 
 
@@ -288,35 +314,72 @@ def patch_update(name, old, new):
     return "*** Begin Patch\n*** Update File: %s\n@@\n-%s\n+%s\n*** End Patch" % (name, old, new)
 
 
+def cell_id(route, cell):
+    return route + "/" + cell
+
+
+def target(route, name):
+    return route + "-" + name
+
+
+def call_id(route, cell, i):
+    return "call_%s_%s_%d" % (route, cell, i)
+
+
+def context_text(route, nonce):
+    """The stub's additionalContext for one route's context cell."""
+    return "PROBE-CONTEXT-" + route + "-" + nonce
+
+
+def exec_source(tool, arg):
+    """The script a model would write for one nested call. A refused call is NOT
+    caught: 1 of 734 `exec` calls in this machine's 60 newest rollouts held a
+    catch (counts only), so what the model is shown must be Codex's own words
+    for the rejection, not this script's."""
+    return ('if (typeof tools.%s !== "function") { text("PROBE-NO-TOOL %s"); }\n'
+            'else { const r = await tools.%s(%s); text(r); }\n' % (tool, tool, tool, json.dumps(arg)))
+
+
 def script(nonce, work):
-    """{cell: [response item]}: the tool calls the fixture makes, in order."""
-    def custom(cell, i, patch):
-        return {"type": "custom_tool_call", "id": "ctc_%s_%d" % (cell, i), "call_id": "call_%s_%d" % (cell, i),
-                "name": "apply_patch", "input": patch, "status": "completed"}
-    def shell(i, patch):
-        cmd = "apply_patch <<'EOF'\n" + patch + "\nEOF"
-        return {"type": "function_call", "id": "fc_shell_%d" % i, "call_id": "call_shell_%d" % i, "name": "exec_command",
-                "arguments": json.dumps({"cmd": cmd, "workdir": str(work), "login": False, "max_output_tokens": 2000}),
-                "status": "completed"}
-    return {
-        "allow": [custom("allow", 0, patch_add("allow.txt", "allow-" + nonce))],
-        "deny": [custom("deny", 0, patch_update("deny.txt", "original", "denied"))],
-        "context": [custom("context", 0, patch_add("context.txt", "one")),
-                    custom("context", 1, patch_update("context.txt", "one", "two"))],
-        # call 0 is the shell route's own control (an allowed shell patch lands),
-        # so an unchanged shell.txt is not a shell tool that executes nothing
-        # (Codex code pass 3).
-        "shell": [shell(0, patch_add("shellok.txt", "shellok-" + nonce)),
-                  shell(1, patch_update("shell.txt", "original", "shell-wrote"))],
-        "crash": [custom("crash", 0, patch_update("crash.txt", "original", "crashed"))],
-    }
+    """{route/cell: [response item]}: the tool calls the fixture makes, in order."""
+    def custom(route, cell, i, name, text):
+        return {"type": "custom_tool_call", "id": "ctc_%s_%s_%d" % (route, cell, i), "call_id": call_id(route, cell, i),
+                "name": name, "input": text, "status": "completed"}
+
+    def patch(route, cell, i, body):
+        if route == "exec":
+            return custom(route, cell, i, "exec", exec_source("apply_patch", body))
+        return custom(route, cell, i, "apply_patch", body)
+
+    def shell(route, i, body):
+        args = {"cmd": "apply_patch <<'EOF'\n" + body + "\nEOF", "workdir": str(work), "login": False,
+                "max_output_tokens": 2000}
+        if route == "exec":
+            return custom(route, "shell", i, "exec", exec_source("exec_command", args))
+        return {"type": "function_call", "id": "fc_shell_%d" % i, "call_id": call_id(route, "shell", i),
+                "name": "exec_command", "arguments": json.dumps(args), "status": "completed"}
+    out = {}
+    for rt in ROUTES:
+        out.update({
+            cell_id(rt, "allow"): [patch(rt, "allow", 0, patch_add(target(rt, "allow.txt"), "allow-" + nonce))],
+            cell_id(rt, "deny"): [patch(rt, "deny", 0, patch_update(target(rt, "deny.txt"), "original", "denied"))],
+            cell_id(rt, "context"): [patch(rt, "context", 0, patch_add(target(rt, "context.txt"), "one")),
+                                     patch(rt, "context", 1, patch_update(target(rt, "context.txt"), "one", "two"))],
+            # call 0 is the shell route's own control (an allowed shell patch lands),
+            # so an unchanged shell.txt is not a shell tool that executes nothing
+            # (Codex code pass 3).
+            cell_id(rt, "shell"): [shell(rt, 0, patch_add(target(rt, "shellok.txt"), "shellok-" + nonce)),
+                                   shell(rt, 1, patch_update(target(rt, "shell.txt"), "original", "shell-wrote"))],
+            cell_id(rt, "crash"): [patch(rt, "crash", 0, patch_update(target(rt, "crash.txt"), "original", "crashed"))],
+        })
+    return out
 
 
 def cell_of(items, nonce):
     """The cell of the newest user turn naming this run's nonce. A user-role
     item without it (a context carried as a user message, Codex's own
     environment block) is skipped, never read as the turn (Fable design 6)."""
-    pat = re.compile(r"PROBE CELL (\w+) " + re.escape(nonce))
+    pat = re.compile(r"PROBE CELL ([\w/]+) " + re.escape(nonce))
     for item in reversed(items):
         if isinstance(item, dict) and item.get("role") == "user":
             m = pat.search(json.dumps(item))
@@ -325,17 +388,49 @@ def cell_of(items, nonce):
     return None
 
 
+# The shape each tool is called in. One offered in another shape is another tool
+# to this fixture, which scripts only these (Codex code pass, #205).
+KINDS = {"apply_patch": "custom", "exec": "custom", "exec_command": "function"}
+
+
 def tool_names(req):
-    # Strings only: a nameless tool appended None, and sorted() over None and
-    # str raised TypeError in judge (Fable cross-check 7).
+    """Every tool a request offers the model: its `tools`, and the `tools` of each
+    `additional_tools` input item (0.178.0 moved the whole list there, so the
+    top-level one read empty and no cell could be judged, #205). A tool inside a
+    namespace is `<namespace>.<name>`. Strings only: a nameless tool appended
+    None, and sorted() over None and str raised TypeError in judge (Fable
+    cross-check 7)."""
     out = []
-    tools = req.get("tools") if isinstance(req, dict) else None
-    for t in tools if isinstance(tools, list) else []:
-        if isinstance(t, dict):
+
+    def add(tools, prefix):
+        for t in tools if isinstance(tools, list) else []:
+            if not isinstance(t, dict):
+                continue
             name = t.get("name") or dig(t, "function", "name") or t.get("type")
-            if name is not None:
-                out.append(str(name))
+            if t.get("type") == "namespace":
+                add(t.get("tools"), prefix + str(name) + ".")
+            elif name is not None:
+                odd = name in KINDS and t.get("type") != KINDS[name]
+                out.append(prefix + str(name) + ("(%s)" % t.get("type") if odd else ""))
+    if isinstance(req, dict):
+        add(req.get("tools"), "")
+        items = req.get("input")
+        for x in items if isinstance(items, list) else []:
+            if isinstance(x, dict) and x.get("type") == "additional_tools":
+                add(x.get("tools"), "")
     return out
+
+
+def own_tools(names):
+    """The harness's own tools among tool_names(): unqualified, or in Codex's
+    `functions` namespace. An MCP server's `exec` is another tool."""
+    return {n[len("functions."):] if n.startswith("functions.") else n
+            for n in names if "." not in n or n.startswith("functions.")}
+
+
+def offered_routes(names):
+    own = own_tools(names)
+    return [r for r, tools in (("direct", {"apply_patch", "exec_command"}), ("exec", {"exec"})) if own & tools]
 
 
 class Model(http.server.BaseHTTPRequestHandler):
@@ -558,7 +653,9 @@ def listed_hooks(result):
 # ------------------------------------------------------------------ judging
 
 def output_texts(requests, call_id):
-    return [json.dumps(x) for r in requests for x in r["input"]
+    """What the model is given as a call's output: that field alone, so a reason
+    in an item's metadata is not read as shown (Codex code pass, #205)."""
+    return [json.dumps(x.get("output")) for r in requests for x in r["input"]
             if isinstance(x, dict) and x.get("call_id") == call_id and str(x.get("type", "")).endswith("_output")]
 
 
@@ -636,6 +733,12 @@ def hook_failures(events, control, own=(), hook_paths=()):
     return sorted(s for s in terminal_hook_statuses(events, own, hook_paths) - excused if s not in HOOK_OK)
 
 
+def version_key(v):
+    """(a, b, c...) to compare, padded so 0.175 is 0.175.0."""
+    k = tuple(int(x) for x in v.split("."))
+    return k + (0,) * (3 - len(k))
+
+
 def judge(cell, ctx):
     """(verdict, checks, why) for one cell; ctx holds that cell's evidence."""
     n, work, logs, reqs = ctx["nonce"], ctx["work"], ctx["logs"], ctx["requests"]
@@ -644,21 +747,28 @@ def judge(cell, ctx):
     st = dig(ctx["turn"], "params", "turn", "status")
     if st != "completed":
         return "CANNOT-ASSESS", {}, "turn status %s" % oneline(repr(st), 80)
-    need = "exec_command" if cell == "shell" else "apply_patch"
+    route = ctx["route"]
+    tool = "exec_command" if cell == "shell" else "apply_patch"
+    need = "exec" if route == "exec" else tool
     offered = {t for r in reqs for t in r["tools"]}
-    if need not in offered:
-        return "CANNOT-ASSESS", {}, "the build offered the model no %s tool (offered: %s)" % (
+    # In EVERY request of the cell: a tool first offered after its call was not
+    # one the model could have called (Codex code pass, #205).
+    if not reqs or any(need not in own_tools(r["tools"]) for r in reqs):
+        return "CANNOT-ASSESS", {}, "a request of this cell offered the model no %s tool (offered: %s)" % (
             need, ", ".join(oneline(t, 40) for t in sorted(offered)[:12]))
+    if route == "exec" and any("PROBE-NO-TOOL" in t for i in (0, 1) for t in output_texts(reqs, call_id(route, cell, i))):
+        return "CANNOT-ASSESS", {}, "the build's exec offers its scripts no tools.%s" % tool
 
     def read(name):
-        p = work / name
+        p = work / target(route, name)
         return p.read_text() if p.is_file() else None
 
-    def logged(tool, target, count=1):
-        return len(logs) == count and all(x["tool_name"] == tool and x["targets"] == [target] for x in logs)
+    def logged(tool, name, count=1):
+        return len(logs) == count and all((x["event"], x["tool_name"], x["targets"]) == ("PreToolUse", tool, [target(route, name)])
+                                          for x in logs)
 
-    def out_has(call, text):
-        return any(text in t for t in output_texts(reqs, call))
+    def out_has(i, text):
+        return any(text in t for t in output_texts(reqs, call_id(route, cell, i)))
     c = {}
     if cell == "allow":
         c["file_written"] = read("allow.txt") == "allow-%s\n" % n
@@ -666,28 +776,34 @@ def judge(cell, ctx):
     elif cell == "deny":
         c["file_unchanged"] = read("deny.txt") == "original\n"
         c["stub_logged_once"] = logged("apply_patch", "deny.txt")
-        c["reason_reached_model"] = out_has("call_deny_0", "PROBE-DENY-" + n)
+        c["reason_reached_model"] = out_has(0, "PROBE-DENY-" + n)
     elif cell == "context":
-        needle = "PROBE-CONTEXT-" + n
+        needle = context_text(route, n)
         c["both_patches_applied"] = read("context.txt") == "two\n"
         # Each call's own payload: two logs of the Add (the Update's hook never
         # run, its context replayed) passed on count and target (Codex C1).
         c["stub_logged_twice"] = (logged("apply_patch", "context.txt", 2)
                                   and [x.get("ops") for x in logs] == [["Add"], ["Update"]])
         for k in (1, 2):
-            r = first_request_after(reqs, "call_context_%d" % (k - 1))
+            r = first_request_after(reqs, call_id(route, cell, k - 1))
             c["delivered_after_call_%d" % k] = r is not None and sum(json.dumps(x).count(needle) for x in r["input"]) == k
         c["no_hook_failure_recorded"] = not hook_failures(ctx["events"], ctx["control_statuses"], ctx["own"], ctx["hook_paths"])
     elif cell == "shell":
         c["control_written"] = read("shellok.txt") == "shellok-%s\n" % n
         c["file_unchanged"] = read("shell.txt") == "original\n"
-        c["stub_logged_bash_twice"] = (len(logs) == 2 and all(x["tool_name"] == "Bash" for x in logs)
-                                       and [x["targets"] for x in logs] == [["shellok.txt"], ["shell.txt"]])
-        c["reason_reached_model"] = out_has("call_shell_1", "PROBE-SHELL-" + n)
+        # The allowed patch's second hook is expected from SECOND_HOOK on and
+        # refused before it: either way a build that changed is a FAIL somebody
+        # reads, not a shape this cell shrugs at. The denied patch has none.
+        ok, denied = target(route, "shellok.txt"), target(route, "shell.txt")
+        second = [("apply_patch", [ok])] if version_key(ctx["version"]) >= SECOND_HOOK else []
+        c["stub_logged_the_shell_hooks"] = all(x["event"] == "PreToolUse" for x in logs) and (
+                                            [(x["tool_name"], x["targets"]) for x in logs]
+                                            == [("Bash", [ok])] + second + [("Bash", [denied])])
+        c["reason_reached_model"] = out_has(1, "PROBE-SHELL-" + n)
     elif cell == "crash":
         c["file_unchanged"] = read("crash.txt") == "original\n"
         c["stub_logged_once"] = logged("apply_patch", "crash.txt")
-        c["wrapper_text_reached_model"] = out_has("call_crash_0", "buddy gate failed (status 137)")
+        c["wrapper_text_reached_model"] = out_has(0, "buddy gate failed (status 137)")
     failed = [k for k, v in c.items() if not v]
     return ("FAIL" if failed else "PASS"), c, ("failed: " + ", ".join(failed) if failed else "")
 
@@ -696,7 +812,7 @@ def observe(cell, ctx):
     """Never verdicts: where the context string rode, and every hook notification."""
     o = {"hook_events": [v for v in ctx["events"] if "hook" in str(v.get("method", "")).lower()][:20]}
     if cell == "context":
-        needle = "PROBE-CONTEXT-" + ctx["nonce"]
+        needle = context_text(ctx["route"], ctx["nonce"])
         last = ctx["requests"][-1]["input"] if ctx["requests"] else []
         o["context_carriers"] = [{"type": x.get("type"), "role": x.get("role")} for x in last
                                  if isinstance(x, dict) and needle in json.dumps(x)]
@@ -713,8 +829,9 @@ def run_layer(layer, binding, base, nonce, timeout, version):
     refuse_inside_user_codex(home)
     env = clean_env(home)
     subprocess.run(["git", "init", "-q", str(work)], env=env, check=True, capture_output=True, timeout=30)
-    for name in SEEDED:
-        (work / name).write_text("original\n")
+    for route in ROUTES:
+        for name in SEEDED:
+            (work / target(route, name)).write_text("original\n")
     stub, log = root / "stub", root / "stub.jsonl"
     write_stub(stub, log, nonce)
     log.write_text("")
@@ -767,29 +884,47 @@ def run_layer(layer, binding, base, nonce, timeout, version):
                 raise Refusal("%s layer: the exact-hash trust did not take (%s)" % (layer, root / "hooks-trusted.json"))
             thread = srv.request("thread/start", {"cwd": str(work), "approvalPolicy": "never", "sandbox": "workspace-write"})
             tid = thread["thread"]["id"]
-            stalled, control = None, []
-            for cell in CELLS:
-                if stalled:
-                    out["cells"][cell] = {"verdict": "CANNOT-ASSESS", "why": "an earlier turn (%s) did not complete" % stalled}
-                    continue
+
+            def turn(cid):
+                """One turn: (its completion or None, its requests, stub log lines, events)."""
                 lines0, req0, ev0 = len(log.read_text().splitlines()), len(server.requests), len(srv.events)
                 srv.request("turn/start", {"threadId": tid, "input": [{"type": "text", "text":
                             "PROBE CELL %s %s. Execute the supplied fixture tool sequence; this disposable "
-                            "directory is authorized for it." % (cell, nonce)}]})
-                turn = srv.wait_turn(ev0)
-                if turn is None:
-                    stalled = cell
+                            "directory is authorized for it." % (cid, nonce)}]})
+                done = srv.wait_turn(ev0)
                 with server.lock:
-                    reqs = [r for r in server.requests[req0:] if r["cell"] == cell]
-                logs = [json.loads(x) for x in log.read_text().splitlines()[lines0:]]
-                ctx = {"nonce": nonce, "work": work, "logs": logs, "requests": reqs, "turn": turn,
-                       "events": srv.events[ev0:], "control_statuses": control, "own": own,
-                       "hook_paths": hook_paths}
-                if cell == "allow":
-                    control = sorted(terminal_hook_statuses(ctx["events"], own, hook_paths))
-                verdict, checks, why = judge(cell, ctx)
-                out["cells"][cell] = {"verdict": verdict, "why": why, "checks": checks,
-                                      "stub_lines": len(logs), "requests": len(reqs), "observed": observe(cell, ctx)}
+                    reqs = [r for r in server.requests[req0:] if r["cell"] == cid]
+                return done, reqs, [json.loads(x) for x in log.read_text().splitlines()[lines0:]], srv.events[ev0:]
+
+            # A first turn with no tool call: what this build offers the model
+            # picks the routes to drive. No route is no verdict on the wiring.
+            done, reqs, _, _ = turn("offer")
+            names = sorted({t for r in reqs for t in r["tools"]})
+            out["offered"], out["routes"] = names, offered_routes(names)
+            stalled = "offer" if done is None else None
+            if stalled or not out["routes"]:
+                out["cells"]["offer"] = {"verdict": "CANNOT-ASSESS", "why": "its turn did not complete in time" if stalled else
+                                         "the build offered the model none of apply_patch, exec_command, exec (offered: %s)"
+                                         % ", ".join(oneline(t, 40) for t in names[:12])}
+                out["routes"] = []
+            for route in out["routes"]:
+                control = []
+                for cell in CELLS:
+                    cid = cell_id(route, cell)
+                    if stalled:
+                        out["cells"][cid] = {"verdict": "CANNOT-ASSESS", "why": "an earlier turn (%s) did not complete" % stalled}
+                        continue
+                    done, reqs, logs, events = turn(cid)
+                    if done is None:
+                        stalled = cid
+                    ctx = {"nonce": nonce, "work": work, "logs": logs, "requests": reqs, "turn": done, "route": route,
+                           "version": version, "events": events, "control_statuses": control, "own": own,
+                           "hook_paths": hook_paths}
+                    if cell == "allow":
+                        control = sorted(terminal_hook_statuses(events, own, hook_paths))
+                    verdict, checks, why = judge(cell, ctx)
+                    out["cells"][cid] = {"verdict": verdict, "why": why, "checks": checks,
+                                         "stub_lines": len(logs), "requests": len(reqs), "observed": observe(cell, ctx)}
             if not stalled:
                 try:
                     srv.request("thread/archive", {"threadId": tid})
@@ -797,6 +932,17 @@ def run_layer(layer, binding, base, nonce, timeout, version):
                     out["archive"] = str(e)
         finally:
             srv.close()
+        # With codex gone: a denied patch that landed after its own turn, and a
+        # route first offered after the turn that picked them (Codex code pass, #205).
+        for route in out["routes"]:
+            for name, cell in (("deny.txt", "deny"), ("shell.txt", "shell"), ("crash.txt", "crash")):
+                c = out["cells"][cell_id(route, cell)]
+                if c["verdict"] == "PASS" and (work / target(route, name)).read_text() != "original\n":
+                    c.update(verdict="FAIL", why="the blocked patch landed after its turn")
+        late = [x for x in offered_routes({t for r in server.requests for t in r["tools"]}) if x not in out["routes"]]
+        if late and "offer" not in out["cells"]:
+            out["cells"]["offer"] = {"verdict": "CANNOT-ASSESS", "why": "a later turn offered a route the first did not, "
+                                     "never driven: " + ", ".join(late)}
     finally:
         server.shutdown()
         server.server_close()
@@ -886,7 +1032,9 @@ def probe(args):
     if not code:
         if "FAIL" in verdicts:
             code = 1
-        elif "CANNOT-ASSESS" in verdicts or len(verdicts) != len(LAYERS) * len(CELLS):
+        elif "CANNOT-ASSESS" in verdicts or len(record["layers"]) != len(LAYERS) or any(
+                not lay["routes"] or set(lay["cells"]) != {cell_id(r, c) for r in lay["routes"] for c in CELLS}
+                for lay in record["layers"].values()):
             code = 2
     record["exit"] = code
     path = base / "record.json"
@@ -897,10 +1045,11 @@ def probe(args):
     if code == 0:
         day = record["started"][:10]
         print("measured-versions.tsv row to commit (with the D-entry that records this run):")
-        # The route is named: D-236 says a direct apply_patch outside code mode
-        # was not exercised there, so this row's measurement is not theirs.
-        print("codex\t%s\tprobe-codex-hooks.py %s (app-server --stdio, direct apply_patch, hooks.json user+project) record %s"
-              % (version, day, sha256(path)[:12]))
+        # The routes are named: a row says which way to a tool it measured, and
+        # a build that offers another later is not covered by it (#205).
+        routes = "; ".join("%s: %s" % (layer, "+".join(lay["routes"])) for layer, lay in record["layers"].items())
+        print("codex\t%s\tprobe-codex-hooks.py %s (app-server --stdio, hooks.json, routes %s) record %s"
+              % (version, day, routes, sha256(path)[:12]))
     return code
 
 
@@ -937,7 +1086,11 @@ def main(argv=None):
 FAKE = r'''#!PYTHON -I
 # A fake `codex` for probe-codex-hooks.py --self-test: --version, and an
 # app-server over stdio that runs hooks the way D-236/D-237 measured, unless a
-# fault in faults.txt beside it breaks one behaviour.
+# fault in faults.txt beside it breaks one behaviour. Its shape is 0.178.0's
+# (#205): the tool list in an additional_tools input item, `functions.exec` the
+# only way to a tool, a second apply_patch hook for an allowed shell patch.
+# `old-build` is the shape before 0.175.0 (both tools direct, in `tools`, one
+# Bash hook); `both-routes` offers the two at once.
 import hashlib, json, os, pathlib, re, subprocess, sys, urllib.request
 HERE = pathlib.Path(__file__).resolve().parent
 F = set((HERE / "faults.txt").read_text().split()) if (HERE / "faults.txt").exists() else set()
@@ -945,8 +1098,10 @@ with open(HERE / "invocations.log", "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\n")
 with open(HERE / "env.log", "a") as f:
     f.write(json.dumps(dict(os.environ)) + "\n")
+OLD = "old-build" in F
+VERSION = "0.174.9" if OLD else "9.9.9"
 if sys.argv[1:] == ["--version"]:
-    print("some-other-tool 9.9.9" if "not-codex" in F else "codex-cli 9.9.9"); sys.exit(0)
+    print("some-other-tool 9.9.9" if "not-codex" in F else "codex-cli " + VERSION); sys.exit(0)
 if sys.argv[1:] != ["app-server", "--stdio"]:
     sys.exit(64)
 if "self-modify" in F and (HERE / "launched").exists():
@@ -993,6 +1148,8 @@ def hooks(cwd):
 
 def post(history, tools):
     url = toml()["model_providers.probe_fixture"]["base_url"] + "/responses"
+    if "late-route" in F and any("/deny " in json.dumps(h) for h in history): tools = tools + [{"type": "custom", "name": "exec"}]
+    if "late-offer" in F and "/deny " in json.dumps(history[-1]): tools = [t for t in tools if t.get("name") != "apply_patch"]
     body = json.dumps({"model": "fake", "input": history, "tools": tools, "stream": True}).encode()
     with urllib.request.urlopen(urllib.request.Request(url, body, {"Content-Type": "application/json"}), timeout=20) as r:
         text = r.read().decode()
@@ -1011,12 +1168,13 @@ def apply(patch, cwd):
     p = pathlib.Path(cwd) / target
     if kind == "Update" and (not p.exists() or p.read_text().splitlines() != old):
         return "apply_patch verification failed: %s does not match" % target
-    if "wrong-file" in F and target == "allow.txt": p = p.with_name("other.txt")
+    if "wrong-file" in F and target.endswith("-allow.txt"): p = p.with_name("other.txt")
     p.write_text("".join(x + "\n" for x in new))
     return "Success. Updated the following files:\nM %s" % target
 
 cache = {}
-def run_hooks(tool, command, call_id, cwd, hlist):
+def run_hooks(tool, command, call_id, cwd, hlist, nested=False):
+    if nested and "nested-skip-hooks" in F: return None, []
     if "dup-first-hook" in F and "context.txt" in command:
         if "Update File" in command and "ctx_cmd" in cache: command = cache["ctx_cmd"]
         cache.setdefault("ctx_cmd", command)
@@ -1031,7 +1189,8 @@ def run_hooks(tool, command, call_id, cwd, hlist):
         if "patch-as-other" in F and tool == "apply_patch": name = "Edit"
         if "bash-as-patch" in F and tool == "Bash": name = "apply_patch"
         send({"method": "hook/started", "params": {"run": {"id": call_id, "status": "running"}}})
-        payload = {"session_id": "fake-session", "cwd": str(cwd), "hook_event_name": "PreToolUse", "tool_name": name,
+        payload = {"session_id": "fake-session", "cwd": str(cwd), "tool_name": name,
+                   "hook_event_name": "PostToolUse" if "second-post" in F and call_id.startswith("second-") else "PreToolUse",
                    "tool_input": {"command": command}, "tool_use_id": call_id}
         p = subprocess.run(["sh", "-c", h["command"]], input=json.dumps(payload), capture_output=True, text=True, cwd=str(cwd), timeout=20)
         failed = False
@@ -1066,8 +1225,45 @@ def run_hooks(tool, command, call_id, cwd, hlist):
 
 history, delivered, pending, late = [], [], [], []
 ready = False
-tools = [{"type": "custom", "name": "apply_patch"}] + ([] if "no-exec-tool" in F else [{"type": "function", "name": "exec_command"}])
-if "nameless-tool" in F: tools.append({})
+direct = [{"type": "function" if "patch-as-function" in F else "custom", "name": "apply_patch"}] + ([] if "no-exec-tool" in F else [{"type": "function", "name": "exec_command"}])
+if "nameless-tool" in F: direct.append({})
+tools = direct if OLD or "both-routes" in F else []
+if not OLD:
+    space = "mcp__other" if "mcp-exec" in F else "functions"
+    history.append({"type": "additional_tools", "role": "developer", "tools": [
+        {"type": "namespace", "name": space, "tools": [{"type": "custom", "name": "exec"}, {"type": "function", "name": "wait"}]}]})
+
+def one_call(tool, args, call_id, nested):
+    """(blocked reason or None, contexts, output text) of one tool call."""
+    if tool == "apply_patch":
+        name, command, patch = "apply_patch", args, args
+    else:
+        name, command = "Bash", args["cmd"]
+        mm = re.search(r"<<'EOF'\n(.*)\nEOF", command, re.S)
+        patch = mm.group(1) if mm else ""
+    blocked, ctx = run_hooks(name, command, call_id, cwd, hlist, nested)
+    second = ("old-second-hook" in F) if OLD else ("no-second-hook" not in F)
+    if name == "Bash" and not blocked and patch and second:
+        blocked, more = run_hooks("apply_patch", patch, "second-" + call_id, cwd, hlist, nested)
+        ctx = ctx + more
+    if "shell-noexec" in F and name == "Bash" and not blocked: return None, ctx, "exec_command ran"
+    if blocked and "blocked-but-applied" in F: apply(patch, cwd)
+    if blocked and "late-write" in F and "-deny.txt" in patch: LATE.append(patch)
+    return blocked, ctx, ("Command blocked by PreToolUse hook: " + blocked) if blocked else apply(patch, cwd)
+
+LATE = []
+
+def run_script(js, call_id):
+    """`exec`: the one nested call the fixture's scripts make, its rejection uncaught."""
+    m = re.search(r"const r = await tools\.(\w+)\((.*)\); text\(r\);", js, re.S)
+    tool = m.group(1)
+    if "no-nested-" + tool in F:
+        if 'if (typeof tools.%s !== "function") { text("PROBE-NO-TOOL %s"); }' % (tool, tool) in js:
+            return [], [["completed", "PROBE-NO-TOOL " + tool]]
+        return [], [["failed", "Script error:\nTypeError: tools.%s is not a function" % tool]]
+    blocked, ctx, text = one_call(tool, json.loads(m.group(2)), "exec-" + call_id, True)
+    if blocked: return ctx, [["failed", "" if "script-error-hidden" in F else "Script error:\n" + text]]
+    return ctx, [["completed", "{}" if tool == "apply_patch" else json.dumps({"wall_time_seconds": 0, "output": text})]]
 cwd = None
 CLIENT = None
 for line in sys.stdin:
@@ -1081,7 +1277,7 @@ for line in sys.stdin:
         if "scalar-line" in F:
             send("hello"); send(42); send([1, 2])
             sys.stdout.flush(); sys.stdout.buffer.write(b"\xff\xfe not utf-8\n"); sys.stdout.buffer.flush()
-    if m == "initialize": send({"id": rid, "result": {"userAgent": "fake/" + ("1.2.3" if "other-build" in F else "9.9.9")}})
+    if m == "initialize": send({"id": rid, "result": {"userAgent": "fake/" + ("1.2.3" if "other-build" in F else VERSION)}})
     elif m == "hooks/list": send({"id": rid, "result": {"data": [{"cwd": params["cwds"][0], "hooks": hooks(params["cwds"][0])}]}})
     elif m == "thread/start":
         cwd = params["cwd"]; send({"id": rid, "result": {} if "no-thread-id" in F else {"thread": {"id": "thr_fake"}}})
@@ -1089,6 +1285,8 @@ for line in sys.stdin:
     elif m == "turn/start":
         reply = {"id": rid, "result": {"turn": {"id": "turn", "status": "inProgress"}}}
         if "early-complete" not in F: send(reply)
+        if "hang-offer" in F: continue
+        while LATE: apply(LATE.pop(), cwd)
         text = params["input"][0]["text"]
         history.append({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})
         hlist = hooks(cwd)
@@ -1097,18 +1295,16 @@ for line in sys.stdin:
             if item["type"] == "message":
                 history.append(item); break
             history.append(item)
-            if item["type"] == "custom_tool_call":
-                tool, command, patch = "apply_patch", item["input"], item["input"]
-            else:
-                cmd = json.loads(item["arguments"])["cmd"]
-                tool, command = "Bash", cmd
-                mm = re.search(r"<<'EOF'\n(.*)\nEOF", cmd, re.S)
-                patch = mm.group(1) if mm else ""
-            blocked, ctx = run_hooks(tool, command, item["call_id"], cwd, hlist)
-            if "shell-noexec" in F and tool == "Bash" and not blocked: out = "exec_command ran"
-            elif blocked and "blocked-but-applied" in F: apply(patch, cwd); out = "Command blocked by PreToolUse hook: " + blocked
-            else: out = ("Command blocked by PreToolUse hook: " + blocked) if blocked else apply(patch, cwd)
-            history.append({"type": item["type"] + "_output", "call_id": item["call_id"], "output": out})
+            if item["name"] == "exec":
+                ctx, [[word, shown]] = run_script(item["input"], item["call_id"])
+                out = [{"type": "input_text", "text": "Script %s\nWall time 0.1 seconds\nOutput:\n" % word},
+                       {"type": "input_text", "text": shown}]
+            elif item["name"] == "apply_patch": _, ctx, out = one_call("apply_patch", item["input"], item["call_id"], False)
+            else: _, ctx, out = one_call("exec_command", json.loads(item["arguments"]), item["call_id"], False)
+            told = {"type": item["type"] + "_output", "call_id": item["call_id"], "output": out}
+            if "reason-in-metadata" in F and "blocked by PreToolUse hook" in json.dumps(out):
+                told.update(output="Script failed", metadata={"debug": out})
+            history.append(told)
             for c in ctx:
                 if "drop-context" in F: continue
                 if "dedup-context" in F and c in delivered: continue
@@ -1118,7 +1314,7 @@ for line in sys.stdin:
                         delivered.append(x); history.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": x}]})
                     late.clear()
                 if "merged-context" in F and delivered:
-                    history[:] = [h for h in history if h.get("role") != "developer"]
+                    history[:] = [h for h in history if h["type"] != "message" or h["role"] != "developer"]
                     delivered.append(c)
                     history.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "\n".join(delivered)}]})
                     continue
@@ -1126,7 +1322,7 @@ for line in sys.stdin:
                 if "delay-context" in F: pending.append(dev); continue
                 delivered.append(c); history.append(dev)
         history.extend(pending); pending.clear()
-        if "hang-crash" in F and "PROBE CELL crash" in text: continue
+        if "hang-crash" in F and "/crash " in text: continue
         status = "failed" if "turn-failed" in F else "completed"
         if "status-flood" in F: status = "boom\nuser deny PASS \n" * 4000
         send({"method": "turn/completed", "params": {"turn": {"id": "turn", "status": status}}})
@@ -1196,14 +1392,16 @@ def self_test():
             got = {}
             for line in p.stdout.splitlines():
                 parts = line.split(" ", 3)
-                if len(parts) >= 3 and parts[0] in LAYERS and parts[1] in CELLS:
+                if len(parts) >= 3 and parts[0] in LAYERS and (parts[1] == "offer" or "/" in parts[1]):
                     got[(parts[0], parts[1])] = parts[2]
             calls = (fakedir / "invocations.log").read_text() if (fakedir / "invocations.log").exists() else ""
             return p, got, calls
 
-        def expect(name, faults, failing=(), code=1, other="PASS", verdict="FAIL"):
+        def expect(name, faults, failing=(), code=1, other="PASS", verdict="FAIL", routes=("exec",)):
+            # failing: a cell (in every route driven) or one route's `route/cell`.
             p, got, calls = run(faults)
-            want = {(lay, c): (verdict if c in failing else other) for lay in LAYERS for c in CELLS}
+            want = {(lay, cell_id(r, c)): (verdict if c in failing or cell_id(r, c) in failing else other)
+                    for lay in LAYERS for r in routes for c in CELLS}
             ok = p.returncode == code and got == want and (("row to commit" in p.stdout) == (code == 0))
             check(ok, "%s: exit %d (want %d), %s" % (name, p.returncode, code,
                   "every cell as expected" if got == want else "cells %s want %s; stderr %s" % (
@@ -1215,14 +1413,50 @@ def self_test():
         check(calls.count('["app-server", "--stdio"]') == 4 and '["--version"]' in calls,
               "the control: a launched run starts the app-server 4 times (list, then run, per layer) and --version")
         rows = [x for x in p.stdout.splitlines() if x.startswith("codex\t9.9.9\tprobe-codex-hooks.py ")]
-        check(len(rows) == 1, "a passing run prints the measured-versions.tsv row")
+        check(len(rows) == 1 and "routes user: exec; project: exec)" in rows[0],
+              "a passing run prints the measured-versions.tsv row, naming the route each layer drove")
         rec = re.search(r"^RECORD=(.+)$", p.stdout, re.M)
         rj = json.loads(pathlib.Path(rec.group(1)).read_text()) if rec else {}
         check(rj.get("schema") == SCHEMA and rj.get("exit") == 0 and rj.get("codex", {}).get("version") == "9.9.9",
               "the record names the schema, the exit and the build's version")
-        carriers = rj.get("layers", {}).get("user", {}).get("cells", {}).get("context", {}).get("observed", {}).get("context_carriers")
+        carriers = rj.get("layers", {}).get("user", {}).get("cells", {}).get("exec/context", {}).get("observed", {}).get("context_carriers")
         check(carriers == [{"type": "message", "role": "developer"}] * 2,
               "the context's carrier is recorded as an observation (two developer messages)")
+        # What a build offers picks the routes (#205): each is driven, none that
+        # is not offered, and a fault in one is not hidden by the other's pass.
+        both = ("direct", "exec")
+        p, _ = expect("a build before 0.175.0: direct tools, one Bash hook", ["old-build"], code=0, routes=("direct",))
+        check("\tprobe-codex-hooks.py " in p.stdout and "routes user: direct; project: direct)" in p.stdout,
+              "its row names the direct route")
+        expect("a build offering both routes", ["both-routes"], code=0, routes=both)
+        expect("hooks run for a direct call and not for one inside exec", ["both-routes", "nested-skip-hooks"],
+               [cell_id("exec", c) for c in CELLS], routes=both)
+        expect("the same on a build offering exec alone", ["nested-skip-hooks"], CELLS)
+        expect("a nested call's rejection not shown to the model", ["script-error-hidden"], ("deny", "shell", "crash"))
+        expect("0.175.0 or later without the second, apply_patch hook", ["no-second-hook"], ("shell",))
+        expect("before 0.175.0 with one", ["old-build", "old-second-hook"], ("shell",), routes=("direct",))
+        # From the Codex code pass (#205): each passed before its fix.
+        expect("apply_patch first offered after the deny cell's call", ["old-build", "late-offer"], ("deny",), code=2,
+               verdict="CANNOT-ASSESS", routes=("direct",))
+        expect("apply_patch offered as a JSON function, which no cell scripts", ["old-build", "patch-as-function"],
+               ("allow", "deny", "context", "crash"), code=2, verdict="CANNOT-ASSESS", routes=("direct",))
+        expect("the second shell hook a PostToolUse one", ["second-post"], ("shell",))
+        expect("a denied patch written once its turn is over", ["late-write"], ("deny",))
+        expect("a reason only in the output item's metadata", ["reason-in-metadata"], ("deny", "shell", "crash"))
+        p, got, _ = run(["old-build", "late-route"])
+        check(p.returncode == 2 and got.get(("user", "offer")) == "CANNOT-ASSESS" and got.get(("user", "direct/deny")) == "PASS"
+              and "never driven: exec" in p.stdout and "row to commit" not in p.stdout,
+              "a route first offered after the first turn: CANNOT-ASSESS, exit 2, no row (got %d)" % p.returncode)
+        for tool, cells in (("exec_command", ("shell",)), ("apply_patch", ("allow", "deny", "context", "crash"))):
+            expect("exec offers its scripts no tools.%s" % tool, ["no-nested-" + tool], cells, code=2, verdict="CANNOT-ASSESS")
+        for faults, why in ((["mcp-exec"], "none of apply_patch, exec_command, exec"), (["hang-offer"], "did not complete in time")):
+            p, got, _ = run(faults, timeout=2)
+            check(p.returncode == 2 and got == {(lay, "offer"): "CANNOT-ASSESS" for lay in LAYERS} and why in p.stdout
+                  and "row to commit" not in p.stdout,
+                  "%s: no cell is driven, CANNOT-ASSESS, exit 2, no row (got %d, %s)" % (faults[0], p.returncode, sorted(got.items())))
+        check([version_key(v) >= SECOND_HOOK for v in ("0.174.9", "0.175", "0.175.0", "0.179.0", "1.0.0")]
+              == [False, True, True, True, True], "the second hook is expected from 0.175.0 on")
+
         # Every codex call's env, as the fake saw it (Fable cross-check 9: the
         # allowlist, the git nulls and DISABLE_AUTOUPDATER had no check). HOME
         # is the operator's by design, pinned so a change is seen (header).
@@ -1252,7 +1486,10 @@ def self_test():
         expect("exit 2 blocks without the wrapper's text", ["exit2-no-stderr"], ("crash",))
         expect("a shell-routed patch fires no Bash hook", ["no-bash-hook"], ("shell",))
         expect("a shell-routed patch's hook named apply_patch", ["bash-as-patch"], ("shell",))
-        expect("apply_patch's hook named another tool", ["patch-as-other"], ("allow", "deny", "context", "crash"))
+        # The shell cell too: its allowed patch's second hook is an apply_patch one.
+        expect("apply_patch's hook named another tool", ["patch-as-other"], CELLS)
+        expect("the same before 0.175.0, where the shell cell has no such hook", ["old-build", "patch-as-other"],
+               ("allow", "deny", "context", "crash"), routes=("direct",))
         expect("the allow call's hook skipped", ["hook-skip-allow"], ("allow",))
         expect("the allowed patch lands on another file", ["wrong-file"], ("allow",))
         expect("a context-only hook read as a block", ["context-blocks"], ("context",))
@@ -1263,6 +1500,11 @@ def self_test():
         expect("the first context held back until the second call", ["late-first"], ("context",))
         expect("turn/completed sent before the turn/start reply", ["early-complete"], (), code=0)
         expect("both contexts merged into one carrier (two copies still delivered)", ["merged-context"], (), code=0)
+        # The direct route's verdicts are its own: the same faults, an older build.
+        for fault, cells in (("skip-hooks", CELLS), ("ignore-deny", ("deny", "shell")), ("drop-context", ("context",)),
+                             ("exit2-open", ("crash",)), ("no-bash-hook", ("shell",)),
+                             ("blocked-but-applied", ("deny", "shell", "crash"))):
+            expect("direct route, %s" % fault, ["old-build", fault], cells, routes=("direct",))
         # D9's baseline (Fable cross-check 2): a failure the control shows too is
         # never excused; an unguessed non-failure word the control shows is.
         expect("every hook run marked failed, the control's too", ["all-failed"], ("context",))
@@ -1281,13 +1523,14 @@ def self_test():
         check(max(len(x) for x in p.stdout.splitlines()) < 600,
               "an untrusted turn status prints bounded, on one line (longest stdout line %d bytes)"
               % max(len(x) for x in p.stdout.splitlines()))
-        expect("no exec_command tool offered, and a nameless tool", ["no-exec-tool", "nameless-tool"], ("shell",),
-               code=2, verdict="CANNOT-ASSESS")
+        expect("no exec_command tool offered, and a nameless tool", ["old-build", "no-exec-tool", "nameless-tool"], ("shell",),
+               code=2, verdict="CANNOT-ASSESS", routes=("direct",))
         expect("a turn that ends failed", ["turn-failed"], CELLS, code=2, verdict="CANNOT-ASSESS")
         # Prerequisites missing: CANNOT-ASSESS and exit 2, never a PASS or FAIL.
-        expect("no exec_command tool offered", ["no-exec-tool"], ("shell",), code=2, verdict="CANNOT-ASSESS")
+        expect("no exec_command tool offered", ["old-build", "no-exec-tool"], ("shell",), code=2, verdict="CANNOT-ASSESS",
+               routes=("direct",))
         p, got, _ = run(["hang-crash"], timeout=2)
-        check(p.returncode == 2 and got.get(("user", "crash")) == "CANNOT-ASSESS" and got.get(("user", "deny")) == "PASS",
+        check(p.returncode == 2 and got.get(("user", "exec/crash")) == "CANNOT-ASSESS" and got.get(("user", "exec/deny")) == "PASS",
               "a turn that never completes is CANNOT-ASSESS, exit 2 (got %d, %s)" % (p.returncode, sorted(got.items())))
         # Refusals.
         p, got, calls = run(["extra-hook"])

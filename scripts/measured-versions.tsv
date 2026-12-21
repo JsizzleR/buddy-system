@@ -18,13 +18,14 @@
 # Today's rows:
 #   claude  D-237: Code Mode's gate warns and refusals, every transcript
 #           entry's `version` (the O3 before it ran 2.1.327, D-236).
-#   codex   D-236 and D-237: the TUI that ran the O2 cells; its hooks ran in
-#           the machine-wide 0.170.0 app-server (D-237), and 0.169.0's own
-#           hook engine is unmeasured, so a 0.170.0 here is the next
-#           measurement's to write, not this one's.
+#   codex   D-278: the probe's record, by the routes the build offers its
+#           model (`exec`: a script inside Code Mode's exec). The build is the
+#           one both `codex --version` and the app-server daemon ran that day.
+#           The 0.169.0 row before it (D-236, D-237) named the TUI; its hooks
+#           ran in a 0.170.0 daemon.
 #   git     review-charter.md "Git facts relevant to hooks (measured on git
 #           2.54.0)", issue #162 (85f411f), pinned by
 #           internal/cli/commitgate_gitenv_test.go.
 claude	2.1.328	D-237
-codex	0.169.0	D-236, D-237
+codex	0.179.0	D-278
 git	2.54.0	review-charter.md Git facts, #162

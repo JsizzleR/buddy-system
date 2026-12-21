@@ -18997,6 +18997,8 @@ D. The Remote Control boundary stands as ruled (D-257 item 6). A `--spawn same-d
 - issues: #160, #156, #174, #159, #173 (part of each); #189 is the follow-up the ruling files
 - amends: D-259, D-260 and D-261 (each now carries its ruling); keeps D-122 (its trimming), D-256 (C)
 
+*Amended 2026-12-20 (D-278, issue #205):* from 0.175.0 (read in its source) Codex, once the Bash hook has ALLOWED a shell command it recognizes as a patch, hands the gate the parsed patch in a second PreToolUse hook named `apply_patch`, and a denial there blocks the patch (measured on 0.179.0, by a direct call, once in each layer). So for those shapes the refusal of ruling 1 is no longer the only check. It stands unchanged: it is still the only one for a shape Codex does not recognize, and on an older build.
+
 ## D-267 — Measured, for the operator to rule: on Codex 0.172.0 a shell call whose workdir leaves a paused repository escapes its brake and writes (both writing turns, L1 and L4), the control inside it and a literal `cd` into it are denied; the hook process itself runs in the session's root (`-C`) on every call (6 of 6), a signal the gate could read; 0 of 1,254 recorded commands left their session's root; recommended: the brake also follows that root, additively, for a Codex hook, as a full-tier item (part of #189)
 
 2026-12-07 (UTC) · lane measure-189 (Opus 5.5 at high, class research, tier lite) under orc-22, run r1207a, base 9be3601. The operator in orc-21's pane at about 20:00Z, "yes go ahead and get to work on both", answering "#189 needs your go-ahead to launch Codex natively"; the lane's brief allowed at most 8 foreground `codex exec` launches in throwaway repositories. Six were run. No code changed; what the gate refuses is a later full-tier item, if the operator wants one.
@@ -19351,3 +19353,34 @@ So the newer model takes about 1.3x the time and 1.44x the uncached input. Its l
 - scripts: `scripts/overhead-report.py` and `.sh` (W, W2), `scripts/check-launch-batch.sh` (new), `scripts/check.sh`
 - index: CLAUDE.md "Parking" line
 - amends: D-247 (the send's clause), D-276 (its "msg judges as before")
+
+## D-278 — The Codex hook probe drives the routes a build offers its model, `direct` tools or a script inside Code Mode's `exec`, and no other; on 0.179.0 and 0.178.0 that is `exec` alone, all ten cells PASS, and the codex row is 0.179.0 (issue #205; amends D-266)
+
+2026-12-21 (UTC) · begun by session b72f0f93, finished by 241d4da9 (Opus 5.5), no orchestrator live, class code, tier lite, base 02e1375. The operator, in b72f0f93's pane 2026-12-20: "yes start on 205 and you have my permissions to do the codex launches"; the same launches asked for again in 241d4da9's pane.
+
+**The gap.** `probe-codex-hooks.py` (#180) read the offered tools from a request's top-level `tools`. On 0.178.0 and 0.179.0 that is empty: the list moved to an `additional_tools` input item, and it offers the fixture's model (`gpt-6.1-sol`) `functions.exec` and no `apply_patch` or `exec_command`, though the config says `code_mode = false`. Every cell read CANNOT-ASSESS. Codex still RUNS a direct call the fixture sends, so dropping the check would have measured a route no session has.
+
+**What it does now.** Each layer's first turn makes no call and reads what is offered, in both places. Every route offered is driven and no other: `direct`, or `exec`, a script calling `tools.apply_patch(...)` or `tools.exec_command(...)`. Cells are `<route>/<cell>`; the printed row names each layer's routes. A tool must be offered, in the shape the fixture calls it in, in EVERY request of its cell. An MCP server's `exec` is not the harness's. From 0.175.0 (read in its source, openai/codex PR 65077) the shell cell expects Bash, `apply_patch`, Bash: a second PreToolUse hook on the shell patch the first ALLOWED; before it, Bash, Bash.
+
+**Measured (`codex app-server --stdio`, loopback model, throwaway CODEX_HOME).**
+- 0.179.0 (sha256 dff4bebb18d0), the committed probe, 2026-12-21: route `exec` in both layers, 10 of 10 PASS, record 038ba2d93ebb. This is the row.
+- 0.178.0 and 0.179.0, 2026-12-20, the probe BEFORE the review's folds: 10 of 10 each, route `exec` (records ca5ad55dd1b3, beeea694e9f5). The probe as it was on main: every cell CANNOT-ASSESS on both.
+- A denial from the SECOND hook, 0.179.0, 2026-12-20, a scratch copy whose stub allows the Bash hook and denies the `apply_patch` one: the file was never made and the reason reached the model, in both layers. That copy sent direct calls; by the `exec` route it was not run, and no cell of the probe covers it.
+
+**What stands.** D-073, D-259 and D-266 keep refusing shell-routed patches; D-266 carries the dated note. Relaxing them is a full-tier item the operator has not asked for.
+
+**Recorded open.**
+- A `hook/completed` with status `failed` that arrives after `turn/completed` is read in the NEXT turn, whose cell ignores it, so `context` could PASS over it (Codex finding 7).
+- An `exec` nested deeper than `functions.` (`functions.code_mode.exec`) is not read as a route. Alone it leaves no route, CANNOT-ASSESS; beside direct tools it goes undriven and unsaid (part of finding 3).
+- One call per script: parallel calls, a caught rejection, a yield and `wait` are not driven.
+- 0.175.0 to 0.177.0 were not run; the second hook there is read, not measured.
+- The probe's header still says the row named 0.169.0, true when it was written; left, so the committed bytes are the ones the record hashes (`probe_sha256`).
+
+**Checks.** The probe's self-test, a fake codex with a mode for each shape and fault, passes; 23 mutants of the probe, 23 killed, after a passing control.
+
+**Review (lite).** Self-review: 2 raised, 1 fixed (the D-266 note did not say its measurement used a direct call), 1 answered (the header's 0.169.0, recorded open). Codex@xhigh code, one pass (gpt-6.3-astra, `main..d53a37e`, 169 s): 10 raised, 9 fixed, 1 answered. Fixed: a route or a tool offered only after the first turn or after its call (1, 2), a tool in another calling shape (3, the namespace half open above), a second hook of another event (4), a denied patch landing after its turn (5), a reason only in an item's metadata (6), two self-test cases that passed without the script's guard (8), a row comment without its row (9), the D-266 note's missing allow condition (10). Answered: 7, recorded open.
+
+### Where it lives
+- scripts: `scripts/probe-codex-hooks.py`, `scripts/measured-versions.tsv`
+- index: CLAUDE.md "Gate recognition" line
+- amends: D-266 (its dated note on ruling 1); D-236 and D-237 (no longer the codex row's record)
