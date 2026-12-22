@@ -120,6 +120,7 @@ def validate(receipt):
               {"kind": "busy", "native_session_id": pair[0], "turn_id": turn})
         check("replay_window_recounted", lambda: replay_window(json.loads(e.path(role + "-provider.json").read_text()),
               c["requests_before"], c["requests_after"]))
+        e.check("route_" + role, lambda: e.codex_route(role))
         check("duplicate_without_inference", lambda: c["requests_before"] == c["requests_after"] and
               c["duplicate"]["wake_delivery"] == c["wake"]["wake_delivery"] and
               c["duplicate"]["message_id"] == mid and not c["duplicate"].get("error"))
@@ -260,7 +261,8 @@ def synthetic(root):
         timeline += [{"event": "closed", "index": 3}] if held else []
         timeline += [{"event": "marker", "label": "replay-window:open"}, {"event": "marker", "label": "replay-window:close"},
                      {"event": "request", "index": 4}, {"event": "responded", "index": 4}]
-        s.write(role + "-provider.json", {"requests": [{"input_fingerprint": str(i)} for i in range(4)], "errors": [],
+        s.write(role + "-provider.json", {"requests": base.synthetic_route([{"input_fingerprint": str(i)} for i in range(4)],
+                                                                           "direct"), "errors": [],
                                           "timeline": timeline})
         claim = ("claim-" + role, role, sid, inc)
         ledger = lambda name, state="open", outcome="", delivered=(): s.ledger(
@@ -322,6 +324,7 @@ def synthetic_self_test():
         if not validate(r)["passed"]:
             raise AssertionError("synthetic control did not restore")
         out["damaged_cases_rejected"] += base.native_self_test(r, validate, evidence_paths)
+        out["damaged_cases_rejected"] += base.route_wiring_self_test(r, validate, ROLES)
         # F-36: forge the provider's timeline with its hash RE-RECORDED, so only
         # the recount can refuse; the receipt's counts are left as they were.
         def forge(role, edit, expect):

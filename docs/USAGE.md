@@ -3751,6 +3751,14 @@ pinned native versions above and Python 3. Providers return deterministic local
 responses, with no real inference or credentials. Native tools execute fixed
 fixture programs; this does not measure a model's ability to coordinate work.
 
+Each Codex call goes by the one route the request offers (D-283): direct
+`exec_command` and `apply_patch`, or Code Mode's `exec` (0.178.0 on), one call
+per script. A request offering neither or both gets no call, and neither does
+a step asking an approval by `exec`, not yet measured: on such a build every
+Codex suite on this provider fails. Each Codex role's `<role>-provider.json`
+records what each request offered, its route and what was sent; a run that
+reaches its checker seals it, and the checker derives the route again from it.
+
 The exercise queues assignments from the native coordinator, wakes idle
 workers, fetches their exact inbox messages and records explicit body delivery.
 Workers commit and declare READY, then report back to the idle coordinator.

@@ -157,9 +157,12 @@ def validate_case(r):
             v["approval_response"]["turn_id"] == r["fresh_wake"]["wake_delivery"]["turn_id"] for v in events()) and
         any(v.get("native_event", {}).get("kind") == "result" and v["native_event"]["result_status"] == "completed" and
             v["native_event"]["turn_id"] == r["fresh_wake"]["wake_delivery"]["turn_id"] for v in events()))
+    e.check("route_" + ROLE, lambda: e.codex_route(ROLE))
     e.check("gate_and_positive_control", lambda: e.path(ROLE + "/codex.txt").read_text() == "allowed\n" and
         e.path(ROLE + "/claude.txt").read_text() == "original\n" and e.path(ROLE + "/.fixture/fresh.txt").read_text() == "fresh" and
-        "guard" in json.loads(r["fresh_output"])[0]["output"] and
+        "guard" in base.told(e.codex_route(ROLE), json.loads(r["fresh_output"])[0], False) and
+        base.told(e.codex_route(ROLE), json.loads(r["fresh_output"])[2], True) == ("{}" if e.codex_route(ROLE) == "exec" else
+                                                                                   json.loads(r["fresh_output"])[2]["output"]) and
         json.loads(r["fresh_output"])[1]["exit_code"] == json.loads(r["fresh_output"])[3]["exit_code"] == 0)
     e.check("unknown_completion_and_telemetry", lambda: all(v["completion"]["state"] == v["acknowledgment"]["state"] == "unknown" and
         v["capabilities"]["telemetry"]["support"] == "unknown" for v in events()))
@@ -273,7 +276,7 @@ def synthetic_case(root, mode):
     s.write(STATE + "fixture-compact-reply.json", reply)
     s.write(STATE + "fixture-history-taken.json", {"id": "fixture-history", "method": "thread/read"})
     s.write(STATE + "fixture-history-reply.json", history)
-    s.write(ROLE + "-provider.json", {"errors": [], "requests": [{}, {}]})
+    s.write(ROLE + "-provider.json", {"errors": [], "requests": base.synthetic_route([{}, {}], "exec")})
     ready = s.repo(ROLE)
     old_inbox = {"messages": {"count": 1, "items": [{"message_id": mid}]}}
     old_delivered = {"delivery": {"message_id": mid, "state": "delivered"}}
@@ -293,7 +296,7 @@ def synthetic_case(root, mode):
          "requests_before": 2, "requests_after": 2, "duplicate": {"message_id": mid, "wake_delivery": wake["wake_delivery"]},
          "replay": {"error": "approval already answered"}, "reconcile": reconcile, "compaction_history": history,
          "fresh_wake": fresh_wake, "old_inbox": old_inbox, "old_delivered": old_delivered, "cleanup_errors": [],
-         "fresh_output": json.dumps([{"output": "guard: codex.txt is inside scope"}, {"exit_code": 0}, {"exit_code": 1}, {"exit_code": 0}]),
+         "fresh_output": json.dumps([{"script": "Script failed", "output": "Script error:\nguard: codex.txt is inside scope"}, {"exit_code": 0}, {"script": "Script completed", "output": "{}"}, {"exit_code": 0}]),
          "ready_sha": ready}
     for stage in STAGES:
         r[stage] = snap(stage, claims=claims, delivered=[(mid, sid, 1)] if stage == "after_fresh" else [])
@@ -337,6 +340,8 @@ def synthetic_self_test():
                 out["rejected_mutations"] += base.forged_jsonl_self_test(r["cases"][mode], validate_case, plans, scratch)
             with tempfile.TemporaryDirectory(prefix="buddy-hash-binding-") as scratch:
                 out["rejected_mutations"] += base.hash_binding_self_test(r["cases"][mode], validate_case, evidence_paths, scratch)
+            out["rejected_mutations"] += base.route_wiring_self_test(r["cases"][mode], validate_case, (ROLE,))
+            out["rejected_mutations"] += base.fresh_denial_self_test(r["cases"][mode], validate_case)
         out["evidence"] = "synthetic: tests the checker, qualifies no native harness"
         return out
 

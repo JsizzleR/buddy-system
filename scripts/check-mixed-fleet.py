@@ -334,6 +334,227 @@ def native_self_test(receipt, validate, paths):
     return count
 
 
+# THE ROUTE (#219, after D-279). From 0.178.0 Codex offers the model Code
+# Mode's `exec` alone, in an `additional_tools` input item, and still runs a
+# direct call it never offered: a run of the provider's old direct calls passed
+# over calls no session makes. The provider now records, per request, what was
+# offered, the route it read and what it sent. A Codex role's provider log is
+# judged here again from the offer: every request offers one and the same
+# route, each call went by it to a tool its request offered, and what the model
+# read of each call has that route's shape. A log from before this recorded no
+# offer and is refused; committed records are not re-judged. This is the
+# checker's own reading of an offer, not the runner's (qualify-codex.py's),
+# as check-codex-gate.py keeps its own.
+CODEX_CALLS = {"exec": "custom_tool_call", "apply_patch": "custom_tool_call", "exec_command": "function_call"}
+SCRIPT_HEADS = ("Script completed", "Script failed")
+
+
+def own_tools(names):
+    """The harness's own among the offered: an MCP server's `exec` is another tool."""
+    return {n.removeprefix("functions.") for n in names if "." not in n or n.startswith("functions.")}
+
+
+def route_of(names):
+    """'direct', 'exec', or None where the names offer neither route or both."""
+    own = own_tools(names)
+    routes = [r for r, tools in (("direct", {"apply_patch", "exec_command"}), ("exec", {"exec"})) if tools & own]
+    return routes[0] if len(routes) == 1 else None
+
+
+def codex_route(log, least=1):
+    """The one route every request of a Codex provider log offered, or a raise.
+    `least` is how many calls the run must have sent: a log that drove nothing
+    proves no route. An output answers a call sent BEFORE its request."""
+    rows = log["requests"]
+    routes = {route_of(q["offered"]) for q in rows}
+    if len(routes) != 1 or None in routes:
+        raise ValueError("the requests do not all offer the model one and the same route")
+    route = routes.pop()
+    shapes = SCRIPT_HEADS if route == "exec" else (None,)
+    calls = {}
+    for q in rows:
+        if q["route"] != route:
+            raise ValueError("a request's recorded route is not the one it offered")
+        for output in q["tool_outputs"]:
+            if output["call_id"] not in calls:
+                raise ValueError("an output answers no call the provider sent before it")
+            if output["script"] not in shapes:
+                raise ValueError("what the model read of a call is not its route's shape")
+            if output["script"] == "Script failed" and not output["output"].startswith("Script error:\n"):
+                raise ValueError("a failed script's output names no error")
+        sent = q["sent"]
+        if sent is None:
+            continue
+        # A name this table does not know is a KeyError below: refused.
+        if ((sent["name"] == "exec") != (route == "exec") or
+                sent["name"] not in own_tools(q["offered"]) or sent["type"] != CODEX_CALLS[sent["name"]]):
+            raise ValueError("a call was not sent by the route its request offered")
+        if calls.setdefault(sent["call_id"], sent) != sent:
+            raise ValueError("a call was sent again another way")
+    if len(calls) < least:
+        raise ValueError("the log sent no call: it drove no route")
+    return route
+
+
+def told(route, result, ok):
+    """What the model read of one Codex call, judged in its route's shape, or a
+    raise. A script's result names how it ended; a refused nested call ends it
+    `failed`, its text `Script error:` then Codex's own words. `ok` is how the
+    call must have ended; a direct call's output carries no such word."""
+    if route == "direct":
+        if result.get("script") is not None:
+            raise ValueError("a direct call's output is a script's")
+        return result["output"]
+    if result.get("script") != SCRIPT_HEADS[0 if ok else 1]:
+        raise ValueError("the script ended otherwise")
+    if ok:
+        return result["output"]
+    if not result["output"].startswith("Script error:\n"):
+        raise ValueError("a failed script's output names no error")
+    return result["output"].removeprefix("Script error:\n")
+
+
+def synthetic_route(rows, route):
+    """Synthetic request rows as a run of `route` leaves them: its offer, one
+    call sent by it in the first, answered in its shape in each later one.
+    Written out here, not taken from the code under test."""
+    offered = ["functions.exec", "functions.wait"] if route == "exec" else ["apply_patch", "exec_command"]
+    sent = ({"type": "custom_tool_call", "name": "exec", "call_id": "call_buddy_synthetic_0"} if route == "exec"
+            else {"type": "function_call", "name": "exec_command", "call_id": "call_buddy_synthetic_0"})
+    answer = {"call_id": sent["call_id"], "output": "ok\n", "is_error": None,
+              "script": "Script completed" if route == "exec" else None}
+    for index, row in enumerate(rows):
+        row.update(offered=offered, route=route, sent=None if index else sent, tool_outputs=[answer] if index else [])
+    return rows
+
+
+def route_self_test():
+    """Each shape a Codex provider log can take, judged by codex_route and told."""
+    def log(route, n=2):
+        return {"requests": synthetic_route([{} for _ in range(n)], route)}
+    for route in ("exec", "direct"):
+        if codex_route(log(route)) != route:
+            raise AssertionError("positive control refused: " + route)
+    other = {"exec": ["apply_patch", "exec_command"], "direct": ["functions.exec"]}
+    broken = {
+        "no_request": lambda v, r: v["requests"].clear(),
+        "neither_offered": lambda v, r: [q.update(offered=["functions.wait"]) for q in v["requests"]],
+        "both_offered": lambda v, r: [q["offered"].extend(other[r]) for q in v["requests"]],
+        "routes_differ": lambda v, r: v["requests"][1].update(offered=other[r], route=route_of(other[r])),
+        "recorded_route_differs": lambda v, r: v["requests"][0].update(route="direct" if r == "exec" else "exec"),
+        "no_offer_recorded": lambda v, r: v["requests"][0].pop("offered"),
+        "sent_by_the_other_route": lambda v, r: v["requests"][0]["sent"].update(
+            {"type": "function_call", "name": "exec_command"} if r == "exec" else {"type": "custom_tool_call", "name": "exec"}),
+        "sent_to_a_tool_not_offered": lambda v, r: [q.update(offered=["exec_command"] if r == "direct" else q["offered"])
+                                                    for q in v["requests"]] and v["requests"][0]["sent"].update(
+            {"type": "custom_tool_call", "name": "apply_patch"} if r == "direct" else {"name": "functions.wait"}),
+        "sent_as_another_kind": lambda v, r: v["requests"][0]["sent"].update(type="message"),
+        "sent_again_another_way": lambda v, r: v["requests"][1].update(sent=dict(v["requests"][0]["sent"], **(
+            {"type": "custom_tool_call", "name": "apply_patch"} if r == "direct" else {"type": "function_call", "name": "exec_command"}))),
+        "output_in_the_other_shape": lambda v, r: v["requests"][1]["tool_outputs"][0].update(
+            script=None if r == "exec" else "Script completed"),
+        "output_without_its_call": lambda v, r: v["requests"][0].update(sent=None),
+        "output_before_its_call": lambda v, r: v["requests"][0].update(tool_outputs=v["requests"][1]["tool_outputs"]),
+        "no_call_sent": lambda v, r: [q.update(sent=None, tool_outputs=[]) for q in v["requests"]],
+        "unknown_tool_without_a_kind": lambda v, r: [q["offered"].append("wait") for q in v["requests"]] and
+            v["requests"][0]["sent"].update(name="wait", type=None),
+        "failed_script_without_its_error": lambda v, r: v["requests"][1]["tool_outputs"][0].update(
+            script="Script failed" if r == "exec" else "Script error", output="{}"),
+    }
+    count = 0
+    for route in ("exec", "direct"):
+        for name, damage in broken.items():
+            value = log(route)
+            damage(value, route)
+            try:
+                codex_route(value)
+            except (KeyError, TypeError, ValueError):
+                count += 1
+                continue
+            raise AssertionError("broken provider log accepted: %s (%s)" % (name, route))
+    words = "Command blocked by PreToolUse hook: held"
+    cases = [("direct", {"script": None, "output": words}, False, words),
+             ("exec", {"script": "Script failed", "output": "Script error:\n" + words}, False, words),
+             ("exec", {"script": "Script completed", "output": "{}"}, True, "{}")]
+    for route, result, ok, want in cases:
+        if told(route, result, ok) != want:
+            raise AssertionError("told misread a " + route + " result")
+    for route, result, ok in (("direct", {"script": "Script failed", "output": words}, False),
+                              ("exec", {"script": "Script completed", "output": "Script error:\n" + words}, False),
+                              ("exec", {"script": "Script failed", "output": words}, False),
+                              ("exec", {"script": "Script failed", "output": "{}"}, True),
+                              ("exec", {"script": None, "output": "{}"}, True)):
+        try:
+            told(route, result, ok)
+        except ValueError:
+            count += 1
+            continue
+        raise AssertionError("told accepted another shape: %s %r" % (route, result))
+    print(f"codex route checker: positive controls and {count} broken cases passed")
+    return count
+
+
+def route_wiring_self_test(receipt, validate, roles):
+    """Each Codex role's provider log is judged by `validate`: the log as the
+    other route leaves it passes route_<role>, the same with its call sent the
+    first route's way fails it, and an unsealed log fails it. The file is
+    rewritten and resealed in a copy of the receipt, then restored. Returns the
+    number of refusals."""
+    root = Path(receipt["root"])
+    count = 0
+    for role in roles:
+        name = role + "-provider.json"
+        path = root / name
+        original = path.read_bytes()
+        log = json.loads(original)
+        route = codex_route(log)
+        other = "direct" if route == "exec" else "exec"
+        try:
+            for damaged in (False, True):
+                value = copy.deepcopy(log)
+                synthetic_route(value["requests"], other)
+                if damaged:
+                    value["requests"][0]["sent"].update(
+                        {"type": "custom_tool_call", "name": "exec"} if route == "exec" else
+                        {"type": "function_call", "name": "exec_command"})
+                path.write_text(json.dumps(value))
+                sealed = copy.deepcopy(receipt)
+                sealed["evidence_sha256"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+                if validate(sealed)["checks"].get("route_" + role) is not (not damaged):
+                    raise AssertionError("route_%s misjudged a %s log%s" % (role, other, " sent another way" * damaged))
+                count += damaged
+        finally:
+            path.write_bytes(original)
+        unsealed = copy.deepcopy(receipt)
+        unsealed["evidence_sha256"].pop(name)
+        if validate(unsealed)["checks"].get("route_" + role) is not False:
+            raise AssertionError("an unsealed provider log accepted: " + role)
+        count += 1
+    if not validate(receipt)["passed"]:
+        raise AssertionError("positive receipt did not restore after the route cases")
+    return count
+
+
+def fresh_denial_self_test(r, validate):
+    """A compaction suite's fresh denial is judged in its route's shape: by
+    `exec` a script that failed with Codex's words; the same words with no
+    script around them fail gate_and_positive_control."""
+    bad = copy.deepcopy(r)
+    outputs = json.loads(bad["fresh_output"])
+    outputs[0] = {"script": None, "output": "guard: codex.txt is inside scope"}
+    bad["fresh_output"] = json.dumps(outputs)
+    if validate(bad)["checks"]["gate_and_positive_control"] is not False:
+        raise AssertionError("a denial in the other route's shape accepted")
+    # The allowed patch must read as landed: a failed script is no control.
+    bad = copy.deepcopy(r)
+    outputs = json.loads(bad["fresh_output"])
+    outputs[2] = {"script": "Script failed", "output": "Script error:\nblocked"}
+    bad["fresh_output"] = json.dumps(outputs)
+    if validate(bad)["checks"]["gate_and_positive_control"] is not False:
+        raise AssertionError("a failed allowed patch accepted")
+    return 2
+
+
 def control(operation, ident, **fields):
     """A buddy.control.v1 receipt that claims nothing: every effect unknown."""
     return dict({"schema": "buddy.control.v1", "operation": operation, "identity": ident,
@@ -574,6 +795,10 @@ class Evidence:
         if harness == "claude":
             return launch["hooks"]["mods"] == "builtin-only-" + version
         return launch["hooks"]["trusted"] == "observed" and bool(launch["gate_hash"])
+
+    def codex_route(self, role, least=1):
+        """The route the role's provider log shows every call went by."""
+        return codex_route(self.read(role + "-provider.json"), least)
 
     def cleanup(self, role):
         session = self.session(role)
@@ -839,6 +1064,8 @@ def validate(receipt, overrides=None):
         check("contract_" + role, lambda role=role: evidence.contract(role))
         check("native_" + role, lambda role=role: evidence.native(role))
         check("cleanup_" + role, lambda role=role: evidence.cleanup(role))
+        if ROLES[role] == "codex":
+            check("route_" + role, lambda role=role: evidence.codex_route(role))
     check("separate_worktrees_shared_ledger", evidence.worktrees)
     check("assignment_report_repair_flow", evidence.flow)
     messages = receipt.get("messages", [])
@@ -938,6 +1165,8 @@ def self_test():
                           "mods": "builtin-only-" + receipt["claude_version"]}}
             artifact(role + "-state/launch.json", launch)
             artifact(role + "-state/identity.json", {"schema": "buddy.control.v1", "identity": ident, "launch": launch})
+            if harness == "codex":
+                artifact(role + "-provider.json", {"requests": synthetic_route([{}, {}], "exec"), "errors": [], "timeline": []})
             db.execute("INSERT INTO sessions VALUES (?,?,?)", (role, role + "-token", str(root / role)))
         for index, (purpose, sender, recipient) in enumerate([
                 ("assignment", "coordinator", "claude_worker"),
@@ -1001,6 +1230,8 @@ def self_test():
         if not verdict["passed"]:
             raise AssertionError(verdict)
         contract_self_test(receipt)
+        routed = route_wiring_self_test(receipt, validate, ("coordinator", "codex_worker"))
+        route_self_test()
         mutations = {
             "empty_receipt": lambda value: value.clear(),
             "no_messages": lambda value: value.update(messages=[]),
@@ -1057,7 +1288,7 @@ def self_test():
         git(work, "update-ref", "refs/heads/main", fail_sha)
         if validate(receipt)["passed"]:
             raise AssertionError("unlanded validated commit accepted")
-        print("mixed-fleet acceptance checker: positive control and 20 broken cases passed")
+        print(f"mixed-fleet acceptance checker: positive control and {20 + routed} broken cases passed")
 
 
 def contract_self_test(receipt):

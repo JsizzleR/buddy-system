@@ -16,7 +16,9 @@ import collections
 import dataclasses
 import hashlib
 import http.server
+import importlib.util
 import json
+import pathlib
 import re
 import shlex
 import socket
@@ -76,6 +78,39 @@ def _text(value):
     if isinstance(value, list):
         return "\n".join(x.get("text", "") for x in value if isinstance(x, dict) and isinstance(x.get("text"), str))
     return json.dumps(value, sort_keys=True)
+
+
+# THE ROUTE (#219; D-279 did the same for qualify-codex.py). From 0.178.0 Codex
+# offers the model no exec_command or apply_patch of its own: only Code Mode's
+# `exec`, listed in an `additional_tools` input item, whose script calls
+# tools.exec_command(...) or tools.apply_patch(...). It still RUNS a direct call
+# the fixture sends, so a suite on this provider could pass over calls no
+# session makes. Each Codex call now goes by the one route its request offers;
+# a request offering neither or both gets no call, and the run fails.
+SCRIPT_HEADS = ("Script completed", "Script failed")
+
+
+def _codex_routes():
+    """qualify-codex.py's reading of an offer, loaded only for a Codex provider:
+    every suite on this provider already retains that file as a fixture source."""
+    path = pathlib.Path(__file__).resolve().with_name("qualify-codex.py")
+    spec = importlib.util.spec_from_file_location("mixed_fleet_codex_routes", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _shown(value):
+    """(the script's header line, what the model read after it) for a Code Mode
+    script's result; (None, the text) for a direct call's. A refused nested call
+    ends the script `failed`, its text `Script error:` then Codex's own words;
+    an allowed apply_patch returns `{}`. Both are kept as the model read them."""
+    if isinstance(value, list):
+        texts = [x["text"] for x in value if isinstance(x, dict) and x.get("type") == "input_text"
+                 and isinstance(x.get("text"), str)]
+        if texts and texts[0].split("\n", 1)[0] in SCRIPT_HEADS:
+            return texts[0].split("\n", 1)[0], "".join(texts[1:])
+    return None, _text(value)
 
 
 class ScriptedTurn:
@@ -234,7 +269,7 @@ class ScriptedProvider:
         self._active = None
         self._last = None
         self._calls = {}
-        self._tool_names = set()
+        self._codex = _codex_routes() if harness == "codex" else None
         self._lock = threading.RLock()
         self._server = None
         self._thread = None
@@ -299,8 +334,8 @@ class ScriptedProvider:
 
     def _outputs(self, request):
         if self.harness == "codex":
-            return [{"call_id": item.get("call_id"), "output": _text(item.get("output", "")),
-                     "is_error": None}
+            return [dict(zip(("script", "output"), _shown(item.get("output", ""))), call_id=item.get("call_id"),
+                         is_error=None)
                     for item in request.get("input", []) if isinstance(item, dict)
                     and item.get("type") in ("function_call_output", "custom_tool_call_output")]
         outputs = []
@@ -313,48 +348,71 @@ class ScriptedProvider:
                            if isinstance(block, dict) and block.get("type") == "tool_result")
         return outputs
 
-    def _item(self, turn, index):
+    def _item(self, turn, index, offered=(), route=None):
         step = turn.steps[index]
         call_id = ("call_buddy_" if self.harness == "codex" else "toolu_buddy_") + turn.token + "_" + str(index)
         receipt = "BUDDY_FIXTURE_EXIT_" + turn.token + "_" + str(index)
-        if step.kind == "shell":
-            command = _shell_command(step, receipt)
-            if self.harness == "claude":
+        if self.harness == "codex":
+            item = self._codex_item(step, call_id, receipt, offered, route)
+        else:
+            if step.kind == "shell":
+                command = _shell_command(step, receipt)
                 name, value = "Bash", {"command": command, "timeout": min(60000, step.timeout_ms + 5000)}
-            elif "shell_command" in self._tool_names and "exec_command" not in self._tool_names:
-                name, value = "shell_command", {"command": command, "workdir": step.cwd,
-                                               "timeout_ms": step.timeout_ms + 5000}
-            elif "shell" in self._tool_names and "exec_command" not in self._tool_names:
-                name, value = "shell", {"command": ["/bin/sh", "-c", command], "workdir": step.cwd,
-                                       "timeout_ms": step.timeout_ms + 5000}
             else:
-                name, value = "exec_command", {"cmd": command, "workdir": step.cwd, "login": False,
-                                              "shell": "/bin/sh", "yield_time_ms": 30000, "max_output_tokens": 10000}
-            if step.require_approval and self.harness == "codex":
-                if name != "exec_command":
-                    raise ValueError("explicit fixture approval requires Codex exec_command")
-                value["sandbox_permissions"] = "require_escalated"
-                value["justification"] = ("Allow this exact disposable mixed-fleet Git mutation under /private/tmp? "
-                                          "No production repository, credentials or persistent permission change.")
-        elif step.kind == "patch":
-            name, value = "apply_patch", step.value
-        else:
-            name, value = "Write", step.value
-        if self.harness == "claude":
+                name, value = "Write", step.value
             item = {"type": "tool_use", "id": call_id, "name": name, "input": value}
-        else:
-            item = {"type": "custom_tool_call" if step.kind == "patch" else "function_call",
-                    "id": "item_" + call_id, "call_id": call_id, "name": name, "status": "completed"}
-            item["input" if step.kind == "patch" else "arguments"] = value if step.kind == "patch" else json.dumps(value)
-        self._calls[call_id] = {"turn": turn, "index": index, "item": item, "receipt": receipt, "result": None}
+        self._calls[call_id] = {"turn": turn, "index": index, "item": item, "receipt": receipt, "result": None,
+                                "route": route}
         turn.issued.append(call_id)
         turn._items[call_id] = item
         return item
 
+    def _codex_item(self, step, call_id, receipt, offered, route):
+        """One Codex call by the route its request offers, or a raise: no call."""
+        own = self._codex.own_tools(offered)
+        if route is None:
+            raise ValueError("the request offers the model neither tool route, or both: no call is sent")
+        # Whether a call inside a script raises the approval request a direct
+        # one does is not measured (#219): no guess, no call. A patch never
+        # asked one: approval is a direct exec_command's alone.
+        if step.require_approval and (route == "exec" or step.kind != "shell"):
+            raise ValueError("explicit fixture approval needs a direct Codex exec_command")
+        name = "exec_command" if step.kind == "shell" else "apply_patch"
+        # The direct route sends only a tool its request offered. The older
+        # shell_command and shell tools are gone: no admitted build offers
+        # them without exec_command, and their kinds were never checked.
+        if route == "direct" and name not in own:
+            raise ValueError("the direct route offers no " + name)
+        if step.kind == "shell":
+            value = {"cmd": _shell_command(step, receipt), "workdir": step.cwd, "login": False,
+                     "shell": "/bin/sh", "yield_time_ms": 30000, "max_output_tokens": 10000}
+            if step.require_approval:
+                value["sandbox_permissions"] = "require_escalated"
+                value["justification"] = ("Allow this exact disposable mixed-fleet Git mutation under /private/tmp? "
+                                          "No production repository, credentials or persistent permission change.")
+        else:
+            value = step.value
+        item = {"type": "custom_tool_call" if route == "exec" or name == "apply_patch" else "function_call",
+                "id": "item_" + call_id, "call_id": call_id, "name": name, "status": "completed"}
+        if route == "exec":
+            # One call per script. Print exec_command's `output`, never the
+            # whole result: text(r) is JSON, its newlines escaped, and the
+            # line-anchored exit receipt would not be found.
+            item.update(name="exec", input="const r = await tools.%s(%s);\ntext(%s);\n" % (
+                name, json.dumps(value), "r.output" if name == "exec_command" else "r"))
+        elif name == "apply_patch":
+            item["input"] = value
+        else:
+            item["arguments"] = json.dumps(value)
+        return item
+
     def _respond(self, request, path):
         with self._lock:
-            names = [tool.get("name") for tool in request.get("tools", []) if isinstance(tool, dict)]
-            self._tool_names.update(name for name in names if isinstance(name, str))
+            if self.harness == "codex":
+                offered = self._codex.offered_tools(request)
+                route = self._codex.route_of(offered)
+            else:
+                names = [tool.get("name") for tool in request.get("tools", []) if isinstance(tool, dict)]
             outputs = [output for output in self._outputs(request) if output["call_id"] in self._calls]
             for output in outputs:
                 if len(output["output"].encode()) > MAX_OUTPUT:
@@ -374,26 +432,45 @@ class ScriptedProvider:
                     result["exit_code"] = int(exits[0]) if len(exits) == 1 else None
                 turn.results.append(result)
             fingerprint = _fingerprint(request, self.harness)
-            self.requests.append({"path": path, "model": request.get("model"), "stream": request.get("stream"),
-                                  "input_fingerprint": fingerprint, "tools": names, "tool_outputs": outputs})
+            row = {"path": path, "model": request.get("model"), "stream": request.get("stream"),
+                   "input_fingerprint": fingerprint}
+            if self.harness == "codex":
+                # What was offered, the route read from it and what was sent:
+                # a checker derives the route again and holds each call to it.
+                row.update(offered=offered, route=route, sent=None)
+            else:
+                row["tools"] = names
+            row["tool_outputs"] = outputs
+            self.requests.append(row)
             self.timeline.append({"event": "request", "index": len(self.requests)})
-            if self._active is None:
-                if self._last and self._last.input_fingerprint == fingerprint:
-                    return self._final_item(self._last), len(self.requests)
-                if not self._queued:
-                    raise ValueError("native input arrived without a queued fixture turn")
-                self._active = self._queued.popleft()
-                self._active.input_fingerprint = fingerprint
-            turn = self._active
-            if len(turn.results) < len(turn.issued):
-                # Retries repeat the identical ID. Request count is not progress.
-                return self._calls[turn.issued[-1]]["item"], len(self.requests)
-            if len(turn.issued) < len(turn.steps):
-                return self._item(turn, len(turn.issued)), len(self.requests)
-            turn.final_emitted = True
-            self._active = None
-            self._last = turn
-            return self._final_item(turn), len(self.requests)
+            item = self._answer(fingerprint, offered if self.harness == "codex" else (),
+                                route if self.harness == "codex" else None)
+            if self.harness == "codex" and item["type"] != "message":
+                row["sent"] = {"type": item["type"], "name": item["name"], "call_id": item["call_id"]}
+            return item, len(self.requests)
+
+    def _answer(self, fingerprint, offered, route):
+        if self._active is None:
+            if self._last and self._last.input_fingerprint == fingerprint:
+                return self._final_item(self._last)
+            if not self._queued:
+                raise ValueError("native input arrived without a queued fixture turn")
+            self._active = self._queued.popleft()
+            self._active.input_fingerprint = fingerprint
+        turn = self._active
+        if len(turn.results) < len(turn.issued):
+            # Retries repeat the identical ID. Request count is not progress.
+            call = self._calls[turn.issued[-1]]
+            if self.harness == "codex" and (call["route"] != route or
+                                            call["item"]["name"] not in self._codex.own_tools(offered)):
+                raise ValueError("a retry no longer offers the tool its call was sent to")
+            return call["item"]
+        if len(turn.issued) < len(turn.steps):
+            return self._item(turn, len(turn.issued), offered, route)
+        turn.final_emitted = True
+        self._active = None
+        self._last = turn
+        return self._final_item(turn)
 
     def _final_item(self, turn):
         if self.harness == "claude":
@@ -506,10 +583,18 @@ def self_test():
                 with self.assertRaises(ValueError):
                     ScriptedProvider("claude", host)
 
-        def request(self, harness, text, outputs=()):
+        # The offers Codex builds sent, written out here, not read from the
+        # code under test: direct tools (before 0.178.0), and Code Mode's
+        # `exec` alone, in an `additional_tools` input item (0.178.0, 0.179.0).
+        DIRECT = {"tools": [{"type": "function", "name": "exec_command"}, {"type": "custom", "name": "apply_patch"}]}
+        EXEC = {"input": [{"type": "additional_tools", "tools": [{"type": "namespace", "name": "functions", "tools": [
+            {"type": "custom", "name": "exec"}, {"type": "function", "name": "wait"}]}]}]}
+
+        def request(self, harness, text, outputs=(), offer=None):
             if harness == "codex":
-                return {"input": [{"role": "user", "content": [{"type": "input_text", "text": text}]}] + list(outputs),
-                        "tools": [{"name": "exec_command"}]}
+                offer = self.DIRECT if offer is None else offer
+                return dict(offer, input=offer.get("input", []) + [
+                    {"role": "user", "content": [{"type": "input_text", "text": text}]}] + list(outputs))
             return {"messages": [{"role": "user", "content": [{"type": "text", "text": text}] + list(outputs)}]}
 
         def output(self, harness, item, text):
@@ -656,15 +741,134 @@ def self_test():
                 detail = {"itemId": item["call_id"], "command": args["cmd"], "cwd": args["workdir"],
                           "kind": "command", "environmentId": "local", "availableDecisions": ["accept"]}
                 self.assertEqual(turn.matches_approval(detail), requested)
+            # The older direct shell tools get no call, asked an approval or not.
             for tool in ("shell", "shell_command"):
-                provider = ScriptedProvider("codex")
-                provider.queue_turn("unsupported", [shell("true", self.cwd, require_approval=True)])
-                request = self.request("codex", "one")
-                request["tools"] = [{"name": tool}]
-                with self.assertRaises(ValueError):
-                    provider._respond(request, "fixture")
+                for approval in (False, True):
+                    provider = ScriptedProvider("codex")
+                    provider.queue_turn("unsupported", [shell("true", self.cwd, require_approval=approval)])
+                    request = self.request("codex", "one", offer={"tools": [{"type": "function", "name": tool},
+                                                                            {"type": "custom", "name": "apply_patch"}]})
+                    with self.assertRaises(ValueError):
+                        provider._respond(request, "fixture")
             with self.assertRaises(ValueError):
                 shell("true", self.cwd, require_approval="yes")
+
+        def script_output(self, item, head, body):
+            return {"type": "custom_tool_call_output", "call_id": item["call_id"], "output": [
+                {"type": "input_text", "text": head + "\nWall time 0.1 seconds\nOutput:\n"},
+                {"type": "input_text", "text": body}]}
+
+        def test_each_call_goes_by_the_offered_route(self):
+            # #219: the route is read from `tools` and `additional_tools`, each
+            # call is sent by it, and the request records what it offered,
+            # the route and what was sent.
+            for offer, route, shell_item, patch_item in (
+                    (self.DIRECT, "direct", ("function_call", "exec_command"), ("custom_tool_call", "apply_patch")),
+                    (self.EXEC, "exec", ("custom_tool_call", "exec"), ("custom_tool_call", "exec"))):
+                with self.subTest(route=route):
+                    provider = ScriptedProvider("codex")
+                    turn = provider.queue_turn("route", [shell("true", self.cwd, marker="RAN"), patch("PATCH")])
+                    first, _ = provider._respond(self.request("codex", "one", offer=offer), "fixture")
+                    self.assertEqual((first["type"], first["name"]), shell_item)
+                    row = provider.requests[-1]
+                    self.assertEqual((row["route"], row["sent"]), (route, {"type": shell_item[0], "name": shell_item[1],
+                                                                            "call_id": first["call_id"]}))
+                    self.assertIn("functions.exec" if route == "exec" else "exec_command", row["offered"])
+                    if route == "exec":
+                        head = "const r = await tools.exec_command("
+                        self.assertTrue(first["input"].startswith(head) and first["input"].endswith(");\ntext(r.output);\n"))
+                        args = json.loads(first["input"][len(head):-len(");\ntext(r.output);\n")])
+                    else:
+                        args = json.loads(first["arguments"])
+                    run = subprocess.run(["/bin/sh", "-c", args["cmd"]], text=True, capture_output=True, timeout=5)
+                    out = (self.script_output(first, "Script completed", run.stdout) if route == "exec"
+                           else self.output("codex", first, run.stdout))
+                    second, _ = provider._respond(self.request("codex", "one", [out], offer=offer), "fixture")
+                    self.assertEqual((second["type"], second["name"]), patch_item)
+                    if route == "exec":
+                        self.assertEqual(second["input"], "const r = await tools.apply_patch(\"PATCH\");\ntext(r);\n")
+                        told = self.script_output(second, "Script completed", "{}")
+                    else:
+                        self.assertEqual(second["input"], "PATCH")
+                        told = {"type": "custom_tool_call_output", "call_id": second["call_id"], "output": "Success."}
+                    provider._respond(self.request("codex", "one", [out, told], offer=offer), "fixture")
+                    turn.assert_complete()
+                    self.assertEqual(turn.results[0]["exit_code"], 0)
+                    self.assertEqual([r["script"] for r in turn.results],
+                                     ["Script completed"] * 2 if route == "exec" else [None, None])
+                    self.assertEqual(turn.results[1]["output"], "{}" if route == "exec" else "Success.")
+                    self.assertIsNone(provider.requests[-1]["sent"])
+
+        def test_neither_or_both_routes_send_no_call(self):
+            both = dict(self.EXEC, **self.DIRECT)
+            for offer in ({}, {"tools": [{"type": "function", "name": "wait"}]}, both,
+                          {"tools": [{"type": "function", "name": "exec"}]}):
+                with self.subTest(offer=offer):
+                    provider = ScriptedProvider("codex")
+                    turn = provider.queue_turn("none", [shell("true", self.cwd)])
+                    with self.assertRaises(ValueError):
+                        provider._respond(self.request("codex", "one", offer=offer), "fixture")
+                    self.assertEqual(turn.issued, [])
+                    self.assertEqual((provider.requests[-1]["route"], provider.requests[-1]["sent"]), (None, None))
+            # The direct route lacking the one tool a step needs sends none.
+            for tools, step in (([{"type": "function", "name": "exec_command"}], patch("PATCH")),
+                                ([{"type": "custom", "name": "apply_patch"}], shell("true", self.cwd))):
+                provider = ScriptedProvider("codex")
+                provider.queue_turn("missing", [step])
+                with self.assertRaises(ValueError):
+                    provider._respond(self.request("codex", "one", offer={"tools": tools}), "fixture")
+
+        def test_exec_route_fails_closed_on_approval_and_route_change(self):
+            # Approval of a call inside a script is not measured: no call.
+            provider = ScriptedProvider("codex")
+            turn = provider.queue_turn("approval", [shell("true", self.cwd, require_approval=True)])
+            with self.assertRaises(ValueError):
+                provider._respond(self.request("codex", "one", offer=self.EXEC), "fixture")
+            self.assertEqual(turn.issued, [])
+            # A retry offering the other route is refused, not answered.
+            provider = ScriptedProvider("codex")
+            provider.queue_turn("retry", [shell("true", self.cwd)])
+            provider._respond(self.request("codex", "one", offer=self.EXEC), "fixture")
+            with self.assertRaises(ValueError):
+                provider._respond(self.request("codex", "one"), "fixture")
+            # A retry whose request offers both routes, the call's among them.
+            provider = ScriptedProvider("codex")
+            provider.queue_turn("retry", [shell("true", self.cwd)])
+            provider._respond(self.request("codex", "one", offer=self.EXEC), "fixture")
+            with self.assertRaises(ValueError):
+                provider._respond(self.request("codex", "one", offer=dict(self.EXEC, **self.DIRECT)), "fixture")
+            # A retry by the same route whose request no longer offers the tool.
+            provider = ScriptedProvider("codex")
+            provider.queue_turn("retry", [shell("true", self.cwd)])
+            provider._respond(self.request("codex", "one"), "fixture")
+            with self.assertRaises(ValueError):
+                provider._respond(self.request("codex", "one", offer={"tools": [{"type": "custom", "name": "apply_patch"}]}),
+                                  "fixture")
+            # A patch never asks an approval, by either route.
+            for offer in (self.DIRECT, self.EXEC):
+                provider = ScriptedProvider("codex")
+                turn = provider.queue_turn("approval", [Step("patch", "PATCH", "", "", 10000, True)])
+                with self.assertRaises(ValueError):
+                    provider._respond(self.request("codex", "one", offer=offer), "fixture")
+                self.assertEqual(turn.issued, [])
+
+        def test_script_results_keep_their_shape(self):
+            provider = ScriptedProvider("codex")
+            turn = provider.queue_turn("denied", [shell("true", self.cwd, marker="RAN")])
+            item, _ = provider._respond(self.request("codex", "one", offer=self.EXEC), "fixture")
+            receipt = "BUDDY_FIXTURE_EXIT_" + turn.token + "_0"
+            # Printed whole, the result is JSON and the receipt line is lost.
+            escaped = json.dumps({"output": "\n" + receipt + "=0\nRAN\n"})
+            provider._respond(self.request("codex", "one", [self.script_output(item, "Script completed", escaped)],
+                                           offer=self.EXEC), "fixture")
+            self.assertIsNone(turn.results[0]["exit_code"])
+            provider = ScriptedProvider("codex")
+            turn = provider.queue_turn("denied", [patch("PATCH")])
+            item, _ = provider._respond(self.request("codex", "one", offer=self.EXEC), "fixture")
+            words = "Script error:\nCommand blocked by PreToolUse hook: held"
+            provider._respond(self.request("codex", "one", [self.script_output(item, "Script failed", words)],
+                                           offer=self.EXEC), "fixture")
+            self.assertEqual((turn.results[0]["script"], turn.results[0]["output"]), ("Script failed", words))
 
         def test_timeline_orders_requests_and_markers(self):
             # F-36: the provider's own arrival order, with the runner's markers

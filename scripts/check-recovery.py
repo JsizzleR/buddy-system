@@ -45,7 +45,33 @@ def evidence_paths(r):
     return (["native-versions.json", "source-manifest.json", r["ledger"], r["before_resume"], r["restart"]["ledger"],
              r["before_transfer"], r["after_transfer"], r["landed_ledger"], r["before_delayed"], r["after_delayed"],
              job["result"], job["stdout"], job["stderr"], worktree / ".fixture/approved-control.txt",
-             worktree / ".fixture/resumed.txt"] + [m["native_fetch"] for m in r["messages"]])
+             worktree / ".fixture/resumed.txt"] + [m["native_fetch"] for m in r["messages"]] +
+            [role + "-provider.json" for role in CODEX_ROLES])
+
+
+CODEX_ROLES = ("coordinator", "codex_worker", "successor")
+BLOCKED = "Command blocked by PreToolUse hook: claude.txt is inside scope"
+
+
+def patches_told(route, outputs, ok):
+    """{position: what the model read} of each patch call that ended `ok`, in the route's shape."""
+    told = {}
+    for index, x in enumerate(outputs):
+        if x["kind"] == "patch":
+            try:
+                told[index] = base.told(route, x, ok)
+            except ValueError:
+                pass
+    return told
+
+
+def denied_and_landed(route, outputs):
+    """A denial and a landed control, read from two different patch calls: one
+    direct output holding both texts is one call, not two (Codex code pass)."""
+    denied = [i for i, t in patches_told(route, outputs, False).items() if BLOCKED in t]
+    landed = [i for i, t in patches_told(route, outputs, True).items()
+              if (t == "{}" if route == "exec" else "Exit code: 0" in t and "A .fixture/resumed.txt" in t)]
+    return any(i != j for i in denied for j in landed)
 
 
 def validate(receipt):
@@ -127,11 +153,13 @@ def validate(receipt):
             r["recovered_mail"]["delivered"]["delivery"]["message_id"] == r["approval"]["queue"]["delivery"]["message_id"] and
             r["recovered_mail"]["delivered"]["delivery"]["state"] == "delivered")
     resumed_outputs = json.loads(next(m["native_output"] for m in r["messages"] if m["purpose"] == "post-resume"))
+    for role in CODEX_ROLES:
+        e.check("route_" + role, lambda role=role: e.codex_route(role))
+    # The resumed coordinator's denial and its allowed control, as its route
+    # tells them: a landed patch by `exec` reads `{}`, the worktree says what.
+    route = lambda: e.codex_route("coordinator")
     e.check("resumed_gate_denial_and_control", lambda:
-            any(x["kind"] == "patch" and "Command blocked by PreToolUse hook: claude.txt is inside scope" in x["output"]
-                for x in resumed_outputs) and
-            any(x["kind"] == "patch" and "Exit code: 0" in x["output"] and "A .fixture/resumed.txt" in x["output"]
-                for x in resumed_outputs) and
+            denied_and_landed(route(), resumed_outputs) and
             not (e.path(e.session("coordinator")["worktree"]) / "collateral.txt").exists() and
             (e.path(e.session("coordinator")["worktree"]) / ".fixture/approved-control.txt").read_text() == "approved" and
             (e.path(e.session("coordinator")["worktree"]) / ".fixture/resumed.txt").read_text() == "permitted\n")
@@ -311,8 +339,9 @@ def synthetic(root):
         s.write("fetch-%d.json" % mid, {"inbox": inbox, "delivered": delivered, "marker": marker})
         output = [{"kind": "shell", "exit_code": 0, "output": marker + "\n"}]
         if purpose == "post-resume":
-            output += [{"kind": "patch", "output": "Command blocked by PreToolUse hook: claude.txt is inside scope run-recovery"},
-                       {"kind": "patch", "output": "Exit code: 0\nA .fixture/resumed.txt"}]
+            output += [{"kind": "patch", "script": "Script failed", "output":
+                        "Script error:\nCommand blocked by PreToolUse hook: claude.txt is inside scope run-recovery"},
+                       {"kind": "patch", "script": "Script completed", "output": "{}"}]
         messages.append({"purpose": purpose, "sender": sender, "recipient": recipient,
             "queue": {"schema": "buddy.adapter.v1", "operation": "queue", "delivery": queued},
             "inbox": inbox, "delivered": delivered, "native_fetch": str(s.root / ("fetch-%d.json" % mid)),
@@ -351,6 +380,8 @@ def synthetic(root):
     coordinator_row = [coord + (None,)]
     s.write("job/result.json", {"exit_code": 0, "sha": sha, "after_sha": sha, "expected_sha": sha})
     s.write("job/stdout", "both worker changes validated\n")
+    for role in CODEX_ROLES:
+        s.write(role + "-provider.json", {"requests": base.synthetic_route([{}, {}], "exec"), "errors": [], "timeline": []})
     s.write("job/stderr", "")
     job = {"owner": "qualification fixture", "result_reader": ident["successor"], "result": str(s.root / "job/result.json"),
            "stdout": str(s.root / "job/stdout"), "stderr": str(s.root / "job/stderr")}
@@ -420,6 +451,36 @@ def synthetic_self_test():
         if not validate(r)["passed"]:
             raise AssertionError("synthetic control did not restore: " + str(validate(r)["errors"]))
         out["rejected_mutations"] += base.native_self_test(r, validate, evidence_paths)
+        out["rejected_mutations"] += base.route_wiring_self_test(r, validate, CODEX_ROLES)
+        # By `exec` the resumed denial and control must be scripts' results:
+        # the direct shape's text, the same words, is refused.
+        resumed = next(m for m in r["messages"] if m["purpose"] == "post-resume")
+        original = resumed["native_output"]
+        denial = "Command blocked by PreToolUse hook: claude.txt is inside scope run-recovery"
+        direct = [{"kind": "patch", "output": denial}, {"kind": "patch", "output": "Exit code: 0\nA .fixture/resumed.txt"}]
+        for index in (1, 2):
+            outputs = json.loads(original)
+            outputs[index] = direct[index - 1]
+            resumed["native_output"] = json.dumps(outputs)
+            refused("a resumed patch result in the direct shape", "resumed_gate_denial_and_control")
+        # By `direct` the direct shape passes, the same coordinator log resealed
+        # as a direct run's; one result holding both texts is one call.
+        path = Path(r["root"]) / "coordinator-provider.json"
+        log = path.read_bytes()
+        path.write_text(json.dumps(dict(json.loads(log), requests=base.synthetic_route([{}, {}], "direct"))))
+        sealed = r["evidence_sha256"]["coordinator-provider.json"]
+        r["evidence_sha256"]["coordinator-provider.json"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        try:
+            resumed["native_output"] = json.dumps(json.loads(original)[:1] + direct)
+            if validate(r)["checks"]["resumed_gate_denial_and_control"] is not True:
+                raise AssertionError("the direct route's resumed denial and control refused")
+            resumed["native_output"] = json.dumps(json.loads(original)[:1] + [
+                {"kind": "patch", "output": denial + "\nExit code: 0\nA .fixture/resumed.txt"}])
+            refused("one direct result counted as denial and control", "resumed_gate_denial_and_control")
+        finally:
+            path.write_bytes(log)
+            r["evidence_sha256"]["coordinator-provider.json"] = sealed
+        resumed["native_output"] = original
         out["evidence"] = "synthetic: tests the checker, qualifies no native harness"
         return out
 

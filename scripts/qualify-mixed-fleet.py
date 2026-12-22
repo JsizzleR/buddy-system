@@ -533,7 +533,7 @@ def main():
         # identify artifacts, not a tamper-proof audit trail or live readiness.
         names = ["native-versions.json", "source-manifest.json"]
         for role in result["sessions"]:
-            names.extend([role + "-state/launch.json", role + "-state/identity.json"])
+            names.extend([role + "-state/launch.json", role + "-state/identity.json", role + "-provider.json"])
         result["evidence_sha256"] = {name: common.digest(root / name) for name in names if (root / name).is_file()}
         if "error" not in result:
             try:

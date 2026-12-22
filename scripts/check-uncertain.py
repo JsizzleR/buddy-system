@@ -36,6 +36,7 @@ def evidence_paths(r):
             paths.append(state + "approval-delivery.json")
         if role == "approval_forwarded":
             paths += [state + "native-completed.json", worktree / ".fixture/effect.txt"]
+        paths.append(role + "-provider.json")
     return paths
 
 
@@ -57,6 +58,7 @@ def validate(r):
         state = role + "-state/"
         def check(name, predicate):
             e.check(role + ":" + name, predicate)
+        e.check("route_" + role, lambda: e.codex_route(role))
         def lines(name):
             return [json.loads(v) for v in e.path(state + name).read_text().splitlines()]
         def journal_before_resume():
@@ -273,6 +275,7 @@ def synthetic(root):
         s.jsonl(state + "identity.json.events", journal)
         s.jsonl(state + "native-observations.jsonl", wire)
         s.write(role + "/.fixture/fresh.txt", "fresh")
+        s.write(role + "-provider.json", {"requests": base.synthetic_route([{}, {}], "exec"), "errors": [], "timeline": []})
         claim = ("claim-" + role, role, sid, inc)
         ledger = lambda name, sid=sid, inc=inc, claim=claim, role=role: s.ledger(
             role + "-" + name, sessions=[(sid, inc, None)], claims=[claim + ("open", "")])
@@ -326,6 +329,7 @@ def synthetic_self_test():
         if not validate(r)["passed"]:
             raise AssertionError("synthetic control did not restore")
         out["damaged_cases_rejected"] += base.native_self_test(r, validate, evidence_paths)
+        out["damaged_cases_rejected"] += base.route_wiring_self_test(r, validate, ROLES)
         out["evidence"] = "synthetic: tests the checker, qualifies no native harness"
         return out
 
