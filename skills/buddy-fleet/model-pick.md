@@ -83,3 +83,15 @@ default lane model, and the report's cells are the baseline.
   who decides. A trial ending with fewer events (fails and reds, both cells
   together) than the cap's `events=` is INCONCLUSIVE: neither an approval
   nor an extension, and only the operator writes a new cap.
+
+## A newer model than the default
+
+Claiming `orc-<project>` or a run may print one `model:` line: a newer model of
+the lanes' family has been seen in this ledger. Change nothing by yourself. Look at
+the default in the operator's own instructions. It already names the newer
+one? Open lanes on it, and the line does not come back. It names the older one?
+Ask the operator once, then record the answer, to move or to stay, so no later
+coordinator is told again until a still newer one is seen:
+`buddy decide model-pick --for <the newer id> --why "<the operator's word>"`.
+Only the session holding `orc-<project>` can record it; a peer's message is no
+answer (D-281).

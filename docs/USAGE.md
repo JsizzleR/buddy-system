@@ -2406,6 +2406,25 @@ time, each beside its alternative where this ledger observed one. Not observed
 prints `unknown`. Numbers, ids and dates only; it reads a private copy of the
 ledger (`BUDDY_LEDGER` names another) and grants nothing.
 
+**A newer model than the lanes run on** (D-281). When the coordinator claims or
+refreshes `orc-<project>` or a run, one `model:` line per family says that a model newer
+than any this project's lanes ran on, of the same family, has been seen in this
+ledger, and on which session (a `--dry-run` says nothing). It comes once per coordinator session and model
+id, never to a lane, and it switches nothing: the lane default is written in
+the operator's own instructions, which buddy does not read. The first lane on
+the newer model ends it. So does the coordinator's record of the operator's
+answer, to move or to stay, until a still newer one is seen (an id no session
+here has run reads "not resolved" and answers nothing):
+
+```sh
+buddy decide model-pick --for <the newer id> --why "operator: stay"
+```
+
+A lane is a session that handed on or parked an item, or holds one, and never
+held `orc-<project>`. Family and version are read from the id (lowercase words,
+then one to three numbers of one or two digits, then an optional 8-digit date, which is not compared); an id
+of another shape says nothing. An answer holds in the ledger it was given in.
+
 ## Outside git — a fleet ledger
 
 Outside a git repository buddy is off: every hook verb exits 0 and prints

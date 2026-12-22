@@ -38,8 +38,8 @@ main charter does (D-128, D-147). The chosen set and why the rest stay in full: 
     in its header, overlap either way) and prints no pick. A trial model is reached only by the
     operator's written cap assigning every eligible item; a protected path stays on the default,
     and a trial branch's diff is checked at READY. Do not propose "strongest model" wording, a
-    lane on Fable the operator did not name, a verb or check reading a lane's model (the report
-    is the existing reader), a cap a lane or coordinator writes, or shrinking the protected list.
+    lane on Fable the operator did not name, a verb or check picking a lane's model (readers:
+    the report; D-281's line), a cap a lane or coordinator writes, or shrinking the protected list.
 
 116. **A brief names a review-round ceiling (D-115).** Default: lite, one second-model code
     pass folded once; full, design + code + at most two re-verify rounds; the operator raises

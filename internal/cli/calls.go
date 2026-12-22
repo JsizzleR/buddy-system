@@ -47,7 +47,7 @@ import (
 
 // usageDecide and usageCalls are the two verbs' usage lines.
 const (
-	usageDecide = "usage: buddy decide <kind> --for <item|run|session> --why <one line> [--left <size>] [--session <id>]\n       kinds: handoff hold-run land-now open-lane fold-into-lane model-pick extra-review early-stack"
+	usageDecide = "usage: buddy decide <kind> --for <item|run|session|model id> --why <one line> [--left <size>] [--session <id>]\n       kinds: handoff hold-run land-now open-lane fold-into-lane model-pick extra-review early-stack"
 	usageCalls  = "usage: buddy calls [--last <n>] [--kind <kind>] [--why]"
 )
 
@@ -173,6 +173,9 @@ func callsAfter(pre *callsPre, env Env) {
 	}
 	if err := st.RecordCalls(rows); err != nil {
 		callsWarn(env, err)
+	}
+	if pre.verb == callsClaim {
+		modelNotice(st, pre, env) // last, so nothing it does costs a row (#220)
 	}
 }
 
@@ -379,7 +382,7 @@ func callFlags(args []string) map[string]bool {
 			name = name[:i]
 		}
 		switch name {
-		case "to", "in-run", "unpark", "outcome":
+		case "to", "in-run", "unpark", "outcome", "dry-run":
 			out[name] = true
 		}
 	}
@@ -464,7 +467,7 @@ func cmdDecide(args []string, env Env) error {
 	}
 	kind := args[0]
 	fs := flag.NewFlagSet("decide", flag.ContinueOnError)
-	forArg := fs.String("for", "", "the item or run slug, or the session, the call is about")
+	forArg := fs.String("for", "", "the item or run slug, the session, or (model-pick) the model id, the call is about")
 	why := fs.String("why", "", "one line: why, recorded as data and never checked")
 	left := fs.String("left", "", "the lane's own estimate of what is left, in tokens (40k)")
 	var session string
@@ -522,7 +525,7 @@ func cmdDecide(args []string, env Env) error {
 	// --for is resolved ONCE, here: an open claim by its exact slug, else a
 	// session. Unresolved, the row is kept and every verdict on it is UNKNOWN
 	// (the design pass, finding 2): a name is never joined later.
-	resolved := "not resolved: every verdict on it is UNKNOWN"
+	resolved, answers := "not resolved: every verdict on it is UNKNOWN", false
 	if c, ok, err := st.CallOpenClaim(subject); err != nil {
 		return fencedErr(err)
 	} else if ok {
@@ -536,6 +539,22 @@ func cmdDecide(args []string, env Env) error {
 		o := st.CallFactsOf(tgt.ID, tgt.Incarnation, coordSlug)
 		r.Other = store.CallFacts{Session: tgt.ID, Incarnation: tgt.Incarnation, Coord: o.Coord}
 		resolved = "the session " + fence.Line(tgt.Label, 64)
+	} else if kind == "model-pick" && modelSeen(st, subject) {
+		// The answer to the newer-model line (modelnotice.go). Last, and only
+		// for an id seen here: an item slug can have a model id's shape
+		// (`fix-9`), and a mistyped id must read "not resolved".
+		answers = r.By.Coord == 1
+		resolved = "a model: the newer-model line is answered here until a newer one is seen"
+		if !answers {
+			resolved = "a model, but the newer-model line is answered only by the session holding " + fence.Line(coordSlug, 128)
+		}
+	}
+	if answers {
+		// An answer counts only after a "told" row of its id (modelnotice.go):
+		// this session knows of the model now, whether or not the line came.
+		if _, err := st.TellModel(r.By, subject); err != nil {
+			return fencedErr(err)
+		}
 	}
 	if err := st.RecordCalls([]store.CallRow{r}); err != nil {
 		return fencedErr(err)
@@ -716,6 +735,8 @@ func scoreCalls(rows []store.CallRow, grants []store.GrantRow, live map[string]s
 		switch {
 		case r.Kind == store.CallHandOn && r.By.Coord != 1:
 			out = append(out, sc.handOn(r))
+		case r.Auto && r.Kind == "model-pick":
+			// "The coordinator was told of a newer model" (#220): no call.
 		case store.IsDecideKind(r.Kind):
 			out = append(out, sc.decided(r))
 		}

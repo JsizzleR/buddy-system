@@ -19452,3 +19452,44 @@ Tokens only: the repo keeps no price table a report uses, and none is added (the
 - scripts: `scripts/overhead-report.py` (the calls block: `ledger_path`, `ledger_snapshot`, `Sess`, `calls_tables`, `render_calls`, `run_calls`; `TIER_RUN`; `calls_self_test`), `scripts/overhead-report.sh` (`--calls`, `BUDDY_LEDGER`), `scripts/check-overhead-report.sh`
 - docs: USAGE "The coordination record" (Priced)
 - index: CLAUDE.md "Fleet" line
+
+## D-281 — The coordinator is told once when a model newer than its lanes have run on, of the same family, is in use here; nothing is switched, and its `buddy decide model-pick --for <id>` answers it (issue #220, part; the lane default moves to Opus 5.6, amending D-111)
+
+2026-12-22 (UTC) · lane model-notice (Opus 5.6 at high, class code, tier lite) under s-30ded36f, run r1221a, base cbadedb. The operator, in s-30ded36f's pane at about 01:10Z: "it would be nice if buddy system auto detected and used the latest or warned, or made it more visible in some way without being nanoying incase the model moves on me again and i havent updated/im still using the old one".
+
+**The default.** The operator, same pane, about 01:15Z: "yes to opus 5.6 high". The lane default D-111 dates 2026-10-28 is Opus 5.6 at high from 2026-12-22, for new lanes; `CLAUDE.md`'s tier bullet says so. Records made before keep the model they ran on.
+
+**The failure.** A new model came out on 2026-12-21. The coordinator's own session was on it, by the harness's alias; its lanes opened on the old one, because the standing default names an exact id. Nothing said so.
+
+**The rule.**
+- **Warn, never switch.** The default is the operator's decision, and past items were measured on the old model.
+- **What is compared.** The newest version seen on any session's context row in this ledger, against the newest any LANE here ran on, per family. A lane is a session with a `ready` or `hand-on` row, or holding an open item claim; a session ever recorded as coordinator, on either side of a hand-on, is none. buddy does not read the operator's instructions, so the line says "if".
+- **When.** One `model:` line per family as the coordinator claims or refreshes `orc-<project>` or a run, the moments before it opens lanes. Both, because a successor is handed `orc-<project>` and may never claim it fresh. Once per coordinator session and model id: the row that says so is one conditional insert, made before the line is printed and after the claim's own rows. The role is read again at that moment. Never to a lane, on a `--dry-run`, or as a refusal.
+- **What ends it.** The first lane on the newer model, or `buddy decide model-pick --for <that id> --why "<the operator's word>"` by the session holding `orc-<project>`, to move or to stay, until a still newer one is seen. A lane's decide is recorded and answers nothing, and its reply says so.
+- **No schema change.** "Told" is a `model-pick` row in `coord_calls` with `auto=1`, which `buddy calls` does not list; the answer is decide's own row. A `--for` that names no claim and no session, and is an id seen here, is the model; any other id reads "not resolved" and answers nothing, not even once a session runs it (an answer counts only after a "told" row of its id, which decide writes when the line had not come).
+- **No model is named in code or skill.** An id is lowercase words, then one to three numbers of one or two digits, then an optional 8-digit date (not compared). Any other shape says nothing.
+
+**Rejected.**
+- The NEWEST lane by start time as the measure: a resumed session gets a new start time, so an old lane resumed would bring the line back. Any lane on the newer model ends it.
+- `outcome` rows as lane evidence: a coordinator that already let go of `orc-<project>` closes its parked riders with coord=0. On this repo's ledger one session's only rows are 6 such outcomes (2026-12-21); on the newer model it would have silenced the line.
+- The `model=` token of item claims: it says what a brief asked for, and a released claim is swept after a day. The observed model is on the row already.
+
+**Recorded open.**
+- The proposal's `env-check.sh` WARN and a check of the `route-cap` line itself are not built. `env-check.sh` judges a machine and reads no ledger, and the cap line sits in whatever file the user's instructions name, so each would need a new source on one side.
+- Right after the operator updates the default, before any lane starts on it, a coordinator is still told once.
+- An answer holds in one project's ledger; each project asks once.
+- A lane that waited (full tier) and closed its own item counts only while its claim is open: its lasting row is an `outcome`.
+- Output that fails after the "told" row is written loses the line for that session; the next coordinator is told.
+- Ids with a word after the version (some Codex models') are never compared.
+
+**Evidence.** `go test ./internal/cli` and `./internal/store` ok, each under `-race` ok. Mutants in private copies, after a passing control: 51, all killed in the end; four survived or did not compile at first and got a test of their own (a slot claim by the coordinator, another decide kind, an id of no known shape, eight racing claims).
+
+**Review (lite).** Self-review: 2 raised, 2 fixed (an item slug such as `fix-9` has a model id's shape, so claims and sessions resolve first; GIVEN 112 forbade a check reading a lane's model). Codex@xhigh code, one pass (gpt-6.3-astra, 140 s): 11 raised, 10 fixed, 1 answered (7). A dry run used the line up (1); an id decided before any session ran it became an answer when one did (2); a coordinator known only from the receiving side of a hand-on counted as a lane (3); two claims of one session at once could both print (4); the role was read before the claim (5); an unparking claim dropped the "told" row (6); a failed or panicking print could cost the claim's rows, now written first, while the line it loses is recorded open (7); two loose assertions, one of which hid that no `forming` row was tested; a revived session's item joined to its last incarnation's model; the grammar and the per-family line in the docs.
+
+### Where it lives
+- code: `internal/cli/modelnotice.go`, `internal/store/modelnotice.go`, `internal/cli/calls.go` (`claimCallRows`, `cmdDecide`, `scoreCalls`)
+- tests: `internal/cli/modelnotice_test.go`
+- skills: `skills/buddy-fleet/model-pick.md` "A newer model than the default"
+- docs: USAGE "The coordination record"
+- index: CLAUDE.md "Review, models" line; charter GIVEN 112 (both texts); the tier bullet's default
+- amends: D-111 (the default's model and date; its "nothing in buddy reads a lane's model", which GIVEN 112 had made "do not propose a verb or check reading a lane's model", is now: none PICKS one, and this line reads the observed model to tell the coordinator), D-275 (a `model-pick` row may be auto, and its `--for` may be a model)
