@@ -3039,10 +3039,14 @@ def calls_self_test(want):
             before = sorted(os.listdir(os.path.dirname(led)))
             o, e = io.StringIO(), io.StringIO()
             rc = run_calls(root, led, o, e)
+            # Listed BEFORE the fixture's own close: the last close of a WAL
+            # database deletes its -wal and -shm. Apple's SQLite keeps them, so
+            # the other order passed under /usr/bin/python3 and failed on CI.
+            after = sorted(os.listdir(os.path.dirname(led)))
             if con is not None:
                 con.close()
             want(rc == 0 and not e.getvalue(), "--calls on the fixture (wal=%s): rc %d" % (wal, rc))
-            want(sorted(os.listdir(os.path.dirname(led))) == before, "--calls wrote beside the ledger")
+            want(after == before, "--calls wrote beside the ledger")
             text = o.getvalue()
             want(SENTINEL not in text and "sess-" not in text, "--calls printed a text field (wal=%s)" % wal)
             P = _p_tables(text)
