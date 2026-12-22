@@ -193,10 +193,25 @@ type memWalker struct {
 	// whether it covers its tail is a question the cap changes (D-239).
 	leaves int
 	// codex counts those of them that are a Codex pass, for the refusal's
-	// WORDS alone (#199): a cost cannot say it, because seq keeps only the
+	// words (#199) and for who may take a kept place (keptPlaces): a cost cannot say it, because seq keeps only the
 	// larger of two foreground parts, so `go test ./x && codex exec p` costs
 	// "gotest" and the refusal would tell that session to background the pass.
 	codex int
+	// tangled: some text the walk read has a form that can run one counted
+	// kind twice, or beside something, or that the walk does not read whole: a
+	// `&`, a function (its body is counted once, however often it is called),
+	// a loop, a process substitution (it
+	// can outlive its command), a command that may run its operands many times
+	// or in the background (memRepeats). A coprocess needs no word here: it
+	// costs detached. Such a call never takes a kept place (keptPlaces, D-285);
+	// it is judged as any other.
+	tangled bool
+	// hold: the call runs `buddy mem admit codex --hold`, which books for the
+	// session's NEXT call. Beside anything heavy the call is refused (under):
+	// a pass chained behind it was booked when the hook judged it, up to 900 s
+	// before the admit let it start, so it ran on the kept row alone and a
+	// second pass then took that row (the panel's bypass lens).
+	hold bool
 	// override is the first literal, non-empty BUDDY_MEM_OK assignment at a
 	// command position (memslot.go says how it is honored).
 	override string
@@ -216,7 +231,13 @@ func classifyMem(cmd string) (memCost, *memWalker) {
 // most (0: no cap). ok is false when the walk panicked: what it returns then
 // books nothing, and the gate's second walk falls back to its first.
 func classifyMemCapped(cmd string, limit float64) (c memCost, w *memWalker, ok bool) {
-	return classifyRecovered(limit, func(w *memWalker) memCost { return w.script(cmd, 0) })
+	return classifyRecovered(limit, func(w *memWalker) memCost {
+		c := w.script(cmd, 0)
+		if w.hold && w.leaves > 0 && w.under == "" {
+			w.under = "its `buddy mem admit codex` keeps a place for the NEXT call (--hold, or a flag that cannot be read here: write it out), and this one starts work of its own. Send that admit alone, and the work after it exits 0"
+		}
+		return c
+	})
 }
 
 // classifyRecovered runs one walk under the recover, apart from the walk so
@@ -248,8 +269,44 @@ func (w *memWalker) script(src string, depth int) memCost {
 		// commands the bash parser rejects (zsh's own syntax).
 		return memCost{}
 	}
+	w.tangled = w.tangled || memTangled(tree)
 	return w.stmts(tree.Stmts, depth)
 }
+
+func memTangled(tree *syntax.File) bool {
+	found := false
+	syntax.Walk(tree, func(n syntax.Node) bool {
+		switch x := n.(type) {
+		case *syntax.Stmt:
+			found = found || x.Background
+		case *syntax.Word:
+			// `{a,b}"$(codex exec p)"` runs the substitution twice.
+			found = found || wordMayExpand(x) && hasCmdSubst(x)
+		case *syntax.FuncDecl, *syntax.WhileClause, *syntax.ForClause, *syntax.ProcSubst:
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+func hasCmdSubst(word *syntax.Word) bool {
+	found := false
+	syntax.Walk(word, func(n syntax.Node) bool {
+		if _, ok := n.(*syntax.CmdSubst); ok {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// memRepeats: wrappers that may run the command behind them more than once, or
+// leave it running (`xargs -0P4`, zsh's `repeat 3`, `sudo -b`), in spellings
+// the pricing misses (the panel's bypass lens). Read where program unwraps
+// them, so a quoted name counts and an operand (`codex exec repeat`) does not
+// (Codex code pass).
+var memRepeats = map[string]bool{"xargs": true, "parallel": true, "repeat": true, "sudo": true, "setsid": true}
 
 // stmts is a statement list: foreground statements one after another, each
 // `&` statement at once with everything after it. A backgrounded statement is
@@ -356,11 +413,18 @@ func (w *memWalker) command(cmd syntax.Command, s *syntax.Stmt, depth int) memCo
 		}
 		return seq(c, loopCost(w.stmts(x.Do, depth), n))
 	case *syntax.CaseClause:
-		c := w.substs(x.Word, depth)
+		c, ps := w.substs(x.Word, depth), memCost{}
 		for _, item := range x.Items {
+			for _, p := range item.Patterns { // expanded to be matched: they run
+				if hasProcSubst(p) {
+					ps = par(ps, w.substs(p, depth)) // may outlive the match
+				} else {
+					c = seq(c, w.substs(p, depth))
+				}
+			}
 			c = seq(c, w.stmts(item.Stmts, depth))
 		}
-		return c
+		return par(c, ps)
 	case *syntax.TimeClause:
 		return w.stmt(x.Stmt, depth) // `time` alone has no statement
 	case *syntax.CoprocClause:
@@ -462,8 +526,7 @@ func (w *memWalker) andChain(x *syntax.BinaryCmd, depth int) memCost {
 		// What the admit's own redirections and assignments run, runs before
 		// it and is judged: `admit goall >"$(go test ./...; ...)" && ...`
 		// started a 6 GB test unbooked once the redirection was allowed
-		// (Codex re-verify 1). Its arguments are all literals, or it is no
-		// admit.
+		// (Codex re-verify 1). Its arguments likewise (Codex re-verify, #203).
 		c = seq(c, w.admitSubsts(ops[i], depth))
 		// An admit covers the tail up to the next admit, which covers its own:
 		// `admit lane && herdr agent start a && admit lane && herdr agent start
@@ -510,7 +573,7 @@ func (w *memWalker) countRest(ops []*syntax.Stmt, depth int) {
 }
 
 // admitSubsts: the substitutions in an admit statement's redirections and its
-// command's assignments.
+// command's assignments and arguments (`--wait "$(...)"` runs before it).
 func (w *memWalker) admitSubsts(s *syntax.Stmt, depth int) memCost {
 	c := memCost{}
 	for _, r := range s.Redirs {
@@ -518,6 +581,9 @@ func (w *memWalker) admitSubsts(s *syntax.Stmt, depth int) memCost {
 	}
 	if call, ok := s.Cmd.(*syntax.CallExpr); ok {
 		for _, a := range call.Assigns {
+			c = seq(c, w.substs(a, depth))
+		}
+		for _, a := range call.Args {
 			c = seq(c, w.substs(a, depth))
 		}
 	}
@@ -531,7 +597,8 @@ func memPlainStmt(s *syntax.Stmt) bool { return !s.Negated && !s.Background && l
 // /buddy), optionally through `env` with its options and assignments (`env -u
 // CLAUDE_CODE_SESSION_ID buddy mem admit ...`, the identity remedy a Codex
 // lane is told to use; Codex design pass). Every kind must be one the slot
-// knows; anything else is not an admit and is judged as what it is.
+// knows; anything else is not an admit and is judged as what it is. Nor is one
+// of codex with --hold, or with a word that could be it (codexMayHold).
 func admitLeaf(s *syntax.Stmt) ([]string, bool) {
 	call, ok := s.Cmd.(*syntax.CallExpr)
 	// Negated or backgrounded, the admit no longer gates its tail; a
@@ -556,6 +623,9 @@ func admitLeaf(s *syntax.Stmt) ([]string, bool) {
 	if !words[1].known || words[1].text != "mem" || !words[2].known || words[2].text != "admit" {
 		return nil, false
 	}
+	if codexMayHold(call.Args) {
+		return nil, false
+	}
 	var kinds []string
 	for _, wd := range words[3:] {
 		if !wd.known {
@@ -570,6 +640,50 @@ func admitLeaf(s *syntax.Stmt) ([]string, bool) {
 		kinds = append(kinds, wd.text)
 	}
 	return kinds, len(kinds) > 0
+}
+
+// codexMayHold: these words run `buddy mem admit codex` with --hold, or with a
+// word that could be it once expanded (`$H`, `--{hold,wait=900}`). The value of
+// --wait is no such word: `--wait "$W"` is a common spelling, and calling it
+// one took the under-coverage refusal from the tail (Codex code pass). An
+// unread command word counts as buddy (`"$HOME/bin/buddy" mem admit codex
+// --hold`: the cross-check). A call that hides the verb or the kind is
+// D-238's unread residue.
+func codexMayHold(args []*syntax.Word) bool {
+	text := func(i int) (string, bool) {
+		if i >= len(args) || wordMayExpand(args[i]) {
+			return "", false
+		}
+		sw := decodeWord(args[i])
+		return sw.text, sw.known
+	}
+	is := func(i int, want string) bool { got, ok := text(i); return ok && got == want }
+	for i := range args {
+		if i > 0 && wrapperOptions[commandName(decodeWord(args[0]))] == nil {
+			break // `echo buddy mem admit codex --hold` runs none
+		}
+		if sw := decodeWord(args[i]); sw.known && commandName(sw) != "buddy" || !is(i+1, "mem") || !is(i+2, "admit") || !is(i+3, "codex") {
+			continue
+		}
+		for j := i + 4; j < len(args); j++ {
+			got, ok := text(j)
+			if !ok && !(waitValue(args[j]) || !wordMayExpand(args[j]) && (is(j-1, "--wait") || is(j-1, "-wait"))) || strings.HasPrefix(got, "-") && strings.HasPrefix(strings.TrimLeft(got, "-"), "hold") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// waitValue: `--wait="$W"` or `"--wait=$W"`, one word whose flag is written
+// out: whatever it expands to still starts with that flag.
+func waitValue(a *syntax.Word) bool {
+	part := a.Parts[0]
+	if q, ok := part.(*syntax.DblQuoted); ok && len(q.Parts) > 0 {
+		part = q.Parts[0]
+	}
+	lit, ok := part.(*syntax.Lit)
+	return ok && (strings.HasPrefix(lit.Value, "--wait=") || strings.HasPrefix(lit.Value, "-wait="))
 }
 
 func isAssignment(s string) bool {
@@ -642,6 +756,7 @@ func (w *memWalker) call(x *syntax.CallExpr, s *syntax.Stmt, depth int) memCost 
 	for _, a := range x.Args {
 		words = append(words, decodeWord(a))
 	}
+	w.hold = w.hold || codexMayHold(x.Args)
 	return par(seq(c, w.program(words, s, depth, race)), ps)
 }
 
@@ -654,6 +769,7 @@ func (w *memWalker) program(words []shellWord, s *syntax.Stmt, depth int, race b
 		}
 		name := commandName(words[0])
 		rest := words[1:]
+		w.tangled = w.tangled || memRepeats[name]
 		switch {
 		case name == "env":
 			rest = skipOptions(rest, wrapperOptions["env"])

@@ -184,8 +184,8 @@ const (
 
 const usageMem = "usage: buddy mem init [--floor-gb <n>|auto] [--reset]   (the OPERATOR's act: turn the machine-wide memory slot on, ~/.buddy/mem, fitted to this machine: the floor is 1/6 of its memory, 1 to 8 GB, or the <n> GB named, and one start books at most 1/3 of that memory (never under 1 GB); a config an earlier init wrote keeps its floor and uncapped costs until --floor-gb is given; --reset clears every booking)\n" +
 	"       buddy mem status                    free memory, what is booked and pending, the floor and where it came from\n" +
-	"       buddy mem admit <kind>... [--wait <secs>]   book a heavy start before running it; with --wait, hold a place in line (exit 0 admitted, 3 still refused, 1 an error; 0 with nothing booked when the slot is off)\n" +
-	"       (kinds: tier goall race vm gotest check lane codex; `buddy mem admit K --wait 900 && { <cmd>; }` is not judged again by the gate. Refused by the gate: wait that way, run_in_background; a Monitor: as its command, timeout_ms past the wait; a Codex pass: the admit alone there, then the pass, bare, in the foreground)"
+	"       buddy mem admit <kind>... [--wait <secs>] [--hold]   book a heavy start before running it; with --wait, hold a place in line (exit 0 admitted, 3 still refused, 1 an error; 0 with nothing booked when the slot is off); --hold (codex alone) keeps that place up to 90 s for this session's next Codex pass, sent as a call of its own\n" +
+	"       (kinds: tier goall race vm gotest check lane codex; `buddy mem admit K --wait 900 && { <cmd>; }` is not judged again by the gate. Refused by the gate: wait that way, run_in_background; a Monitor: as its command, timeout_ms past the wait; a Codex pass: `buddy mem admit codex --wait 900 --hold` alone there, then the pass, bare, in the foreground)"
 
 // memReading is one sample of the machine's memory, filled by a reader
 // (memread_*.go) and judged only after Env.memReading has checked it.
@@ -359,6 +359,15 @@ type memRow struct {
 	Detached bool  `json:"detached,omitempty"`
 	PID      int   `json:"pid,omitempty"`
 	Born     int64 `json:"born,omitempty"`
+	// Place is the seq a Codex pass is judged at instead of as a newcomer
+	// (keptPlaces, D-285): on an `admit codex --hold` row, the place it waited
+	// in; on the row of the pass that took it, the same, so that call judged
+	// again keeps it. Harness marks the first kind, a place not yet taken: the
+	// process of the session that may take it. No version bump: an older
+	// binary ignores both and drops them when it rewrites the file, and the
+	// pass is then the newcomer it always was.
+	Place   int64          `json:"place,omitempty"`
+	Harness *store.ProcRef `json:"harness,omitempty"`
 }
 
 type memBook struct {
@@ -661,6 +670,7 @@ func neverFitsAdvice(starts int) string {
 // payload: who, which call, and whether it was backgrounded by the tool.
 type memHookCall struct {
 	owner, call string
+	anon        bool // no tool_use_id: call is the command's hash, which a second run shares
 	background  bool
 	codex       bool
 }
@@ -671,7 +681,8 @@ func memCallOf(h hookInput) memHookCall {
 		owner += "/" + h.AgentID
 	}
 	var id string
-	if json.Unmarshal(h.ToolUseID, &id) != nil || id == "" {
+	anon := json.Unmarshal(h.ToolUseID, &id) != nil || id == ""
+	if anon {
 		sum := sha256.Sum256([]byte(h.ToolInput.Command))
 		id = "cmd:" + hex.EncodeToString(sum[:8])
 	}
@@ -683,7 +694,7 @@ func memCallOf(h hookInput) memHookCall {
 	// run_in_background Bash call's does (memTTL), which bounds the booking
 	// to that burst, not to the script's life: recorded in D-245.
 	bg := runInBackground(h.ToolInput.RunInBackground) || h.ToolName == "Monitor"
-	return memHookCall{owner: owner, call: id, background: bg, codex: h.Harness == "codex"}
+	return memHookCall{owner: owner, call: id, anon: anon, background: bg, codex: h.Harness == "codex"}
 }
 
 // runInBackground reads tool_input.run_in_background as Claude Code itself
@@ -909,18 +920,42 @@ func gateMemory(h hookInput, env Env, slot memSlot, started time.Time) string {
 		return fmt.Sprintf("MEMORY GATE: nothing in this call ran. It starts %s (%s GB at once), and this machine can never hold that: its %s GB of memory less the %s GB floor is %s GB. Waiting will not help, so do not send it through `buddy mem admit`. %s. `buddy mem status` shows the figures; an override is the operator's word only.",
 			fence.Line(strings.Join(kinds, ", "), 256), gb(need), gb(m.TotalGB), gb(floor), gb(m.TotalGB-floor), neverFitsAdvice(len(kinds)))
 	}
+	// Read again under the lock: a kept place could otherwise be taken after
+	// its 90 s by as long as the lock was waited for (Codex design pass).
+	now = nowOf(env)
 	book.prune(env, now)
+	places := book.keptPlaces(h, env, call, cost, w, now)
 	// The rows this call's booking replaces are not counted against it (Codex
 	// code pass): a Codex re-run of `go test ./...` 5 s after the last one
 	// was judged against that run's 5.7 GB still on the books, and refused.
 	// Nothing is written on a refusal, so they stay booked then.
 	dropReplaced(&book, call, cost)
 	why, _ := memVerdict(m, floor, book.booked(nil, now, m.freeGB(), floor), need)
+	// Each place in turn, the first that admits: a place counts the admits
+	// this session kept after it, so with two (a pass refused, then the two
+	// steps again) the oldest alone refused what the newest had just admitted
+	// (the panel's accounting lens).
+	var place *memRow
+	for i := range places {
+		if why, _ = memVerdict(m, floor, book.booked(&places[i], now, m.freeGB(), floor), need); len(why) == 0 {
+			place = &places[i]
+			break
+		}
+	}
 	if len(why) > 0 {
+		noPlace := false
+		if w.codex > 0 {
+			_, _, err := nativeSession(env) // the admit's own question (memKeep)
+			_, ok := keepingProc(hookAnchor(h, env))
+			noPlace = err != nil || !ok
+		}
 		return fmt.Sprintf("MEMORY GATE: nothing in this call ran. It starts %s (%s GB) and the machine cannot hold that now: %s. Two hard freezes came from starts that each looked fine, landing together. %s `buddy mem status` shows what is booked. Do not retry the bare command in a loop; an override is the operator's word only.",
-			fence.Line(strings.Join(kinds, ", "), 256), gb(need), fence.Line(strings.Join(why, "; "), 1024), memWaitAdvice(kinds, w, h.ToolName == "Monitor"))
+			fence.Line(strings.Join(kinds, ", "), 256), gb(need), fence.Line(strings.Join(why, "; "), 1024), memWaitAdvice(kinds, w, h.ToolName == "Monitor", noPlace))
 	}
 	bookCall(&book, call, cost, now)
+	if place != nil {
+		book.spendPlace(*place, call)
+	}
 	if err := writeMemBook(slot.dir, book); err != nil {
 		return refuse("the booking could not be written: " + err.Error())
 	}
@@ -942,7 +977,13 @@ func gateMemory(h hookInput, env Env, slot memSlot, started time.Time) string {
 // give one, because seq keeps the kinds of the larger part WITH its passes,
 // and what is left of them can cover less than the rest starts (Codex code
 // pass). Refused in its turn, the rest gets its own kinds in its own refusal.
-func memWaitAdvice(kinds []string, w *memWalker, monitor bool) string {
+//
+// noPlace: no harness process can be named here (Linux, a Codex session), so
+// no place is kept and the admit's own booking counts against the pass.
+// Repeating the two steps could repeat that for ever with under 1 GB to spare;
+// only there does the text still say to sleep it off, and it promises no place
+// (the panel's third lens).
+func memWaitAdvice(kinds []string, w *memWalker, monitor, noPlace bool) string {
 	const holds = "(it holds your place, so smaller starts cannot starve you)"
 	if w.codex == 0 {
 		// Monitor has no run_in_background field and needs none: it runs in
@@ -963,12 +1004,113 @@ func memWaitAdvice(kinds []string, w *memWalker, monitor bool) string {
 	}
 	// "By itself", not "the same command": that one may carry the `&` or the
 	// waiting admit this forbids (Codex code pass).
-	steps := fmt.Sprintf("(1) `buddy mem admit codex --wait 900` and nothing after it, %s %s; (2) once that exits 0, the pass by itself, one to a call, no `&` and no admit in front, %s, as the first call of the turn its notice opens. Refused again at (2)? Make (1) `buddy mem admit codex --wait 900 && sleep 90`, so that the admit's own booking is gone.",
-		step1, holds, step2)
+	hold, judged := " --hold", ": it is judged at the place (1) kept, for 90 s. Refused again at (2), in that form? The same two steps again."
+	if noPlace {
+		hold, judged = "", ". Refused again at (2)? Make (1) `buddy mem admit codex --wait 900 && sleep 90`, so that the admit's own booking is gone (no place in line can be kept for this session)."
+	}
+	steps := fmt.Sprintf("(1) `buddy mem admit codex --wait 900%s` and nothing after it, %s %s; (2) once that exits 0, the pass by itself, one to a call, no admit in front and no `&`, loop, function, `xargs` or `<(...)` in it, %s, as the first call of the turn its notice opens%s",
+		hold, step1, holds, step2, judged)
 	if w.leaves > w.codex {
 		return "This call mixes a Codex pass, never run in the background, with other heavy work: split it. The pass waits in two steps: " + steps + " The rest goes in a call of its own; refused too, it is told its own wait."
 	}
 	return "A Codex pass is never run in the background, so wait in two steps: " + steps
+}
+
+// keptPlaces is where a Codex pass may be judged, or none: a newcomer
+// (#203, D-285).
+//
+// THE FAILURE. A refused review waits in `buddy mem admit codex` and is then
+// judged afresh, and a newcomer counts every waiter in line where the admit
+// had counted only those ahead of it. So waiters BEHIND the admit refused the
+// review it had just been admitted for: 5 times here, within 46 s of the
+// admit's notice, 1.6 to 8.7 GB short with 14.6 to 19.9 GB really free, and
+// where `mem status` was printed beside it 6 to 9 GB of that stood behind. The
+// admit's own 0.5 GB, which the `&& sleep 90` recipe waited out, explained
+// none; the sleep only gave the line 90 s to drain.
+//
+// WHAT IT GIVES. The judge a waiter has: `--hold`'s own row and the pending
+// rows at or behind its place are not counted; every admitted row, the pending
+// rows ahead, the real free reading, pressure and swap are. So a machine that
+// filled up in between still refuses, and the place stands until its 90 s end.
+//
+// WHO MAY TAKE IT. One pass: the same session (its subagents run under its
+// id, as their admits do), in the same harness process (a --resume keeps the
+// id and is another process), sending one Codex pass in the foreground and
+// nothing else heavy, in a command with nothing that could run it twice or
+// beside something (memWalker.tangled). spendPlace removes it in the write
+// that books the pass.
+//
+// REJECTED (Codex design pass): a place under every bare `admit codex`, with
+// "the admit's shell has exited" for proof that it was not already used:
+// `admit codex && { pass & }` exits with the pass running, and a second pass
+// then ran on one booking. So it is asked for by a flag, and an admit with the
+// flag shares a call with nothing heavy (memWalker.hold). And a kept row counted in
+// full for its 90 s: it refused older waiters that today's fade lets in, to
+// save at most 0.25 GB at the slowest measured take-up.
+func (b *memBook) keptPlaces(h hookInput, env Env, call memHookCall, cost memCost, w *memWalker, now time.Time) (places []memRow) {
+	if w.codex != 1 || w.leaves != 1 || w.tangled || len(cost.fgKinds) != 1 || call.background {
+		return nil
+	}
+	at := func(r memRow) memRow { return memRow{Owner: r.Owner, Call: r.Call, Seq: r.Place, Place: r.Place} }
+	me, found := store.ProcRef{}, false
+	for _, r := range b.Rows {
+		if r.Owner == call.owner && r.Call == call.call && r.Place > 0 && r.Harness == nil && !r.Detached && !call.anon {
+			return []memRow{at(r)} // the same call judged again
+		}
+		if r.Harness == nil || r.Owner != h.SessionID || unixSec(now) < r.T {
+			continue
+		}
+		if !found {
+			if me, found = keepingProc(hookAnchor(h, env)); !found {
+				return nil
+			}
+		}
+		if *r.Harness == me {
+			places = append(places, at(r))
+		}
+	}
+	return places
+}
+
+// keepingProc is the harness process a place is kept for: none without its
+// birth time, which is what tells it from a reused pid.
+func keepingProc(a harnessProc, ok bool) (store.ProcRef, bool) {
+	return a.Ref, ok && a.Ref.Born != 0
+}
+
+// spendPlace: the pass is booked, so the row whose place it took goes, and the
+// pass's own row carries the place for a second judge of the same call.
+func (b *memBook) spendPlace(place memRow, call memHookCall) {
+	kept := b.Rows[:0]
+	for _, r := range b.Rows {
+		if r.Owner == call.owner && r.Call == call.call {
+			r.Place = place.Place
+		} else if r.Harness != nil && r.Place == place.Place {
+			// Not by Call: that is the admit's pid, which a later admit of
+			// this session, still waiting, could have been given again.
+			continue
+		}
+		kept = append(kept, r)
+	}
+	b.Rows = kept
+}
+
+// memKeep is the harness process an `admit codex --hold` keeps its place for,
+// or why it can keep none (Linux and Codex have no harness process buddy can
+// name, D-025). None is no refusal: the admit is then a plain one.
+func memKeep(env Env) (*store.ProcRef, string) {
+	id, source, err := nativeSession(env)
+	if err != nil {
+		return nil, "the harness session ids in the environment disagree"
+	}
+	if id == "" || source != EnvClaudeSession {
+		return nil, "this is not a Claude Code session's shell"
+	}
+	me, ok := keepingProc(env.anchor())
+	if !ok {
+		return nil, "the Claude Code process above it cannot be read here"
+	}
+	return &me, ""
 }
 
 // bookCall adds one call's rows: its foreground part (released when the call
@@ -1286,6 +1428,8 @@ func memStatus(env Env) error {
 		switch {
 		case r.Pending:
 			state = "PENDING"
+		case r.Harness != nil:
+			state = "KEPT"
 		case r.Detached:
 			state = "fading"
 		}
@@ -1299,6 +1443,9 @@ func memStatus(env Env) error {
 // memAdmit books one heavy start for a script or a refused session: judged
 // now, and with --wait, holding a PENDING place re-judged every 15 s. It is a
 // typed verb, so the gate never judges it; what it books fades.
+//
+// --hold keeps its place in line for the session's next Codex pass (keptPlaces,
+// D-285).
 func memAdmit(args []string, env Env) error {
 	var kinds []string
 	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -1310,6 +1457,7 @@ func memAdmit(args []string, env Env) error {
 	}
 	fset := flag.NewFlagSet("mem admit", flag.ContinueOnError)
 	wait := fset.Int("wait", 0, "seconds to hold a place in line")
+	hold := fset.Bool("hold", false, "keep the place for this session's next Codex pass")
 	if help, err := parseFlags(fset, args, usageMem, env); help || err != nil {
 		return err
 	}
@@ -1321,6 +1469,9 @@ func memAdmit(args []string, env Env) error {
 	}
 	if *wait < 0 || *wait > memMaxWait {
 		return usageRefusal(fmt.Sprintf("mem admit: --wait is 0 to %d seconds", memMaxWait), usageMem)
+	}
+	if *hold && (len(kinds) != 1 || kinds[0] != "codex") {
+		return usageRefusal("mem admit: --hold keeps a place for one Codex pass, so it goes with the one kind codex", usageMem)
 	}
 	slot := memSlotOf(env)
 	if !slot.on {
@@ -1336,6 +1487,16 @@ func memAdmit(args []string, env Env) error {
 	owner, _, _ := nativeSession(env)
 	if owner == "" {
 		owner = fmt.Sprintf("pid%d", os.Getppid())
+	}
+	var keep *store.ProcRef
+	keeps := ""
+	if *hold {
+		var why string
+		if keep, why = memKeep(env); keep != nil {
+			keeps = "; its place is kept 90 s for this session's next Codex pass: send that now, by itself, in the foreground"
+		} else {
+			keeps = "; no place is kept (" + why + "): should the pass be refused, admit it again with `&& sleep 90` behind"
+		}
 	}
 	pid := os.Getpid()
 	call := fmt.Sprintf("admit-%d", pid)
@@ -1365,9 +1526,12 @@ func memAdmit(args []string, env Env) error {
 		}
 	}()
 	for attempt := 0; ; attempt++ {
-		res, msg, err := admitOnce(env, slot.dir, owner, call, kinds, pid, deadline, *wait > 0)
+		res, msg, err := admitOnce(env, slot.dir, owner, call, kinds, pid, deadline, *wait > 0, keep)
 		if err != nil {
 			return err
+		}
+		if res == memAdmitted {
+			msg += keeps
 		}
 		fmt.Fprintln(env.Stderr, "buddy mem admit: "+msg)
 		switch res {
@@ -1419,8 +1583,9 @@ const (
 )
 
 // admitOnce judges one admit under the lock. Admitted, the pending place (if
-// any) becomes a fading booking; refused with a wait, the place is kept.
-func admitOnce(env Env, dir string, owner, call string, kinds []string, pid int, deadline time.Time, hold bool) (memAdmitResult, string, error) {
+// any) becomes a fading booking; refused with a wait, the place is kept. keep
+// is the process an admitted `--hold` keeps its place for (memKeep), or nil.
+func admitOnce(env Env, dir string, owner, call string, kinds []string, pid int, deadline time.Time, hold bool, keep *store.ProcRef) (memAdmitResult, string, error) {
 	lk, err := memLock(dir, memLockWait)
 	if err != nil {
 		return memRefused, "", err
@@ -1486,6 +1651,14 @@ func admitOnce(env Env, dir string, owner, call string, kinds []string, pid int,
 	// waiter counts only those ahead of it.
 	why, left := memVerdict(m, floor, book.booked(me, now, m.freeGB(), floor), need)
 	if len(why) == 0 {
+		var place int64
+		if keep != nil {
+			// Where it waited; admitted on its first try, the end of the line
+			// it was judged against. Read before the filter moves the rows.
+			if place = book.Seq + 1; me != nil {
+				place = me.Seq
+			}
+		}
 		kept := book.Rows[:0]
 		for _, r := range book.Rows {
 			if !(r.Owner == owner && r.Call == call) {
@@ -1495,7 +1668,7 @@ func admitOnce(env Env, dir string, owner, call string, kinds []string, pid int,
 		book.Rows = kept
 		book.Seq++
 		book.Rows = append(book.Rows, memRow{Owner: owner, Call: call, Kind: label, GB: need,
-			T: unixSec(now), Until: unixSec(now.Add(memTTL)), Seq: book.Seq, Detached: true})
+			T: unixSec(now), Until: unixSec(now.Add(memTTL)), Seq: book.Seq, Detached: true, Place: place, Harness: keep})
 		if err := writeMemBook(dir, book); err != nil {
 			return memRefused, "", err
 		}

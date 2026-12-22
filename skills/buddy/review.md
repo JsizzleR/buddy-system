@@ -35,21 +35,26 @@ ceiling on review rounds. Run what it owes:
   steps its text names. Never one backgrounded call, the admit with the review
   behind it: that form is for every other kind. Split a call that mixes the
   review with other heavy work.
-  1. `buddy mem admit codex --wait 900`, alone, under run_in_background. Its
-     notice opens a turn. Exit 0: admitted. Exit 3: not admitted, nothing
+  1. `buddy mem admit codex --wait 900 --hold`, alone, under run_in_background.
+     Its notice opens a turn. Exit 0: admitted. Exit 3: not admitted, nothing
      booked: send it once more, and a second exit 3 is for your orchestrator or
      the operator, with its output (some machines can never admit it). Exit 1:
      the slot could not judge it, or you mistyped it; its output says which.
   2. On exit 0, that turn's first call is the review, bare, in the foreground
      with its long timeout.
 
-  The admit is no pass: the gate judges the review afresh, on top of the
-  admit's own booking (it fades to nothing over 90 s) and of others waiting in
-  line. Refused again? Waiting the same way can repeat that for ever. Make
-  step 1 `buddy mem admit codex --wait 900 && sleep 90`, also in the
-  background, so that booking is gone when the review is judged. Do not squeeze
-  a short `--wait` and the review into one foreground call: each call that
-  gives up loses its place in line.
+  `--hold` keeps the place the admit waited in, for 90 s: the review is judged
+  there, so nobody still waiting behind it counts against it, and it takes the
+  admit's booking over. One place is one pass, of this session, in a call that
+  starts nothing else heavy and has no `&`, function, loop, `<(...)` or `xargs`
+  (build the prompt file in a call before). The machine can still have
+  filled up in between: refused again in that form, send the same two steps
+  again, with no sleep. Only where the admit's output says `no place is kept`
+  (Linux, a Codex session), make step 1
+  `buddy mem admit codex --wait 900 && sleep 90`, so that the admit's own
+  booking is gone when the review is judged. Do not squeeze a short `--wait`
+  and the review into one foreground call: each call that gives up loses its
+  place in line.
 - **Stop at the round ceiling.** Fold what the last round raised that you can
   fold narrowly; answer the rest in the commit message and record it open.
   Folding findings makes new defects: on one repo's gate work, every fold

@@ -17868,6 +17868,8 @@ So Claude Code drops a repeat of hook text already sent in the same run of code,
 - *The pass is found by a count in the walk, not in the cost.* Two parts that run in turn cost the larger one's, so `go test ./... && sh scripts/codex-review.sh p o` costs "goall" and names no codex: a text chosen from the cost would have gone on backgrounding it. The count chooses words and nothing else. A pass in a function that is defined and never called counts too, as the slot has always booked one.
 - *Three more places taught the one call:* the refusal of an admit that does not cover its tail (it waits up to 900 s in front of the pass, longer than a foreground call may last, so it now says to leave the pass out), `buddy mem --help` and `buddy --help`. Left alone: the refusals that teach no wait (a call the machine can never hold, a changed total, a slot that cannot judge), and the core skill's and CLAUDE.md's lines, which except the review already.
 
+*Amended by D-285:* the admit takes `--hold` and the review is judged at the place it kept; `&& sleep 90` only where none can be kept.
+
 ## D-239 — The memory slot fits the machine it runs on: under a config of version 2 (a fresh `buddy mem init`, or the operator's `--floor-gb <n>|auto`) the floor is RAM/6 held to [1, 8] GB, derived at every judge, and no single start books more than RAM/3 (never under 1 GB); a start the machine could never hold is refused at once, not queued; a version-1 config stays D-238's exactly; no scaling with `-p` or the core count, no CPU dimension (amends D-238)
 
 2026-11-20 (UTC) · lanes mem-adaptive, mem-adaptive-2, -3, -4, -5 and -6 (Fable 5.2 at xhigh, the operator's pick for these questions; run r1120a, class code, tier full) under orc-12, then orc-13. The operator, in orc-12's pane at about 04:58Z, after D-238 shipped OFF with a fixed 4 GB floor tuned to one 24 GB laptop: "understood, good to leave it off by default, but cant we make it more adapatable/automatically flexible across machines? e.g., % of mem, nproc - x, etc."; at about 05:00Z: "open lanes and use fable as needed for those questions". The design's five open choices went up in one message (#1965); the operator answered in orc-12's pane at 18:13Z, relayed by orc-13: "all recommended, yes, yes, discuss the pro/con first" (every choice as recommended below; "discuss" is moving THIS machine to the fitted config, which stays the operator's own `buddy mem init` and is not done here).
@@ -19663,6 +19665,48 @@ D-058 found the lane's exec path named by its version, so only argv[0] said clau
 - skill: none
 - USAGE: the roster's percentage, under `buddy sessions`
 - amends: D-015 ("The denominator is declared by the operator … or no percentage prints") and D-018 (the same denominator); D-058's "its executable's base name was the version" no longer holds from 2.1.354 at the latest
+
+## D-285 — A Codex pass is judged at the place its session's admit waited in: `buddy mem admit codex --wait 900 --hold` keeps that place for 90 s, and the session's next foreground pass takes it, so waiters still behind the admit no longer count against the review it was just admitted for; no `sleep 90` (#203, amends D-238)
+
+2026-12-22 (UTC) · lane mem-codex (Opus 5.6 at high, run r1221a, class code, tier full) under buddy-system/s-30ded36f, on the operator's words in its pane: "no lets not close 203 actually" and "just do it" (about 01:16Z), and of a fix that saves a couple of minutes now and then, "saving a few minutes now and then is important, cmon now" (about 01:18Z).
+
+**The gap.** A Codex review is foreground only (D-157), so a refused one waits in two steps, the admit alone in the background and then the review (D-238's notes). The gate judged that review as a newcomer, which counts every waiter in line. The admit, a waiter, had counted only those ahead of it. So waiters that queued BEHIND the admit refused the review it had just been admitted for.
+
+**Measured** (this machine's transcripts; figures from the gate's and the admit's own output). Five reviews were refused 2 to 46 s after their admit's notice, 1.6 to 8.7 GB short, with 14.6 to 19.9 GB really free and 13.6 to 18.8 GB booked. For three of them the line can be read, from `mem status` output 5 and 19 s later or the admits' start times: 9.0, 6.0 and 6.0 GB of waiters stood behind the admit, and without those and the admit's own row each review fits. The other two left no such output, and what stood in line then is not known. A sixth met this lane at its own code pass: admitted with 6.0 GB left, refused about 7 s later at 3.4 GB, a 3 GB `check` start having come in behind it; the `sleep 90` form then took the pass through. The admit's own booking, at most 0.5 GB, explains none, so `&& sleep 90` bought only time for the line to drain, 90 s on every use. From notice to review: 2 to 46 s in 14 of 15 cases, 771 s in one.
+
+**What.**
+- `--hold`, with the one kind `codex`: the admitted row records `place` (the seq it waited at; its own, when admitted on the first try) and `harness` (the Claude Code process above it, pid and birth time). It books and fades exactly as before.
+- `keptPlaces`, in the gate under the lock: a call that starts exactly one Codex pass, in the foreground, in a command with no `&`, function, loop, process substitution or `xargs`-like command, is judged at each place its session kept in the same process within 90 s, as a waiter there is, and takes the first that admits it: that row and the pending rows behind it are not counted; every admitted row, the pending rows ahead, the real reading, pressure and swap are. The write that books the pass removes the kept row. A refusal writes nothing, so the place stands until its 90 s end.
+- The pass's row keeps `place`, so the same call (by its `tool_use_id`) judged again keeps it. The gate reads its clock again under the lock.
+- A call that runs an admit with `--hold` beside anything heavy is refused: "send that admit alone". A pass chained behind it was booked when the hook judged it, up to 900 s before it started, so it ran on the kept row and a second pass then took that row (the panel). A codex admit with a flag the walk cannot read (`$H`) counts as one; the value of `--wait` does not.
+- Two gaps in the walk are closed for every kind, each of which hid a start beside an admit: a `case` pattern's `$(...)` (Codex code pass) and one in an admit's own arguments (`--wait "$(...)"`, Codex re-verify) are now booked.
+- Where no place can be kept (Linux and Codex sessions: no harness process buddy can name, D-025), the admit books as before, says so and names `&& sleep 90`, and so does the refusal, which promises no place there. Everywhere else that step is gone.
+- `bookings.json` stays version 1: an older binary ignores both fields and drops them on its next write, and the pass is then a newcomer, as before.
+
+**Rejected.** The recipe alone (`&& sleep 90`, 0 of 6 refused): it costs 90 s each time and keeps no place. A place under every bare admit, with "the admit's shell has exited" as proof it was unused: `admit codex && { pass & }` exits with the pass running, and two passes run on one booking (Codex design pass). Counting a kept row in full for its 90 s: it refuses older waiters that the fade lets in, to save at most 0.25 GB at 46 s (Codex design pass).
+
+**Recorded open.**
+- The fade leaves a kept place short by what has faded: a start admitted in between into exactly that room refuses the pass (at most 0.25 GB at 46 s). Two steps again.
+- The gate judges with the floor it read before the lock, so an operator's raise in that instant is missed by one call, any kind (as before; Codex design pass).
+- Two identical calls with no `tool_use_id` share one row (as before; Codex design pass).
+- What a script file runs is not read (D-238), so such a call can start more than the one pass it is judged as, place or none.
+- A place is spent when the gate allows the pass, not when it runs: denied by another hook or at the permission prompt, the retry is a newcomer beside the denied call's fading row. No payload says a call was denied. Two steps again.
+- A second judge of one `tool_use_id` does not compare the process again (Codex code pass); no harness was seen to replay an id in another.
+- An overridden pass (`BUDDY_MEM_OK`) leaves the kept row to fade. An older binary's write in between drops the place, and the refusal does not know it.
+- Spellings the walk misreads (Codex re-verify, round 2). A `--hold` that arrives through `"--wait=$@"` or `bash -c 'exec "$@"' _ buddy mem admit codex --hold` is not seen, so a pass chained behind it can share its booking with a second one. Two process substitutions inside two `$(...)` of one word are booked as the larger. `env echo "$HOME/bin/buddy" mem admit codex --hold; go test ./x` prints an admit and is refused as one.
+- `codex -m x exec p` books nothing: only `exec` as the first word is read (as before; the panel).
+- The first wait, for the admit itself, is as long as it was.
+
+**Checks.** The slot's tests (`TestMem*`), each guard's refusal a row that differs in one thing from an admitted control. Mutants in private copies after passing controls: two of the first battery survived (which place is tried first; a lone Go run taking a place) and got a rule and a row; the 53 of the later batteries were all killed.
+
+**Review (full).** Codex@xhigh design: 10 raised, 8 fixed, 2 answered (open, above). Panel, three lenses on Opus: 19 raised, 14 fixed, 5 answered. It found a pass refused at its older kept place that the newer one admits, two passes on one booking through a chained or hidden `--hold`, and a refusal that promised a place on Linux and Codex, where none can be kept. Codex@xhigh code: 10 raised, 9 fixed, 1 answered. Codex@xhigh re-verify, round 1: 6 raised, 6 fixed. Cross-check: Opus 5.6 in a fresh context, in place of the tier's Fable, whose usage limit refused the call (the operator, 02:39Z: "yes use opus 5.6 for #203"): 8 raised, 8 fixed (a quoted `"--wait=$W"` refused, `--hold` behind `"$HOME/bin/buddy"` unseen, a refusal that did not name `xargs`, an untested guard, clauses that decided nothing). Codex@xhigh re-verify, round 2, the ceiling: 4 raised, 4 answered (open, above): each needs contrived shell, and a fold after the last round would have gone in unverified.
+
+### Where it lives
+- code: `internal/cli/memslot.go` (`keptPlaces`, `spendPlace`, `memKeep`, `admitOnce`, `memWaitAdvice`), `internal/cli/memclassify.go` (`memTangled`, `codexMayHold`, `memWalker.hold`)
+- tests: `internal/cli/memslot_test.go` (`TestMemKept*`, `TestMemAdmitHold`, `TestMemHoldIsACallOfItsOwn`, `TestMemRefusalWhereNoPlaceCanBeKept`), `internal/cli/memkinds_test.go`
+- docs: USAGE "The memory slot", `skills/buddy/review.md`
+- index: CLAUDE.md "Memory slot" line
+- amends: D-238 (its 2026-12-15 and 2026-12-16 notes: the second step of a review's wait; the walk's count of passes chose words only and now also decides who may take a place)
 
 ## D-286 — Extending an almost-done lane, or itself, is the coordinator's default at every read of its lanes, and `buddy extend` tells the lane in the same call (issue #222; amends D-270, D-274)
 

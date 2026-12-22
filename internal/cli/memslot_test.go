@@ -1845,3 +1845,460 @@ func TestMemCappedSumsAreExact(t *testing.T) {
 		t.Fatalf("the gate allows the admit that names exactly its tail's kinds: %s", reason)
 	}
 }
+
+// memKeptFixture is a Claude session "lane" in harness process 40 on 7.04 GB
+// free (floor 4), after `buddy mem admit <args>`: with a 3 GB waiter in line
+// behind, a 0.5 GB newcomer does not fit and one judged ahead of it does.
+func memKeptFixture(t *testing.T, args ...string) (*fixture, *memReading) {
+	t.Helper()
+	f, m := memSlotFixture(t, 30)
+	m.Level = 22
+	f.env[EnvClaudeSession] = "lane"
+	f.proc = store.ProcRef{PID: 40, Born: 7}
+	if _, errw, code := f.run(t, f.repo, "", append([]string{"mem", "admit"}, args...)...); code != 0 {
+		t.Fatalf("mem admit %v: exit %d: %s", args, code, errw)
+	}
+	return f, m
+}
+
+// memAddRow puts a peer's row in the book, at the end of the line.
+func memAddRow(t *testing.T, f *fixture, call string, gbs float64, pending bool) {
+	t.Helper()
+	book, err := readMemBook(memDir(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	book.Seq++
+	book.Rows = append(book.Rows, memRow{Owner: "peer", Call: call, Kind: "gotest", GB: gbs, Pending: pending,
+		T: unixSec(f.clock), Until: unixSec(f.clock) + 900, Seq: book.Seq})
+	if err := writeMemBook(memDir(f), book); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func memKept(t *testing.T, f *fixture) int {
+	t.Helper()
+	n := 0
+	for _, r := range memRows(t, f) {
+		if r.Harness != nil {
+			n++
+		}
+	}
+	return n
+}
+
+const memReview = "sh scripts/codex-review.sh p.md o.md"
+
+// A Codex pass takes the place its session's `admit codex --hold` waited for
+// (#203, D-285). Each refusal below differs in ONE thing from the first row,
+// which is admitted: that is the control that the place was there to take.
+func TestMemKeptPlace(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		admit    string // default: codex --hold
+		cmd      string // default: memReview
+		sess     string // default: lane
+		input    map[string]any
+		hook     func(m map[string]any)
+		setup    func(t *testing.T, f *fixture, m *memReading)
+		admitted bool
+	}{
+		{name: "the next pass", admitted: true},
+		{name: "as lanes send it", cmd: "S=/tmp/x; cd /tmp && CODEX_DIFF=a..b FG_OK='foreground' " + memReview + " > $S/log 2>&1; echo rc=$?; head -c 100 $S/o", admitted: true},
+		{name: "in a case arm", cmd: "case $x in a) " + memReview + ";; *) echo no;; esac", admitted: true},
+		{name: "a wrapper's name as an operand", cmd: "codex exec repeat", admitted: true},
+		{name: "from a subagent", hook: func(m map[string]any) { m["agent_id"] = "a1" }, admitted: true},
+		{name: "89 s later", setup: func(_ *testing.T, f *fixture, _ *memReading) { f.clock = f.clock.Add(89 * time.Second) }, admitted: true},
+
+		{name: "no --hold", admit: "codex"},
+		{name: "90 s later", setup: func(_ *testing.T, f *fixture, _ *memReading) { f.clock = f.clock.Add(memTTL) }},
+		{name: "a clock set back", setup: func(_ *testing.T, f *fixture, _ *memReading) { f.clock = f.clock.Add(-time.Minute) }},
+		{name: "another session", sess: "other"},
+		{name: "the session resumed in another process", setup: func(_ *testing.T, f *fixture, _ *memReading) { f.proc.PID = 41 }},
+		{name: "a reused pid", setup: func(_ *testing.T, f *fixture, _ *memReading) { f.proc.Born = 8 }},
+		{name: "another kind", cmd: "go test ./x"},
+		{name: "another kind, detached", cmd: "herdr agent start a"},
+		{name: "through xargs", cmd: "printf 'a\\0b' | xargs -0P4 -n1 codex exec"},
+		{name: "through a quoted xargs", cmd: "printf 'a\\0b' | 'xargs' -0P2 -n1 codex exec"},
+		{name: "a substitution run twice", cmd: `echo {a,b}"$(codex exec p)"`},
+		{name: "beside GNU parallel", cmd: "printf '%s\\n' 'go test ./...' | parallel | codex exec p"},
+		{name: "repeated by zsh", cmd: "repeat 3 " + memReview},
+		{name: "in its own session", cmd: "setsid -f codex exec p"},
+		{name: "backgrounded by sudo", cmd: "/usr/bin/sudo -b codex exec p"},
+		{name: "another kind beside it", cmd: memReview + "; go test ./x"},
+		{name: "two passes in turn", cmd: memReview + "; " + memReview},
+		{name: "two passes at once", cmd: memReview + " & " + memReview + " & wait"},
+		{name: "backgrounded by the tool", input: map[string]any{"run_in_background": true}},
+		{name: "through a Monitor", hook: func(m map[string]any) { m["tool_name"] = "Monitor" }},
+		{name: "detached", cmd: memReview + " &"},
+		{name: "backgrounded and waited for", cmd: memReview + " & wait"},
+		{name: "a function run twice", cmd: "r() { " + memReview + "; }; r; r"},
+		{name: "a function in an inner shell", cmd: "sh -c 'r() { " + memReview + "; }; r'"},
+		{name: "a loop", cmd: "for i in 1 2; do " + memReview + "; done"},
+		{name: "a while loop", cmd: "until " + memReview + "; do :; done"},
+		{name: "a coprocess", cmd: "coproc " + memReview},
+		{name: "in a process substitution", cmd: "echo <(" + memReview + ")"},
+		{name: "a Go run in a case pattern", cmd: `case x in "$(go test ./...)") :;; esac; ` + memReview},
+
+		// The place gives a waiter's judge, never more: what stands ahead of
+		// it, what was admitted since and the real reading all still count.
+		{name: "a start admitted since", setup: func(t *testing.T, f *fixture, _ *memReading) { memAddRow(t, f, "b", 3, false) }},
+		{name: "the machine filled up", setup: func(_ *testing.T, _ *fixture, m *memReading) { m.Level = 14 }},
+		{name: "pressure", setup: func(_ *testing.T, _ *fixture, m *memReading) { m.Pressure = 2 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			boundedParallel(t)
+			f, m := memKeptFixture(t, strings.Fields(firstNonEmpty(tc.admit, "codex --hold"))...)
+			memAddRow(t, f, "w", 3, true)
+			if tc.setup != nil {
+				tc.setup(t, f, m)
+			}
+			var hook map[string]any
+			json.Unmarshal([]byte(bashHook(firstNonEmpty(tc.sess, "lane"), f.repo, firstNonEmpty(tc.cmd, memReview), "r", tc.input)), &hook)
+			if tc.hook != nil {
+				tc.hook(hook)
+			}
+			if tc.sess != "" {
+				f.env[EnvClaudeSession] = tc.sess
+			}
+			before := memKept(t, f)
+			in, _ := json.Marshal(hook)
+			reason, denied := gateVerdict(t, f, f.repo, string(in))
+			if denied == tc.admitted {
+				t.Fatalf("admitted %v, want %v: %s", !denied, tc.admitted, reason)
+			}
+			if !denied && memKept(t, f) != 0 {
+				t.Errorf("a taken place is still there: %+v", memRows(t, f))
+			}
+			if denied && memKept(t, f) != before {
+				t.Errorf("a refusal changed the kept place: %+v", memRows(t, f))
+			}
+		})
+	}
+}
+
+// Spent once: the pass's booking replaces the kept one, a second pass is a
+// newcomer, and the SAME call judged again keeps the place it took.
+func TestMemKeptPlaceIsSpentOnce(t *testing.T) {
+	boundedParallel(t)
+	f, _ := memKeptFixture(t, "codex", "--hold")
+	memAddRow(t, f, "w", 3, true)
+	pass := func(id string) bool {
+		t.Helper()
+		_, denied := gateVerdict(t, f, f.repo, bashHook("lane", f.repo, memReview, id, nil))
+		return !denied
+	}
+	if !pass("r1") || !pass("r1") {
+		t.Fatal("the pass, or the same call judged again, was refused")
+	}
+	if rows := memRows(t, f); len(rows) != 2 || rows[1].Call != "r1" || rows[1].Detached {
+		t.Fatalf("want the waiter and one foreground row for r1: %+v", rows)
+	}
+	// Moved to the background, the pass still runs: its row lends no place.
+	f.run(t, f.repo, movedHook(t, f, "r1"), "beat")
+	if rows := memRows(t, f); len(rows) != 2 || !rows[1].Detached {
+		t.Fatalf("want r1's row detached: %+v", rows)
+	}
+	if pass("r1") {
+		t.Fatal("a running pass's row lent its place to a second run under its key")
+	}
+	if pass("r2") {
+		t.Fatal("a second pass ran on a place already taken")
+	}
+	// The newer of two places admits what the older, which counts the newer
+	// one's booking, does not: 4.8 GB free, booked 55 s apart.
+	f, m := memKeptFixture(t, "codex", "--hold")
+	book, err := readMemBook(memDir(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := book.Rows[0]
+	f.clock = f.clock.Add(55 * time.Second)
+	book.Seq++
+	newer.Call, newer.Seq, newer.Place, newer.T, newer.Until = "admit-2", book.Seq, book.Seq, unixSec(f.clock), unixSec(f.clock)+90
+	book.Rows = append(book.Rows, newer)
+	if err := writeMemBook(memDir(f), book); err != nil {
+		t.Fatal(err)
+	}
+	m.Level = 15
+	if !pass("r1") {
+		t.Fatal("refused at the older place, admitted at the newer: refused")
+	}
+	if rows := memRows(t, f); len(rows) != 2 || rows[0].Harness == nil || rows[0].Seq == newer.Seq {
+		t.Fatalf("the place that admitted is the one spent: %+v", rows)
+	}
+	// A waiting admit under the pid of the one that kept the place stays.
+	f, _ = memKeptFixture(t, "codex", "--hold")
+	memAddRow(t, f, "w", 3, true)
+	if book, err = readMemBook(memDir(f)); err != nil {
+		t.Fatal(err)
+	}
+	book.Rows[1].Owner, book.Rows[1].Call = book.Rows[0].Owner, book.Rows[0].Call
+	if err := writeMemBook(memDir(f), book); err != nil {
+		t.Fatal(err)
+	}
+	if !pass("r1") || len(memRows(t, f)) != 2 || !memRows(t, f)[0].Pending {
+		t.Fatalf("the pass took a waiter's row with its place: %+v", memRows(t, f))
+	}
+	// A newcomer's row holds no place: the same call judged again after a
+	// waiter came is still behind it.
+	f, _ = memKeptFixture(t, "codex")
+	if !pass("n1") {
+		t.Fatal("the control: with nobody waiting the pass runs")
+	}
+	memAddRow(t, f, "w", 3, true)
+	if pass("n1") {
+		t.Fatal("a newcomer judged again went past the line")
+	}
+	// Two admits keep two places, for two passes and no third.
+	f, _ = memKeptFixture(t, "codex", "--hold")
+	if book, err = readMemBook(memDir(f)); err != nil {
+		t.Fatal(err)
+	}
+	second := book.Rows[0] // the test's admits share a pid, so a call name
+	book.Seq++
+	second.Call, second.Seq, second.Place = "admit-2", book.Seq, book.Seq
+	book.Rows = append(book.Rows, second)
+	if err := writeMemBook(memDir(f), book); err != nil {
+		t.Fatal(err)
+	}
+	memAddRow(t, f, "w", 3, true)
+	if !pass("r1") || memKept(t, f) != 1 || !pass("r2") || memKept(t, f) != 0 || pass("r3") {
+		t.Fatalf("two places are two passes: %+v", memRows(t, f))
+	}
+}
+
+// The place is where the admit WAITED, not where its booking landed: a waiter
+// that queued behind it while it waited does not count, one ahead does.
+func TestMemKeptPlaceIsWhereTheAdmitWaited(t *testing.T) {
+	boundedParallel(t)
+	for _, ahead := range []bool{false, true} {
+		f, m := memSlotFixture(t, 30)
+		f.env[EnvClaudeSession] = "lane"
+		f.proc = store.ProcRef{PID: 40, Born: 7}
+		f.alive[os.Getpid()] = 0 // the waiting admit, or its place is pruned as a dead waiter's
+		m.Level = 13             // 4.16 GB: a 3 GB waiter is infeasible, a pass is refused
+		if ahead {
+			memAddRow(t, f, "w", 3, true)
+		}
+		slept := false
+		f.sleep = func(d time.Duration) {
+			f.clock = f.clock.Add(d)
+			if !slept && !ahead { // two, so that the end of the line is not the place
+				memAddRow(t, f, "w1", 3, true)
+				memAddRow(t, f, "w2", 3, true)
+			}
+			slept = true
+			m.Level = 16 // 5.12 GB: a pass fits, the 3 GB waiter is still infeasible
+		}
+		if _, errw, code := f.run(t, f.repo, "", "mem", "admit", "codex", "--wait", "900", "--hold"); code != 0 || !slept {
+			t.Fatalf("the admit waits, then is admitted: exit %d, slept %v: %s", code, slept, errw)
+		}
+		m.Level = 22 // both: 7.04 GB, where a 3 GB waiter is feasible
+		_, denied := gateVerdict(t, f, f.repo, bashHook("lane", f.repo, memReview, "r", nil))
+		if denied != ahead {
+			t.Errorf("a waiter ahead %v: the review refused %v", ahead, denied)
+		}
+	}
+}
+
+// The 90 s are judged by the clock under the lock, not the one before it.
+func TestMemKeptPlaceExpiresWhileTheGateWaits(t *testing.T) {
+	boundedParallel(t)
+	f, m := memKeptFixture(t, "codex", "--hold")
+	memAddRow(t, f, "w", 3, true)
+	f.clock = f.clock.Add(89 * time.Second)
+	reads := 0
+	f.mem = func() (memReading, error) {
+		if reads++; reads == 2 { // the verdict's own, taken under the lock
+			f.clock = f.clock.Add(2 * time.Second)
+		}
+		return *m, nil
+	}
+	if _, denied := gateVerdict(t, f, f.repo, bashHook("lane", f.repo, memReview, "r", nil)); !denied || reads != 2 {
+		t.Fatalf("refused %v after %d readings: a place was taken 91 s after it was kept", denied, reads)
+	}
+}
+
+// What the admit says, and where no place can be kept: a plain admit, said so.
+func TestMemAdmitHold(t *testing.T) {
+	boundedParallel(t)
+	for _, tc := range []struct {
+		name string
+		set  func(f *fixture)
+		kept bool
+		says string
+	}{
+		{"a Claude session", func(f *fixture) {}, true, "; its place is kept 90 s for this session's next Codex pass"},
+		{"no session", func(f *fixture) { delete(f.env, EnvClaudeSession) }, false, "; no place is kept (this is not a Claude Code session's shell)"},
+		{"a Codex session", func(f *fixture) { delete(f.env, EnvClaudeSession); f.env[EnvCodexThread] = "lane" }, false, "; no place is kept (this is not"},
+		{"no harness process", func(f *fixture) { f.proc = store.ProcRef{} }, false, "; no place is kept (the Claude Code process above it cannot be read here)"},
+		{"two harnesses' ids", func(f *fixture) { f.env[EnvCodexThread] = "x" }, false, "; no place is kept (the harness session ids in the environment disagree)"},
+		{"no birth time", func(f *fixture) { f.proc.Born = 0 }, false, "; no place is kept (the Claude Code process"},
+	} {
+		f, _ := memSlotFixture(t, 30)
+		f.env[EnvClaudeSession] = "lane"
+		f.proc = store.ProcRef{PID: 40, Born: 7}
+		tc.set(f)
+		_, errw, code := f.run(t, f.repo, "", "mem", "admit", "codex", "--hold")
+		if code != 0 || !strings.Contains(errw, tc.says) || (memKept(t, f) == 1) != tc.kept || len(memRows(t, f)) != 1 {
+			t.Errorf("%s: exit %d, %+v: %s", tc.name, code, memRows(t, f), errw)
+		}
+		if !tc.kept && !strings.Contains(errw, "`&& sleep 90`") {
+			t.Errorf("%s: with no place kept it names the way round: %s", tc.name, errw)
+		}
+		if out, _, _ := f.run(t, f.repo, "", "mem", "status"); strings.Contains(out, "KEPT") != tc.kept {
+			t.Errorf("%s: status: %s", tc.name, out)
+		}
+	}
+	f, _ := memSlotFixture(t, 30)
+	for _, kinds := range [][]string{{"gotest"}, {"codex", "codex"}, {"codex", "lane"}} {
+		if _, errw, code := f.run(t, f.repo, "", append(append([]string{"mem", "admit"}, kinds...), "--hold")...); code != 1 || !strings.Contains(errw, "refused: ") || len(memRows(t, f)) != 0 {
+			t.Errorf("--hold with %v: exit %d: %s", kinds, code, errw)
+		}
+	}
+}
+
+// An admit that keeps a place is a call of its own: beside a pass it is
+// refused, and a codex admit whose flags the walk cannot read covers nothing,
+// or two passes would run on one booking.
+func TestMemHoldIsACallOfItsOwn(t *testing.T) {
+	boundedParallel(t)
+	f, _ := memSlotFixture(t, 30)
+	for _, tc := range []struct {
+		cmd    string
+		denied bool
+		booked int
+	}{
+		{"buddy mem admit codex --wait 900 && " + memReview, false, 0}, // the controls: covered, and alone
+		{"W=9; buddy mem admit gotest --wait $W && go test ./x", false, 0},
+		{"buddy mem admit codex --wait 900 --hold", false, 0},
+		{"buddy mem admit codex --wait 900 --hold; echo rc=$?", false, 0},
+		{"buddy mem admit codex --wait 900 --hold && " + memReview, true, 0},
+		{"buddy mem admit codex -hold --wait 900 && { " + memReview + " & }", true, 0},
+		{"env -u X buddy mem admit codex --hold=true; " + memReview, true, 0},
+		{"sh -c 'buddy mem admit codex --hold'; go test ./x", true, 0},
+		{"H=--hold; buddy mem admit codex --wait 900 \"$H\" && " + memReview, true, 0},
+		{"buddy mem admit codex --{hold,wait=900} && " + memReview, true, 0},
+		{"buddy mem admit codex --hold && case x in \"$(codex exec a)\") :;; esac", true, 0},
+		{"buddy mem admit codex --wait {900,--hold} && " + memReview, true, 0},
+		{"W=9; buddy mem admit codex --wait \"$W\" && " + memReview, false, 0},
+		// Never read as an admit, before --hold or since: the pass books itself.
+		{"W=9; buddy mem admit codex --wait=\"$W\" && " + memReview, false, 1},
+		{"W=9; buddy mem admit codex \"-wait=$W\" && " + memReview, false, 1},
+		{"W=9; buddy mem admit codex -wait \"$W\" && " + memReview, false, 0},
+		{"\"$HOME/bin/buddy\" mem admit codex --wait 900 --hold && " + memReview, true, 0},
+		{"echo buddy mem admit codex --hold; go test ./x", false, 1},
+		// What an admit's own arguments run is priced (6 GB of go test, no pass).
+		{"buddy mem admit codex --wait \"$(go test ./... >&2; echo 9)\" && :", false, 1},
+	} {
+		n := len(memRows(t, f))
+		reason, denied := gateVerdict(t, f, f.repo, bashHook("lane", f.repo, tc.cmd, tc.cmd, nil))
+		if denied != tc.denied || denied && !strings.Contains(reason, "Send that admit alone") {
+			t.Errorf("`%s`: refused %v, want %v: %s", tc.cmd, denied, tc.denied, reason)
+		}
+		if got := len(memRows(t, f)) - n; got != tc.booked {
+			t.Errorf("`%s` booked %d rows, want %d", tc.cmd, got, tc.booked)
+		}
+	}
+}
+
+// With no tool_use_id the call's key is its command, which a second run
+// shares: it does not inherit the first one's place.
+func TestMemKeptPlaceNeedsACallID(t *testing.T) {
+	boundedParallel(t)
+	f, _ := memKeptFixture(t, "codex", "--hold")
+	memAddRow(t, f, "w", 3, true)
+	var ran []bool
+	for range 2 {
+		_, denied := gateVerdict(t, f, f.repo, bashHook("lane", f.repo, memReview, "", nil))
+		ran = append(ran, !denied)
+	}
+	if !ran[0] || ran[1] {
+		t.Fatalf("one place, two runs under one key: ran %v", ran)
+	}
+}
+
+// Where no harness process can be named no place is kept, so the refusal
+// promises none and still says to sleep the admit's booking off: repeating the
+// two steps would refuse the pass for ever (the panel's third lens).
+func TestMemRefusalWhereNoPlaceCanBeKept(t *testing.T) {
+	boundedParallel(t)
+	const (
+		sleeps = "Make (1) `buddy mem admit codex --wait 900 && sleep 90`"
+		place  = "it is judged at the place (1) kept"
+	)
+	for _, tc := range []struct {
+		name string
+		set  func(f *fixture)
+		none bool
+	}{
+		{"a Claude session", func(f *fixture) {}, false},
+		{"no process", func(f *fixture) { f.proc = store.ProcRef{} }, true},
+		{"no birth time", func(f *fixture) { f.proc.Born = 0 }, true},
+		{"two harnesses' ids", func(f *fixture) { f.env[EnvCodexThread] = "x" }, true},
+		{"Codex", func(f *fixture) {
+			delete(f.env, EnvClaudeSession)
+			f.env[EnvCodexThread], f.env[EnvHarness] = "lane", "codex"
+		}, true},
+	} {
+		f, m := memSlotFixture(t, 30)
+		m.Level = 13 // no pass fits
+		f.env[EnvClaudeSession] = "lane"
+		f.proc = store.ProcRef{PID: 40, Born: 7}
+		tc.set(f)
+		reason, denied := gateVerdict(t, f, f.repo, bashHook("lane", f.repo, memReview, "r", nil))
+		if !denied || strings.Contains(reason, sleeps) != tc.none || strings.Contains(reason, place) == tc.none || strings.Contains(reason, "--hold") == tc.none {
+			t.Errorf("%s: refused %v: %s", tc.name, denied, reason)
+		}
+	}
+}
+
+// Admitted on its first try, the admit's place is the END of the line it was
+// judged against: a waiter already there still counts against the pass.
+func TestMemKeptPlaceOnAFirstTryIsBehindTheLine(t *testing.T) {
+	boundedParallel(t)
+	for _, ahead := range []bool{false, true} {
+		f, m := memSlotFixture(t, 30)
+		m.Level = 25 // 8 GB: room for a 3 GB waiter and a pass
+		f.env[EnvClaudeSession] = "lane"
+		f.proc = store.ProcRef{PID: 40, Born: 7}
+		if ahead {
+			memAddRow(t, f, "w", 3, true)
+		}
+		if _, errw, code := f.run(t, f.repo, "", "mem", "admit", "codex", "--hold"); code != 0 {
+			t.Fatalf("the admit: exit %d: %s", code, errw)
+		}
+		m.Level = 22 // 7.04 GB: the pass fits, beside the waiter it does not
+		if _, denied := gateVerdict(t, f, f.repo, bashHook("lane", f.repo, memReview, "r", nil)); denied != ahead {
+			t.Errorf("a waiter ahead %v: the review refused %v", ahead, denied)
+		}
+	}
+}
+
+// movedHook is the PostToolUse of a review the harness moved to the background.
+func movedHook(t *testing.T, f *fixture, id string) string {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(postHook("PostToolUse", "lane", f.repo, memReview, id, nil)), &m); err != nil {
+		t.Fatal(err)
+	}
+	m["tool_response"] = map[string]any{"backgroundTaskId": "b1"}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+// A case pattern is expanded to be matched, so what it substitutes runs: in
+// turn with the arms, or beside them for a process substitution.
+func TestMemCasePatternsArePriced(t *testing.T) {
+	boundedParallel(t)
+	for cmd, want := range map[string]float64{
+		`case x in a) go test ./x;; esac`:                                      3,
+		`case x in "$(go test ./...)") :;; *) go test ./x;; esac`:              6,
+		`case x in "$(printf %s <(go test ./x))") :;; *) go test ./...;; esac`: 9,
+	} {
+		if c, _ := classifyMem(cmd); c.total() != want {
+			t.Errorf("`%s` costs %v GB, want %v", cmd, c.total(), want)
+		}
+	}
+}

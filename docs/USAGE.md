@@ -2166,10 +2166,20 @@ arrivals count in full, so smaller starts cannot starve it; it exits 0 admitted
 that tail again when the kinds admitted cover it (which kind a command needs:
 the table in `skills/buddy/memory.md`). An admit with nothing behind it reserves
 nothing for the next call: its booking fades over 90 s, and that call is judged
-afresh on top of it. So a Codex review, foreground only, waits in two steps,
-the admit alone in the background and then the review
-(`skills/buddy/review.md`); the refusal of a call that starts one names them,
-and tells a call that mixes one with other heavy work to split (#199). A script that starts heavy
+afresh on top of it, behind everyone in line. A Codex review, foreground only,
+waits in two steps all the same, `buddy mem admit codex --wait 900 --hold` alone
+in the background and then the review (`skills/buddy/review.md`): `--hold` keeps
+the admit's place in line, and the session's next Codex pass within 90 s is
+judged at it, so waiters that queued behind the admit do not count against the
+pass, and its booking replaces the admit's (D-285). What stands ahead, every
+admitted start, the floor, pressure and swap still do. One place is one
+foreground pass of the same session in the same Claude Code process, in a call
+that starts nothing else heavy and has no `&`, function, loop, `<(...)` or
+`xargs`; the admit's output says when none can be kept (Linux, a Codex
+session). An admit with `--hold` takes the one kind `codex`, and a call that
+runs one beside anything heavy is refused.
+The refusal of a call that starts a pass names the two steps, and tells a call
+that mixes one with other heavy work to split (#199). A script that starts heavy
 work inside asks `admit` itself; `.githooks/pre-push` asks
 `buddy mem admit tier --wait 1800` where the slot is on, the local script
 otherwise. `buddy mem status` prints free, booked, floor, pressure, swap, the

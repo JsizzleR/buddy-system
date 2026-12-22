@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JsizzleR/buddy-system/internal/store"
 )
 
 // What the core skill teaches about the memory slot, held to the slot
@@ -70,17 +72,18 @@ func TestMemKindsTableIsTheClassifiers(t *testing.T) {
 	}
 }
 
-// review.md's two steps for a review under a full queue (#196): the admit
-// alone in the background, then the review in the foreground. The review is
-// judged afresh, on top of the admit's own fading booking and of everyone
-// waiting in line, so it can be refused again, and waiting the same way can
-// repeat that for ever; `&& sleep 90` lets the booking go first.
+// review.md's two steps for a review under a full queue (#196, #203): the
+// admit alone in the background, keeping its place, then the review in the
+// foreground, judged at that place (TestMemKeptPlace has who may take it).
+// Where no place can be kept, the plain admit's fading booking still counts
+// against the review, and `&& sleep 90` lets it go first.
 func TestMemReviewAfterABareAdmit(t *testing.T) {
 	boundedParallel(t)
 	dir := t.TempDir()
 	const (
-		admit  = "buddy mem admit codex --wait 900"
-		again  = admit + " && sleep 90"
+		admit  = "buddy mem admit codex --wait 900 --hold"
+		plain  = "buddy mem admit codex --wait 900"
+		again  = plain + " && sleep 90"
 		review = "sh scripts/codex-review.sh prompt.md out.md > log 2>&1"
 	)
 	b, err := os.ReadFile("../../skills/buddy/review.md")
@@ -96,9 +99,10 @@ func TestMemReviewAfterABareAdmit(t *testing.T) {
 		f, m := memSlotFixture(t, 30)
 		m.Level = level // percent of 32 GB; the floor is 4
 		f.env[EnvClaudeSession] = "lane"
+		f.proc, f.alive[40] = store.ProcRef{PID: 40, Born: 7}, 7
 		return f
 	}
-	// Either step 1 is a light call, so a full slot never refuses the wait.
+	// Any step 1 is a light call, so a full slot never refuses the wait.
 	step1 := func(f *fixture, cmd string) {
 		t.Helper()
 		n := len(memRows(t, f))
@@ -108,7 +112,8 @@ func TestMemReviewAfterABareAdmit(t *testing.T) {
 		if got := len(memRows(t, f)); got != n {
 			t.Fatalf("the gate booked `%s` itself: %d rows, then %d", cmd, n, got)
 		}
-		if _, errw, code := f.run(t, dir, "", "mem", "admit", "codex"); code != 0 {
+		verb, _, _ := strings.Cut(cmd, " &&")
+		if _, errw, code := f.run(t, dir, "", strings.Fields(verb)[1:]...); code != 0 {
 			t.Fatalf("the admit: exit %d: %s", code, errw)
 		}
 	}
@@ -118,22 +123,25 @@ func TestMemReviewAfterABareAdmit(t *testing.T) {
 		return !denied
 	}
 
-	// Room for both bookings: the review runs, and is booked on top.
-	f := setup(50)
+	// 4.8 GB free: room for one 0.5 GB booking over the floor, not for two.
+	// The review takes the admit's booking over, at once.
+	f := setup(15)
 	step1(f, admit)
-	if !step2(f) || len(memRows(t, f)) != 2 {
-		t.Fatalf("with room the review runs, booked beside the admit: %+v", memRows(t, f))
+	if !step2(f) {
+		t.Fatal("the review is refused beside the place its own admit kept")
+	}
+	if rows := memRows(t, f); len(rows) != 1 || rows[0].Call != "r" {
+		t.Fatalf("the review's booking replaces the admit's: %+v", rows)
 	}
 
-	// 4.8 GB free: room for one 0.5 GB booking over the floor, not for two.
+	// No harness process to keep a place for: the review is a newcomer.
 	f = setup(15)
-	for i := range 3 {
-		step1(f, admit)
-		if step2(f) {
-			t.Fatalf("round %d: the review fits beside its own admit, so review.md's reason for `sleep 90` is gone", i)
-		}
-		f.clock = f.clock.Add(memTTL)
+	f.proc = store.ProcRef{}
+	step1(f, admit)
+	if step2(f) {
+		t.Fatal("with no place kept the review fits beside its admit, so review.md's reason for `sleep 90` is gone")
 	}
+	f.clock = f.clock.Add(memTTL)
 	step1(f, again)
 	f.clock = f.clock.Add(90 * time.Second) // the sleep
 	if !step2(f) {
@@ -142,28 +150,6 @@ func TestMemReviewAfterABareAdmit(t *testing.T) {
 	// Gone, not merely small enough: a longer fade could still let it run.
 	if rows := memRows(t, f); len(rows) != 1 || rows[0].Call != "r" {
 		t.Fatalf("after `&& sleep 90` only the review is booked: %+v", rows)
-	}
-
-	// A waiter that queued BEHIND the admit counts against the review, which
-	// is a newcomer; without it (the control) the same review runs.
-	for _, waiter := range []bool{false, true} {
-		f = setup(22) // 7.04 GB
-		step1(f, admit)
-		if waiter {
-			book, err := readMemBook(memDir(f))
-			if err != nil {
-				t.Fatal(err)
-			}
-			book.Seq++
-			book.Rows = append(book.Rows, memRow{Owner: "peer", Call: "w", Kind: "gotest", GB: 3, Pending: true,
-				T: unixSec(f.clock), Until: unixSec(f.clock) + 900, Seq: book.Seq})
-			if err := writeMemBook(memDir(f), book); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if ran := step2(f); ran == waiter {
-			t.Errorf("a waiter in line %v: the review ran %v", waiter, ran)
-		}
 	}
 }
 
@@ -181,7 +167,7 @@ func TestMemRefusalNeverBackgroundsACodexPass(t *testing.T) {
 		oneCall = "To wait your turn (it holds your place, so smaller starts cannot starve you), send `buddy mem admit KINDS --wait 900 && { <the same command>; }` and HOW (the braces keep every statement of it behind the admit). Or lower the cost: one package, not ./...; no -race until the plain run is green."
 		monitor = "send that as the Monitor's command with timeout_ms past the wait and the run (a Monitor runs in the background already; its timeout_ms defaults to 300000, at most 1800000)"
 		review  = "sh scripts/codex-review.sh prompt.md out.md"
-		steps   = "(1) `buddy mem admit codex --wait 900` and nothing after it, STEP1 (it holds your place, so smaller starts cannot starve you); (2) once that exits 0, the pass by itself, one to a call, no `&` and no admit in front, STEP2, as the first call of the turn its notice opens. Refused again at (2)? Make (1) `buddy mem admit codex --wait 900 && sleep 90`, so that the admit's own booking is gone."
+		steps   = "(1) `buddy mem admit codex --wait 900 --hold` and nothing after it, STEP1 (it holds your place, so smaller starts cannot starve you); (2) once that exits 0, the pass by itself, one to a call, no admit in front and no `&`, loop, function, `xargs` or `<(...)` in it, STEP2, as the first call of the turn its notice opens: it is judged at the place (1) kept, for 90 s. Refused again at (2), in that form? The same two steps again."
 		alone   = "A Codex pass is never run in the background, so wait in two steps: " + steps
 		split   = "This call mixes a Codex pass, never run in the background, with other heavy work: split it. The pass waits in two steps: " + steps + " The rest goes in a call of its own; refused too, it is told its own wait."
 	)
@@ -224,6 +210,7 @@ func TestMemRefusalNeverBackgroundsACodexPass(t *testing.T) {
 				dir := t.TempDir()
 				f, m := memSlotFixture(t, 30)
 				m.Level = 13 // 4.2 GB of 32; the floor is 4, so no kind fits
+				f.proc = store.ProcRef{PID: 40, Born: 7}
 				reason, denied := gateVerdict(t, f, dir, toolHookJSON(tool, "lane", dir, tc.cmd))
 				if !denied {
 					t.Fatalf("`%s` fits under the floor", tc.cmd)
