@@ -347,6 +347,11 @@ def native_self_test(receipt, validate, paths):
 # as check-codex-gate.py keeps its own.
 CODEX_CALLS = {"exec": "custom_tool_call", "apply_patch": "custom_tool_call", "exec_command": "function_call"}
 SCRIPT_HEADS = ("Script completed", "Script failed")
+# A script Codex never finished has no header: Codex closes the call itself, in
+# these words (measured on 0.179.0, qualify-interrupted.py; D-289). Which roles
+# may show one, and which words, is each suite's to say: `cut` below.
+CUT_BY_INTERRUPT = r"aborted by user after [0-9]+\.[0-9]+s"
+CUT_BY_CRASH = r"aborted"
 
 
 def own_tools(names):
@@ -361,23 +366,31 @@ def route_of(names):
     return routes[0] if len(routes) == 1 else None
 
 
-def codex_route(log, least=1):
+def codex_route(log, least=1, cut=None):
     """The one route every request of a Codex provider log offered, or a raise.
     `least` is how many calls the run must have sent: a log that drove nothing
-    proves no route. An output answers a call sent BEFORE its request."""
+    proves no route. An output answers a call sent BEFORE its request. `cut`
+    is what Codex says of the run's FIRST call when the fault ended it; no
+    other call, and no other words, may lack a script's shape by `exec`."""
     rows = log["requests"]
     routes = {route_of(q["offered"]) for q in rows}
     if len(routes) != 1 or None in routes:
         raise ValueError("the requests do not all offer the model one and the same route")
     route = routes.pop()
     shapes = SCRIPT_HEADS if route == "exec" else (None,)
-    calls = {}
+    calls, read = {}, {}
     for q in rows:
         if q["route"] != route:
             raise ValueError("a request's recorded route is not the one it offered")
         for output in q["tool_outputs"]:
             if output["call_id"] not in calls:
                 raise ValueError("an output answers no call the provider sent before it")
+            if read.setdefault(output["call_id"], output) != output:
+                raise ValueError("what the model read of a call changed")
+            first = output["call_id"] == next(iter(calls))
+            if (route == "exec" and cut and first and output["script"] is None and
+                    re.fullmatch(cut, output["output"])):
+                continue
             if output["script"] not in shapes:
                 raise ValueError("what the model read of a call is not its route's shape")
             if output["script"] == "Script failed" and not output["output"].startswith("Script error:\n"):
@@ -478,6 +491,8 @@ def route_self_test():
             script=None if r == "exec" else "Script completed"),
         "output_without_its_call": lambda v, r: v["requests"][0].update(sent=None),
         "output_before_its_call": lambda v, r: v["requests"][0].update(tool_outputs=v["requests"][1]["tool_outputs"]),
+        "output_changed_later": lambda v, r: v["requests"].append(dict(copy.deepcopy(v["requests"][1]), tool_outputs=[
+            dict(v["requests"][1]["tool_outputs"][0], output="another\n")])),
         "no_call_sent": lambda v, r: [q.update(sent=None, tool_outputs=[]) for q in v["requests"]],
         "unknown_tool_without_a_kind": lambda v, r: [q["offered"].append("wait") for q in v["requests"]] and
             v["requests"][0]["sent"].update(name="wait", type=None),
@@ -495,6 +510,32 @@ def route_self_test():
                 count += 1
                 continue
             raise AssertionError("broken provider log accepted: %s (%s)" % (name, route))
+    # A call the fault cut off: Codex's own words, of the first call, by `exec`.
+    def cut_log(words, call=0, head=None):
+        value = log("exec", 3)
+        value["requests"][1]["sent"] = dict(value["requests"][0]["sent"], call_id="call_buddy_synthetic_1")
+        done = dict(value["requests"][1]["tool_outputs"][0])
+        ended = dict(done, script=head, output=words)
+        value["requests"][1]["tool_outputs"] = [ended if call == 0 else done]
+        value["requests"][2]["tool_outputs"] = [ended, dict(done, call_id="call_buddy_synthetic_1")] if call == 0 else [
+            done, dict(ended, call_id="call_buddy_synthetic_1")]
+        return value
+    said = {CUT_BY_INTERRUPT: "aborted by user after 0.2s", CUT_BY_CRASH: "aborted"}
+    for cut, words in said.items():
+        if codex_route(cut_log(words), cut=cut) != "exec":
+            raise AssertionError("a cut-off call refused: " + words)
+        other_words = next(v for v in said.values() if v != words)
+        both = cut_log(words)
+        both["requests"][1]["tool_outputs"] = [dict(both["requests"][1]["tool_outputs"][0], script="Script completed", output="ok\n")]
+        for value, allowed in ((both, cut), (cut_log("aborted by user after 1s"), cut), (cut_log(words), None), (cut_log(words, call=1), cut), (cut_log(other_words), cut),
+                               (cut_log(words + "\nmore"), cut), (cut_log("x" + words), cut), (cut_log(""), cut),
+                               (cut_log(words, head="Script failed"), cut), (cut_log(words, head="aborted"), cut)):
+            try:
+                codex_route(value, cut=allowed)
+            except ValueError:
+                count += 1
+                continue
+            raise AssertionError("a call that was not cut off so accepted: " + json.dumps(value["requests"][1]))
     words = "Command blocked by PreToolUse hook: held"
     cases = [("direct", {"script": None, "output": words}, False, words),
              ("exec", {"script": "Script failed", "output": "Script error:\n" + words}, False, words),
@@ -517,12 +558,13 @@ def route_self_test():
     return count
 
 
-def route_wiring_self_test(receipt, validate, roles):
+def route_wiring_self_test(receipt, validate, roles, cuts={}):
     """Each Codex role's provider log is judged by `validate`: the log as the
     other route leaves it passes route_<role>, the same with its call sent the
     first route's way fails it, and an unsealed log fails it. The file is
-    rewritten and resealed in a copy of the receipt, then restored. Returns the
-    number of refusals."""
+    rewritten and resealed in a copy of the receipt, then restored. `cuts` names
+    the words each cut-off role's first call may end in: by `exec` they pass
+    there, and fail in every other role. Returns the number of refusals."""
     root = Path(receipt["root"])
     count = 0
     for role in roles:
@@ -530,9 +572,20 @@ def route_wiring_self_test(receipt, validate, roles):
         path = root / name
         original = path.read_bytes()
         log = json.loads(original)
-        route = codex_route(log)
+        route = codex_route(log, cut="|".join((CUT_BY_INTERRUPT, CUT_BY_CRASH)))
         other = "direct" if route == "exec" else "exec"
         try:
+            for words in ("aborted by user after 0.2s", "aborted") if cuts else ():
+                value = copy.deepcopy(log)
+                synthetic_route(value["requests"], "exec")
+                for q in value["requests"][1:]:
+                    q["tool_outputs"][0].update(script=None, output=words)
+                path.write_text(json.dumps(value))
+                sealed = copy.deepcopy(receipt)
+                sealed["evidence_sha256"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+                if validate(sealed)["checks"].get("route_" + role) is not (cuts.get(role) == words):
+                    raise AssertionError("route_%s misjudged a call ended %r" % (role, words))
+                count += cuts.get(role) != words
             for damaged in (False, True):
                 value = copy.deepcopy(log)
                 synthetic_route(value["requests"], other)
@@ -819,9 +872,9 @@ class Evidence:
             return launch["hooks"]["mods"] == "builtin-only-" + version
         return launch["hooks"]["trusted"] == "observed" and bool(launch["gate_hash"])
 
-    def codex_route(self, role, least=1):
+    def codex_route(self, role, least=1, cut=None):
         """The route the role's provider log shows every call went by."""
-        return codex_route(self.read(role + "-provider.json"), least)
+        return codex_route(self.read(role + "-provider.json"), least, cut)
 
     def cleanup(self, role):
         session = self.session(role)

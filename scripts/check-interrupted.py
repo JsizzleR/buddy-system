@@ -18,6 +18,8 @@ spec = importlib.util.spec_from_file_location("interrupted_evidence", Path(__fil
 base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
 ROLES = ("interrupt", "active_crash", "approval_crash", "lost_result")
+# The roles whose first call the fault cuts off, and what Codex says of it (D-289).
+CUTS = {"interrupt": base.CUT_BY_INTERRUPT, "approval_crash": base.CUT_BY_CRASH}
 
 
 def reconcile_boundary(response, identity, message_id, delivery, wire):
@@ -120,7 +122,7 @@ def validate(receipt):
               {"kind": "busy", "native_session_id": pair[0], "turn_id": turn})
         check("replay_window_recounted", lambda: replay_window(json.loads(e.path(role + "-provider.json").read_text()),
               c["requests_before"], c["requests_after"]))
-        e.check("route_" + role, lambda: e.codex_route(role))
+        e.check("route_" + role, lambda: e.codex_route(role, cut=CUTS.get(role)))
         check("duplicate_without_inference", lambda: c["requests_before"] == c["requests_after"] and
               c["duplicate"]["wake_delivery"] == c["wake"]["wake_delivery"] and
               c["duplicate"]["message_id"] == mid and not c["duplicate"].get("error"))
@@ -324,7 +326,8 @@ def synthetic_self_test():
         if not validate(r)["passed"]:
             raise AssertionError("synthetic control did not restore")
         out["damaged_cases_rejected"] += base.native_self_test(r, validate, evidence_paths)
-        out["damaged_cases_rejected"] += base.route_wiring_self_test(r, validate, ROLES)
+        out["damaged_cases_rejected"] += base.route_wiring_self_test(r, validate, ROLES, {
+            "interrupt": "aborted by user after 0.2s", "approval_crash": "aborted"})
         # F-36: forge the provider's timeline with its hash RE-RECORDED, so only
         # the recount can refuse; the receipt's counts are left as they were.
         def forge(role, edit, expect):

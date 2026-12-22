@@ -88,6 +88,11 @@ def _text(value):
 # session makes. Each Codex call now goes by the one route its request offers;
 # a request offering neither or both gets no call, and the run fails.
 SCRIPT_HEADS = ("Script completed", "Script failed")
+# A command inside a script asks its approval as a direct one does, but names an
+# item of Codex's own, never the script's call_id or item id (measured on
+# 0.179.0 through the adapter, probe-codex-approval.py; D-289).
+SCRIPT_ITEM = re.compile(r"exec-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+SCRIPT_CALL = ("const r = await tools.exec_command(", ");\ntext(r.output);\n")
 
 
 def _codex_routes():
@@ -124,6 +129,7 @@ class ScriptedTurn:
         self.input_fingerprint = None
         self.issued = []
         self._items = {}
+        self._script_items = {}
 
     def matches_approval(self, detail):
         """Match only the outstanding exact call, never approve policy changes.
@@ -142,7 +148,14 @@ class ScriptedTurn:
             return (not (set(detail) - known) and detail.get("subtype") == "can_use_tool"
                     and detail.get("tool_use_id") == call_id and detail.get("tool_name") == item["name"]
                     and detail.get("input") == item["input"])
-        if item["type"] != "function_call" or item["name"] != "exec_command":
+        script = item["type"] == "custom_tool_call" and item["name"] == "exec"
+        if script:
+            if not (item["input"].startswith(SCRIPT_CALL[0]) and item["input"].endswith(SCRIPT_CALL[1])):
+                return False
+            args = json.loads(item["input"][len(SCRIPT_CALL[0]):-len(SCRIPT_CALL[1])])
+        elif item["type"] == "function_call" and item["name"] == "exec_command":
+            args = json.loads(item["arguments"])
+        else:
             return False
         known = {"kind", "startedAtMs", "environmentId", "threadId", "turnId", "itemId", "approvalId", "command", "cwd", "reason", "commandActions",
                  "availableDecisions", "additionalPermissions", "proposedExecpolicyAmendment",
@@ -150,11 +163,10 @@ class ScriptedTurn:
         if set(detail) - known or any(detail.get(key) for key in (
                 "additionalPermissions", "proposedNetworkPolicyAmendments", "networkApprovalContext")):
             return False
-        args = json.loads(item["arguments"])
         if args.get("sandbox_permissions") != "require_escalated":
             return False
         if (detail.get("kind") != "command" or detail.get("environmentId") != "local"
-                or "accept" not in detail.get("availableDecisions", [])):
+                or "accept" not in (detail.get("availableDecisions") or [])):
             return False
         # The measured native request always suggests a policy amendment even
         # without prefix_rule. It is metadata, never the decision sent: the
@@ -162,15 +174,35 @@ class ScriptedTurn:
         proposal = detail.get("proposedExecpolicyAmendment")
         if proposal is not None and proposal != shlex.split(args["cmd"]):
             return False
+        # A script's list was measured whole: the one-shot accept, that same
+        # amendment, and cancel. The direct arm is as it was.
+        if script and (proposal is None or detail["availableDecisions"] != [
+                "accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": proposal}}, "cancel"]):
+            return False
         command = detail.get("command")
-        exact = command == args["cmd"] or command == ["/bin/sh", "-c", args["cmd"]]
+        # Bare, or as an argv: older direct shapes, never seen from a script.
+        exact = not script and (command == args["cmd"] or command == ["/bin/sh", "-c", args["cmd"]])
         if not exact and isinstance(command, str):
             try:
                 exact = shlex.split(command) == ["/bin/sh", "-c", args["cmd"]]
             except ValueError:
                 return False
-        return (exact and detail.get("cwd") == args["workdir"]
-                and detail.get("itemId") in (call_id, item["id"]))
+        # shlex takes any blank between words, and a shell does not: a script's
+        # wrapper is held as spelled, one space each, nothing around the command.
+        if script and exact:
+            exact = command.startswith("/bin/sh -c ") and command[11:] == command[11:].strip()
+        if not exact or detail.get("cwd") != args["workdir"]:
+            return False
+        named = detail.get("itemId")
+        if not script:
+            return named in (call_id, item["id"])
+        # The script's request names nothing of ours but the command, so the
+        # rest of the measured shape is held too: Codex's own item id, the
+        # justification this call gave, and, one call being one script, the
+        # first item seen for it. A second item asking the same is another call.
+        if not isinstance(named, str) or not SCRIPT_ITEM.fullmatch(named) or detail.get("reason") != args["justification"]:
+            return False
+        return self._script_items.setdefault(call_id, named) == named
 
     def assert_complete(self):
         """Require tool output for every call, not merely a native final reply.
@@ -372,11 +404,10 @@ class ScriptedProvider:
         own = self._codex.own_tools(offered)
         if route is None:
             raise ValueError("the request offers the model neither tool route, or both: no call is sent")
-        # Whether a call inside a script raises the approval request a direct
-        # one does is not measured (#219): no guess, no call. A patch never
-        # asked one: approval is a direct exec_command's alone.
-        if step.require_approval and (route == "exec" or step.kind != "shell"):
-            raise ValueError("explicit fixture approval needs a direct Codex exec_command")
+        # A patch never asked an approval: that is an exec_command's alone,
+        # direct or inside a script (matches_approval holds each to its shape).
+        if step.require_approval and step.kind != "shell":
+            raise ValueError("explicit fixture approval needs a Codex exec_command")
         name = "exec_command" if step.kind == "shell" else "apply_patch"
         # The direct route sends only a tool its request offered. The older
         # shell_command and shell tools are gone: no admitted build offers
@@ -398,8 +429,8 @@ class ScriptedProvider:
             # One call per script. Print exec_command's `output`, never the
             # whole result: text(r) is JSON, its newlines escaped, and the
             # line-anchored exit receipt would not be found.
-            item.update(name="exec", input="const r = await tools.%s(%s);\ntext(%s);\n" % (
-                name, json.dumps(value), "r.output" if name == "exec_command" else "r"))
+            item.update(name="exec", input=(SCRIPT_CALL[0] + json.dumps(value) + SCRIPT_CALL[1] if name == "exec_command"
+                                            else "const r = await tools.apply_patch(%s);\ntext(r);\n" % json.dumps(value)))
         elif name == "apply_patch":
             item["input"] = value
         else:
@@ -818,13 +849,86 @@ def self_test():
                 with self.assertRaises(ValueError):
                     provider._respond(self.request("codex", "one", offer={"tools": tools}), "fixture")
 
-        def test_exec_route_fails_closed_on_approval_and_route_change(self):
-            # Approval of a call inside a script is not measured: no call.
+        def test_script_approval_matches_the_measured_shape_only(self):
+            # The request 0.179.0 raised, written out: a script's command names
+            # Codex's own `exec-<uuid>` item and the call's justification.
+            item_id = "exec-1ea67b9a-c6b6-47a7-8997-4562ca82d100"
+
+            def asked(requested=True):
+                provider = ScriptedProvider("codex")
+                turn = provider.queue_turn("approval", [shell("true", self.cwd, require_approval=requested)])
+                item, _ = provider._respond(self.request("codex", "one", offer=self.EXEC), "fixture")
+                self.assertEqual((item["type"], item["name"]), ("custom_tool_call", "exec"))
+                head, tail = "const r = await tools.exec_command(", ");\ntext(r.output);\n"
+                self.assertTrue(item["input"].startswith(head) and item["input"].endswith(tail))
+                args = json.loads(item["input"][len(head):-len(tail)])
+                argv = shlex.split(args["cmd"])
+                return turn, item, args, {
+                    "kind": "command", "threadId": "t", "turnId": "u", "itemId": item_id, "startedAtMs": 1,
+                    "environmentId": "local", "reason": args.get("justification"),
+                    "command": shlex.join(["/bin/sh", "-c", args["cmd"]]), "cwd": args["workdir"],
+                    "commandActions": [{"type": "unknown", "command": args["cmd"]}], "proposedExecpolicyAmendment": argv,
+                    "availableDecisions": ["accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": argv}}, "cancel"]}
+            turn, item, args, detail = asked()
+            self.assertEqual(args["sandbox_permissions"], "require_escalated")
+            self.assertIn("disposable", args["justification"])
+            for change in ({"itemId": item["call_id"]}, {"itemId": item["id"]}, {"itemId": None}, {"itemId": "exec-1"},
+                           {"itemId": item_id + "0"}, {"itemId": "x" + item_id}, {"itemId": item_id.upper()},
+                           # Another item's id: a refused request must not bind the call to it (first: no row
+                           # before it may bind the genuine id).
+                           {"itemId": item_id.replace("1ea6", "1ea8"), "reason": "another"},
+                           {"reason": None}, {"reason": "another"},
+                           {"availableDecisions": ["accept"]}, {"availableDecisions": "unacceptable"}, {"availableDecisions": None},
+                           {"availableDecisions": ["accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["python3"]}}, "cancel"]},
+                           {"availableDecisions": detail["availableDecisions"] + ["acceptForSession"]},
+                           {"proposedExecpolicyAmendment": None},
+                           {"proposedExecpolicyAmendment": None, "availableDecisions": [
+                               "accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": None}}, "cancel"]},
+                           {"command": detail["command"].replace("/bin/sh -c ", "/bin/sh\n-c ", 1)},
+                           {"command": detail["command"].replace("-c ", "-c\n", 1)}, {"command": detail["command"] + "\n"},
+                           {"command": detail["command"] + "; echo changed"}, {"command": args["cmd"]},
+                           {"command": ["/bin/sh", "-c", args["cmd"]]}, {"cwd": "/different"}, {"kind": "permissions"},
+                           {"environmentId": "remote"}, {"availableDecisions": ["cancel"]},
+                           {"additionalPermissions": {"network": True}}, {"proposedExecpolicyAmendment": ["python3"]},
+                           {"surprise": "side effect"}):
+                self.assertFalse(turn.matches_approval(dict(detail, **change)), change)
+            # The control comes after them: no refusal above bound the call.
+            self.assertTrue(turn.matches_approval(detail))
+            self.assertTrue(turn.matches_approval(detail))
+            # One script, one call: a second item asking the same is another.
+            self.assertFalse(turn.matches_approval(dict(detail, itemId=item_id.replace("1ea6", "1ea7"))))
+            turn.results.append({"output": "finished"})
+            self.assertFalse(turn.matches_approval(detail))
+            # The next script of one turn asks with an item of its own.
             provider = ScriptedProvider("codex")
-            turn = provider.queue_turn("approval", [shell("true", self.cwd, require_approval=True)])
-            with self.assertRaises(ValueError):
-                provider._respond(self.request("codex", "one", offer=self.EXEC), "fixture")
-            self.assertEqual(turn.issued, [])
+            turn = provider.queue_turn("two", [shell("true", self.cwd, require_approval=True) for _ in range(2)])
+            for number, named in enumerate((item_id, item_id.replace("1ea6", "1ea7"))):
+                item, _ = provider._respond(self.request("codex", "one", offer=self.EXEC), "fixture")
+                args = json.loads(item["input"][len("const r = await tools.exec_command("):-len(");\ntext(r.output);\n")])
+                argv = shlex.split(args["cmd"])
+                self.assertTrue(turn.matches_approval(dict(
+                    detail, itemId=named, command=shlex.join(["/bin/sh", "-c", args["cmd"]]), proposedExecpolicyAmendment=argv,
+                    availableDecisions=["accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": argv}}, "cancel"])), number)
+                turn.results.append({"output": "finished"})
+            # A script that asked nothing, a patch's script, and a direct call
+            # answered in a script's shape: none is matched.
+            turn, item, args, detail = asked(requested=False)
+            self.assertNotIn("sandbox_permissions", args)
+            self.assertFalse(turn.matches_approval(detail))
+            provider = ScriptedProvider("codex")
+            turn = provider.queue_turn("patch", [patch("PATCH")])
+            provider._respond(self.request("codex", "one", offer=self.EXEC), "fixture")
+            self.assertFalse(turn.matches_approval(detail))
+            provider = ScriptedProvider("codex")
+            turn = provider.queue_turn("direct", [shell("true", self.cwd, require_approval=True)])
+            item, _ = provider._respond(self.request("codex", "one"), "fixture")
+            args = json.loads(item["arguments"])
+            direct = dict(detail, itemId=item["call_id"], command=args["cmd"], reason=args["justification"],
+                          proposedExecpolicyAmendment=None)
+            self.assertTrue(turn.matches_approval(direct))
+            self.assertFalse(turn.matches_approval(dict(direct, itemId=item_id)))
+
+        def test_route_change_fails_closed(self):
             # A retry offering the other route is refused, not answered.
             provider = ScriptedProvider("codex")
             provider.queue_turn("retry", [shell("true", self.cwd)])

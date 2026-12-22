@@ -19560,6 +19560,8 @@ Tokens only: the repo keeps no price table a report uses, and none is added (the
 
 **Approval inside a script, recorded open (Do 4).** Each of the six suites has a Codex step asking an explicit approval (`require_approval`, a shell step's alone; a patch asking one is refused by either route): by `direct` the call carries `sandbox_permissions: "require_escalated"`, and `matches_approval` admits only that exact direct call. Whether a call inside a script raises the same request was not measured. So the provider sends no such call by `exec`, and every one of the six suites fails on a build offering `exec` alone until it is measured and the provider and `matches_approval` are taught the measured shape.
 
+*Amended by D-289:* measured on 0.179.0; the provider now sends such a step by `exec`, and the six suites have run by that route.
+
 **The code-mode host.** D-279 measured that by `exec` the adapter captures one ended `codex-code-mode-host`. These six suites do not read the adapter's close line or `.proc`: they judge its exit, unparsed stdout and the observed native pids, and the close line is stderr only (`reportClose`), so an ended host fails none of them. A survivor is not judged here either, as before.
 
 **Checks.** The provider's self-test (13 cases: each route's shapes, neither, both, a direct tool not offered, approval and a route change by `exec`, a script's results; the Claude cases untouched) and the self-tests of the six checkers and of `check-codex-gate.py`, `check-adapters.py` and the Claude checkers that load `check-mixed-fleet.py` pass. Mutants in a private copy, each after a passing control: 30 of 30 killed before the fold; on the folded code 37 run, 35 killed at once, and the two survivors answered: the retry's route clause matters only when a retry's request offers both routes, and that case was added (then killed); the checker's explicit unknown-tool clause was already refused by the table's KeyError, and was removed.
@@ -19821,3 +19823,56 @@ D-058 found the lane's exec path named by its version, so only argv[0] said clau
 - skill: none
 - index: CLAUDE.md "Codex, adapter" line
 - amends: D-207 (`Approve`: a list with an entry that is no string is malformed), D-079 (one exception)
+
+## D-289 — A command inside a Code Mode script asks its approval as a direct one does, under an item id of Codex's own: measured through the adapter on 0.179.0; the provider now sends that step by `exec` and allows only that shape, and the six suites run on 0.179.0 by `exec` (fixes #219; amends D-283)
+
+2026-12-22 (UTC) · lane codex-approval (Opus 5.6), finished by codex-approval_2 (Opus 5.6), under orchestrator 30ded36f, class test, tier lite, on D-288's commit. The operator, in the orchestrator's pane at 02:39Z: "launch the codex runs", answering a question that named about 2 probe launches and 25 to 35 short ones for the suites, Claude Code's among them.
+
+**Measured (`scripts/probe-codex-approval.py`, 0.179.0, sha256 dff4bebb18d0, approvalPolicy on-request, through the adapter; receipt 88f22e4eee8b).** Three turns, one call each:
+- A script's plain `tools.exec_command` ran and asked nothing.
+- A script's `tools.exec_command` with `sandbox_permissions: "require_escalated"` raised ONE `item/commandExecution/requestApproval`, before the command ran. Its fields are the direct request's. `command` is one string, `/bin/sh -c "<cmd>"`; `reason` is the call's `justification`; `itemId` is `exec-<uuid>`, neither the script's call id nor its item id.
+- The same ask as a direct `exec_command`, a call 0.179.0 runs but never offered: the same shape, `itemId` the call id.
+
+The adapter's `allow` reached both and both ran, which is D-288's fix on the real Codex: an earlier launch, before it, recorded the same script request and could not answer it.
+
+**What it does now.**
+- The provider sends a step asking an approval by either route. `matches_approval` holds a script's request to what was measured: the command string as spelled, the working directory, this call's justification, the decision list whole (accept, this command's own amendment, cancel), an `exec-<uuid>` item id, and one item per script (a second item asking the same is another call). The direct arm is unchanged. A patch asking an approval is still refused.
+- `codex_route` reads one more shape. A script the fault cut off has no header: Codex closes the call itself, `aborted by user after 0.2s` when the turn was interrupted, `aborted` when its process was killed. It is admitted by `exec` for the run's FIRST call alone, in the roles whose fault cuts that call off, each with its own words: `interrupt` and `approval_crash` in the interrupted suite, `approval_partial` in the uncertain one. An output that changes in a later request is refused.
+
+**In its own commit: the compaction item's times.** 0.179.0 puts `startedAtMs` and `completedAtMs` inside the `contextCompaction` item, and both compaction checkers compared that item for equality. They now admit those two keys, each optional, an integer or null, and no other (`compact_item`). Outside #219; the orchestrator ruled it in.
+
+**The six suites on 0.179.0, route `exec`.** Each receipt passes its checker under `--candidate`, and each checker rejected every damaged copy of it (mixed-fleet's mode damages the contract alone, 41 copies).
+| suite | receipt | its own verdict at the run |
+|---|---|---|
+| mixed-fleet | fb182bb9c3c9 | passed |
+| recovery | 496a6d1aa391 | passed |
+| interrupted | 3287a5d65eab | failed: the checker did not know a cut-off call; passes the checker as changed here |
+| compaction | 94986c897bef | failed: the checker did not know the item's times; passes the checker as changed here |
+| compaction, again, on the restacked tree | 66df9dfe3ac4 | passed |
+| compaction, again, on the folded scripts | 30247700d7e6 | passed |
+| uncertain | 769e4f92438e | passed |
+| interrupted-compaction | ad92d3795e3f | passed |
+
+The interrupted receipt was re-judged, not run again: its flow had finished, and only the checker changed. The review's folds came after all but the last of these runs: every receipt passes the folded checkers, the 23 script approvals four of the suites and the probe kept as Codex framed them have the exact shape now asked, and the probe ran again on the folded provider (receipt ba8f03ffa333).
+
+**Claude Code.** The adapter refuses the installed 2.1.354 at start: "Claude Mod inventory differs from the qualified builtin profile". The first mixed-fleet run ended there, before any Codex turn. The inventory reply was not kept; the disposable profile's usage table names six built-ins, two of them known to the adapter's code. Mixed-fleet and recovery ran on the retained, admitted 2.1.312 through their own `--claude`. No Claude claim here is about 2.1.354.
+
+**The code-mode host.** Where an adapter closed its worker, its close line counted one escaped descendant still running, and none was found running after the run: as D-279 read it, `codex-code-mode-host`, which ends with its server. These suites do not judge it.
+
+**Launches.** The orchestrator's brief bounded them at 4 probes and 40 for the suites. Probes: 4, one of which died at an import before any session. Suites: 35 worker sessions, resumes and the refused run's two included. Each Codex role's setup also starts two `codex app-server` processes that list hooks and take no turn; they are not in that count.
+
+**Recorded open.**
+- The six receipts are candidate runs. No admission record was made: none is owed before a planned adapter run (D-156).
+- `matches_approval`'s script shape is one build's. Another build that names its item otherwise fails closed.
+- D-283's other open items stand.
+
+**Checks.** The provider's self-test (14 cases) and the six checkers' pass, and `check-claude-interrupted.py`'s and `check-claude-resume.py`'s, which load `check-mixed-fleet.py`. Mutants in private copies after passing controls: 62 run (30 of the provider, 32 of the checkers), 58 killed, 4 survivors that change nothing a run can hold: three on which issued item is a shell script, which the script's opening words already decide, and one on the `direct` route, whose outputs carry no header anyway. Three more survived a first run and each got a case. The last provider edits after the runs are self-test cases alone.
+
+**Review (lite).** Self-review, with the mutants: 3 raised, 3 fixed (a script's bare or argv command was matched, unmeasured; two asks in one turn untested; a third item key with a null value untested). Codex@xhigh code, one pass (gpt-6.3-astra, adapter charter, 153 s): 11 raised, 11 fixed. The probe allowed on its own payload test, not on the match (1), never compared Codex's frames with the published requests (6), and refused an identical retry of its direct control (7); the matcher took any list holding accept (2) and any blank in the wrapper (3); a call could be completed and aborted in one log (4); a kept copy of the item escaped the time check, `true` being 1 to Python (5); whole seconds passed (8); a test did not show that a refused request binds nothing (9); this entry on mixed-fleet's damaged copies and on the launch bound (10, 11).
+
+### Where it lives
+- scripts: `scripts/probe-codex-approval.py`, `scripts/mixed_fleet_provider.py` (`matches_approval`, `_codex_item`), `scripts/check-mixed-fleet.py` (`codex_route`'s `cut`, `compact_item`), `scripts/check-interrupted.py` and `scripts/check-uncertain.py` (`CUTS`), `scripts/check-compaction.py`, `scripts/check-interrupted-compaction.py`
+- docs: USAGE "Isolated mixed-fleet exercise"
+- skill: none
+- index: CLAUDE.md "Admission, qualification" line
+- amends: D-283 (its Do 4: an approval by `exec` is measured and sent)

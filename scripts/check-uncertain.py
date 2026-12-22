@@ -21,6 +21,8 @@ spec = importlib.util.spec_from_file_location("codex_reconcile_boundary", Path(_
 reconcile_checks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reconcile_checks)
 ROLES = ("lost_wake", "approval_partial", "approval_forwarded")
+# The one role whose first call the crash cuts off, and what Codex says of it (D-289).
+CUTS = {"approval_partial": base.CUT_BY_CRASH}
 
 
 def evidence_paths(r):
@@ -58,7 +60,7 @@ def validate(r):
         state = role + "-state/"
         def check(name, predicate):
             e.check(role + ":" + name, predicate)
-        e.check("route_" + role, lambda: e.codex_route(role))
+        e.check("route_" + role, lambda: e.codex_route(role, cut=CUTS.get(role)))
         def lines(name):
             return [json.loads(v) for v in e.path(state + name).read_text().splitlines()]
         def journal_before_resume():
@@ -329,7 +331,7 @@ def synthetic_self_test():
         if not validate(r)["passed"]:
             raise AssertionError("synthetic control did not restore")
         out["damaged_cases_rejected"] += base.native_self_test(r, validate, evidence_paths)
-        out["damaged_cases_rejected"] += base.route_wiring_self_test(r, validate, ROLES)
+        out["damaged_cases_rejected"] += base.route_wiring_self_test(r, validate, ROLES, {"approval_partial": "aborted"})
         out["evidence"] = "synthetic: tests the checker, qualifies no native harness"
         return out
 

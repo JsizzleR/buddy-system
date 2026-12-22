@@ -3777,9 +3777,10 @@ fixture programs; this does not measure a model's ability to coordinate work.
 
 Each Codex call goes by the one route the request offers (D-283): direct
 `exec_command` and `apply_patch`, or Code Mode's `exec` (0.178.0 on), one call
-per script. A request offering neither or both gets no call, and neither does
-a step asking an approval by `exec`, not yet measured: on such a build every
-Codex suite on this provider fails. Each Codex role's `<role>-provider.json`
+per script. A request offering neither or both gets no call. A step asking an
+approval is sent by either route, and its request is allowed only in the shape
+measured for that route (D-289; `python3 scripts/probe-codex-approval.py`
+launches Codex and records both). Each Codex role's `<role>-provider.json`
 records what each request offered, its route and what was sent; a run that
 reaches its checker seals it, and the checker derives the route again from it.
 
