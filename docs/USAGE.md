@@ -3177,9 +3177,8 @@ changes no lifecycle state. What renews:
   kind beside explicit `is_error:false` or beside an omitted `is_error` and
   the Write's create/update witness, an entry naming a result the frame
   does not hold) renews nothing and reports coverage `unknown`. 2.1.354's
-  `refused_by` and `hook_framing` (a hook's refusal) and `write_kind` (a
-  witnessed Write) only as measured
-  (`claude_renewal.go`).
+  `refused_by` and `hook_framing`, either or both, count on a hook's refusal, and
+  `write_kind` on an accepted Write whose omission is witnessed; nowhere else (D-291).
 - **Codex.** Only `item/completed` for a `fileChange` with `status`
   `completed`, in the active turn, and only in a turn this launch started
   with its own `turn/start`. It renews every
@@ -3215,7 +3214,7 @@ and Remote Control where your organization requires Trusted Devices. A
 signed-in 2.1.354 without the second variable loads a `telemetry` built-in that no
 suite ran beside, and refuses. Your own sessions are not touched.
 A start or resume refuses when the adapter inherits `CLAUDE_CODE_SAFE_MODE` or
-`CLAUDE_CODE_SIMPLE` turned on, or any `CLAUDE_CODE_SHELL_PREFIX`: each can skip or
+`CLAUDE_CODE_SIMPLE` turned on, or a nonempty `CLAUDE_CODE_SHELL_PREFIX`: each can skip or
 wrap the gate hook. Unset it for the adapter.
 The legacy `no_mods` assertion now refuses instead of granting admission.
 
@@ -3276,7 +3275,7 @@ receipt's value last, so only this field decides. A present key must be exactly
 case variant or a second key refuse the launch, and in a receipt block every
 call). A Codex `"warn"` is refused at launch (its gate writes no warn, D-228
 D9). A Claude `"warn"` needs a record granting `own_claim_warn` for every
-artifact of that version; none of the committed records does yet. The posture
+artifact of that version: of the committed ones, 2.1.354's alone. The posture
 is fixed at start: `--resume` reads it from the receipt. Under `"warn"` or
 `"deny"` the hook blocks every call when `--buddy` does not state an own-claim
 gate in `buddy adapter inspect` (a build before D-228), naming why on stderr.

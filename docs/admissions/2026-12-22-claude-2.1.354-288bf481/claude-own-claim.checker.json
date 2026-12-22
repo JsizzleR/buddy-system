@@ -1,0 +1,52 @@
+{
+ "checker": "check-claude-own-claim.py",
+ "exit": 0,
+ "verdict": {
+  "passed": true,
+  "checks": {
+   "receipt_location": true,
+   "contract": true,
+   "runner_verdict": true,
+   "artifact_hashes": true,
+   "launch": true,
+   "captured_identity": true,
+   "ledger": true,
+   "trace_session": true,
+   "tool_calls": true,
+   "peer_denial": true,
+   "writes": true,
+   "operator_denial": true,
+   "approvals": true,
+   "turn": true,
+   "hook_order": true,
+   "hook_documents": true,
+   "lines_absent_before_uncovered": true,
+   "line_after_uncovered_allowed": true,
+   "line_after_uncovered_denied": true,
+   "lines_bound": true,
+   "clean_close": true,
+   "evidence_hashes": true
+  },
+  "errors": [],
+  "evidence": "hashed",
+  "read": [
+   "adapter-events.json",
+   "adapter.stderr",
+   "bin/claude-observer",
+   "launch.json",
+   "ledger-inspection.json",
+   "native-observations.jsonl",
+   "provider-observations.json",
+   "settings.json",
+   "source-manifest.json",
+   "unparsed-output.json",
+   "work/covered.txt",
+   "work/peer.txt",
+   "work/uncovered-allowed.txt",
+   "worker.json",
+   "worker.json.events",
+   "worker.json.proc"
+  ]
+ },
+ "stderr": ""
+}

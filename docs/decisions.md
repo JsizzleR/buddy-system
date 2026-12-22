@@ -19876,3 +19876,54 @@ The interrupted receipt was re-judged, not run again: its flow had finished, and
 - skill: none
 - index: CLAUDE.md "Admission, qualification" line
 - amends: D-283 (its Do 4: an approval by `exec` is measured and sent)
+
+## D-291 — buddy-adapter runs Claude Code 2.1.354: its six built-ins are known, a worker runs with telemetry and Code Mode off, and a build that ships in claude.app is retained whole (fixes #225; amends D-071, D-078, D-079, D-080, D-081, D-235)
+
+2026-12-22 (UTC) · lanes claude-admit, claude-admit_2, claude-admit_3 and claude-admit_4 (Opus 5.6), under orchestrators 30ded36f, 414AC0F8 and 5C5841C1, class code, tier full. The operator at 03:03Z: "fix the adapter , new lane"; at 03:54Z, to 2 probe starts and up to 3 qualification rounds: "yes, launch both for #225"; at 04:57Z, to both switches below and two more starts: "yes approved"; at 05:11Z: "use max effort on the cross check instead" (of waiting for Fable). The keys' rule below is the orchestrator's ruling, not the operator's.
+
+**Measured (2.1.354, sha256 288bf481ba4b; 4 starts, no prompt sent; the first, of a bare copy, was killed before it ran).**
+- Signed in, no switch set: seven built-ins, in order agents-md, telemetry, privacy, plugin-authoring, flag-gate, flag, verbs; no reload error, no new field, the same 4 s later.
+- With the worker's switches: the same six on a fixture (fake key, loopback, a copy of the whole bundle) and on the real login, the seven without telemetry, in that order, twice each.
+- A bare copy of the executable is SIGKILLed at exec (amfid: "The signature on the file is invalid"). codesign refuses it, and a bundle whose Info.plist was altered; a ditto of the whole claude.app verifies and runs. Running an altered bundle was not tried.
+
+**What it does now.**
+- `claudeKnownBuiltins` names the six. A record must still list exactly what the worker reports: an unknown, extra, missing, repeated, held or errored inventory refuses. telemetry stays unknown, because no suite runs beside it.
+- What each new one is: privacy's source was read (its tool.check passes on the verdict beneath it, or denies). flag-gate, flag and verbs have no published source, and a Mod's tool.check can answer allow over the gate's deny. So a name alone admits nothing: the Mods suite gained two native cases. `native-gate-tools`: the gate's denial holds for Edit and NotebookEdit, and the operator is asked for the same calls on open files. `native-gate-error`: the gate hook fails, and Write, Edit, NotebookEdit and a Bash call each wait for the operator, whose refusal decides.
+- Every worker, started or resumed, runs with `DISABLE_TELEMETRY=1` and `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0` over what the adapter inherited. A Go test holds the first; no suite can, since they all export it. Code Mode is held off by the refusal of a settings `env` key (D-284 measured that `--print` reads it only there); the 0 is for a build that reads the shell's.
+- The inventory and the control reply around it are read by exact key; another spelling of a key read there refuses.
+- A candidate whose sha256 a committed record names is held to that record's list, in the adapter and the checkers.
+- `qualify-release.py` retains claude.app whole, only with the four files 2.1.354 ships (a record pins the executable alone), refuses a link in its place, and runs the copy's `--version` before any suite.
+- In its own commit, by the orchestrator's call: an inherited `CLAUDE_CODE_SHELL_PREFIX`, unless empty, refuses. It wraps hook commands (documented), so the gate's denial could be lost unseen.
+- `tool_result_meta` (amends D-078's addendum, rules 2a, 2b and 2c). Measured in round 1, the 47 entries its logs keep: a hook's refusal (9) carries `refused_by` "hook" and, inside `permission_decision`, `hook_framing` {`lead`: text}; a successful Write (9) carries `write_kind`, `create` or `update`, always its `tool_use_result.type`. Read as unknown keys, a refused Write became a report of a write that may have completed. Now the first two, together or alone, count only on `permission-rule`, `reject`, source `hook`, an explicit `is_error:true` and no success witness; `write_kind` only on an accept with `is_error` omitted, beside the witness of that same type. Anything else stays unknown. None renews by itself, and 2.1.354 is not in `claudeWriteOmissionVersions`: its successful Write, whose `is_error` it omits, renews nothing and is reported. Two results under one id in one frame are unknown, and the id is spent. No contract bump: the replayed frames of 2.1.291 and 2.1.299 keep their outcomes, and 2.1.311 and 2.1.312 are recorded with `renewal_journal` true, which the third row a misread refusal adds would have failed (e58bc40's message says more than that: their checker does not read a Write row's reason).
+
+**Refused.** An optional name in a record: it loosens equality. Qualifying with telemetry on: the suites would leave loopback. A version list in the checkers (D-079).
+
+**Before any round,** a fake native against the real gate and the real fixture provider showed the new checker refusing an honest run: a claim on two files quotes both in its denial.
+
+**Qualified** (`qualify-release.py`, 2 of the 3 rounds; the build retained at `~/.buddy/harness/claude/2.1.354-288bf481`).
+- Round 1, at aa1c8b6: six suites green; `claude` 41 of 42, on the metadata keys above. No record.
+- Round 2, at e58bc40, checker in brackets: `claude` 42/42 (26/26), `claude-mods` 107/107 (13/13), `claude-resume` 22/22 (22/22), `claude-interrupted` 98/98 (98/98), `claude-compaction` 26/26 (26/26), `claude-interrupted-compaction` 113/113 (113/113), `claude-own-claim` 29/29 (22/22). It earned every tier: start, resume, compaction_observation and, the first Claude record to, `own_claim_warn`. So a launch with `own_claim` `"warn"` starts on 2.1.354 alone.
+- In both rounds the two new Mods cases passed: with the six built-ins loaded, the gate's denial held for Edit and NotebookEdit, and with the gate hook exiting 1 a Write, an Edit and a NotebookEdit each waited for the operator, as did a Bash call, which the gate's matcher does not name.
+
+**Recorded open.**
+- The inventory is read at the start only.
+- `own_claim_warn` rests on one started worker and its Writes: no suite resumed a warn worker, or gave it an uncovered Edit or NotebookEdit.
+- A legacy top-level `env` map in `~/.claude.json` may set `CLAUDE_CODE_SHELL_PREFIX` past the check (read in 2.1.312's source, not run).
+- A candidate may reach a real provider through `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX` or `_FOUNDRY` (not run): the loopback check reads `ANTHROPIC_BASE_URL` alone.
+- Code Mode's `onFailure`: the adapter refuses the key that would make an erroring gate hook refuse there.
+- A build recorded with two built-ins cannot be qualified again once its record is withdrawn: unrecorded bytes are held to the six.
+- `call_ended` ("stopped_before_run", once, on a Bash an interrupt cancelled) stays unknown: a Write cancelled that way costs a report.
+- 2.1.354's Write omission is unqualified, so a worker's Write that omits `is_error` renews no claim. Round 1 measured nine that match the witness; adding the version is its own change.
+- Go's decoder reads `IS_ERROR` as `is_error`; the checker does not.
+- The own-claim suite's log keeps the name of `tool_result_meta`, not its value.
+
+**Checks.** Each of the three code commits had its own review, in its body. The Go tests and `-race` on `internal/harness`, the scripts' self-tests and the mutants are named there. For the record: `TestEmbeddedAdmissions` fails without its line, and with one byte of the record's sha256 changed.
+
+### Where it lives
+- code: `internal/harness/ownclaim.go` (its header), `admission.go` (`claudeKnownBuiltins`), `claude.go` (`claudeWorkerEnv`, `claudeModCompatibility`, `otherSpelling`), `candidate.go` (`candidateBuiltins`), `claude_renewal.go` (`verdict`, `toolResults`)
+- scripts: `qualify-claude-mods.py` and `check-claude-mods.py` (`gate_case`), `check-claude-gate.py` (`builtin_mods`, `same_mods`, `meta_verdict`), `qualify-release.py` (`BUNDLE_FILES`, `retain`)
+- docs: USAGE "Structured adapters (experimental)"; charter GIVENs 72 and 79; `CODEX-ORCHESTRATOR-PLAN.md`'s admission rows
+- record: `internal/harness/admissions/claude/2.1.354-288bf481/`, evidence `docs/admissions/2026-12-22-claude-2.1.354-288bf481/`
+- skill: none
+- index: CLAUDE.md "Admission, qualification" line
+- amends: D-071 (the profile's names), D-078 (the addendum's rules 2a to 2c), D-079 and D-081 (what is retained), D-080 (a recorded candidate's list), D-235 (a committed record now grants warn)

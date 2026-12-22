@@ -637,6 +637,10 @@ func TestEmbeddedAdmissions(t *testing.T) {
 		// hook concurrency cap is for prompt and agent hooks, the gate is a
 		// command hook; the resume fix is the interactive terminal's).
 		"claude 2.1.312": "6b5ec691195e551b02c41df9f7d723f4ea61eaa03c2df90acefe3736f1aeb620",
+		// The installed Claude 2.1.354, every tier (2026-12-22, at e58bc40), the
+		// first to earn own_claim_warn: once its six built-ins were known and
+		// measured not to override the gate, and its new result keys read (D-291).
+		"claude 2.1.354": "288bf481ba4bbe151347ef4810cc6c9b64529193197d7c0bb55c1ad9651600be",
 		// The installed Codex 0.165.0, every tier (2026-10-29, at f43a767), once
 		// the gate suite took its own refusal of the malformed patch: 0.165.0
 		// verifies a patch's grammar before PreToolUse hooks, so the gate never
@@ -653,6 +657,12 @@ func TestEmbeddedAdmissions(t *testing.T) {
 	previous := admissionRecords
 	admissionRecords = func(string, string) ([]AdmissionRecord, error) { return embeddedAdmissions() }
 	defer func() { admissionRecords = previous }()
+	// Which builds may launch with own_claim "warn", as USAGE says (D-291).
+	for _, r := range records {
+		if warn := r.grants(TierOwnClaimWarn); warn != (r.Harness == "claude" && r.Version == "2.1.354") {
+			t.Errorf("%s %s: own_claim_warn granted=%v", r.Harness, r.Version, warn)
+		}
+	}
 	exe := filepath.Join(t.TempDir(), "claude")
 	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0700); err != nil {
 		t.Fatal(err)

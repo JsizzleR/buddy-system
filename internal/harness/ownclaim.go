@@ -29,9 +29,9 @@ package harness
 //     context, D9 lifts in the gate and this refusal is the one line to move.
 //   - Claude: off and deny on every admitted build (deny is the envelope the
 //     start tier measures per build); warn only on a build every record of which
-//     grants TierOwnClaimWarn, earned by its own suite. No committed record
-//     grants it yet (D-081 writes no record over an existing one), so warn
-//     arrives with the next Claude qualification.
+//     grants TierOwnClaimWarn, earned by its own suite. Of the committed
+//     records 2.1.354's is the first to (D-291); D-081 writes no record over
+//     an existing one, so the builds before it stay without.
 //
 // STRICT, because a lax read is a silent off. Go decodes `"own_claim": null`
 // and `""` into an empty string (which is "absent", so off), folds a key's
