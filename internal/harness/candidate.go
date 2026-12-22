@@ -46,7 +46,9 @@ package harness
 // test is cooperative like everything else here (invariant 6). The Claude
 // built-in inventory is the code's whole known list: a candidate that ships a
 // different set refuses at reload_plugins, and that refusal is the finding,
-// because a new built-in needs reviewed code first (D-079).
+// because a new built-in needs reviewed code first (D-079). One exception, for
+// bytes a committed record already names: they take that record's list
+// (candidateBuiltins).
 
 import (
 	"bufio"
@@ -57,6 +59,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -138,15 +141,43 @@ func EnableQualificationCandidate(c QualificationCandidate) (*QualificationCandi
 		Executable: AdmissionFile{Path: execPath, SHA256: sum, Size: size}, Package: pkg, Gate: gateContract(c.Harness),
 		Evidence: AdmissionEvidence{Source: "qualification candidate typed on the adapter command line (D-080)", Note: "grants nothing outside a loopback qualification fixture"}}
 	if c.Harness == "claude" {
+		builtins, err := candidateBuiltins(c.Version, sum)
+		if err != nil {
+			return nil, err
+		}
 		// The candidate grants every tier its harness has, so the suite
 		// that earns own_claim_warn can launch the posture it measures.
 		rec.Tiers = append(rec.Tiers, TierOwnClaimWarn)
-		rec.Claude = &ClaudeAdmission{ModProfile: "builtin-only-" + c.Version, Builtins: append([]string(nil), claudeKnownBuiltins...)}
+		rec.Claude = &ClaudeAdmission{ModProfile: "builtin-only-" + c.Version, Builtins: builtins}
 	}
 	admissionRecords = func(string, string) ([]AdmissionRecord, error) { return []AdmissionRecord{rec}, nil }
 	candidateState.active = &bound
 	out := bound
 	return &out, nil
+}
+
+// candidateBuiltins is the inventory a Claude candidate must report. For bytes
+// a committed record names it is that record's, and nothing else is read from
+// the record. #225: the recovery and mixed-fleet suites run a Claude peer on the
+// recorded 2.1.312, which ships two built-ins; when the known list grew to
+// 2.1.354's six, both would have refused their peer. Matched on the whole sha256, never
+// on the version: other bytes that call themselves 2.1.312 get the known list.
+// It runs before the record set is replaced, so it reads the committed one.
+func candidateBuiltins(version, sum string) ([]string, error) {
+	records, err := admissionRecords("claude", "")
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range records {
+		if r.Harness != "claude" || r.Executable.SHA256 != sum {
+			continue
+		}
+		if r.Version != version {
+			return nil, refuse("candidate_mismatch", "a committed record names these bytes %s, not the typed %s", r.Version, version)
+		}
+		return slices.Clone(r.Claude.Builtins), nil
+	}
+	return slices.Clone(claudeKnownBuiltins), nil
 }
 
 // ActiveQualificationCandidate is the process's binding, or nil.

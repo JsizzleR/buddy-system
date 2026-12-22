@@ -3199,11 +3199,21 @@ check establishes a configuration observation, not that a hook ran. Claude also
 requires `hooks.mods` to be the admission record's Mod profile for the declared
 version, and the record's bytes to be the executable's. Before admitting input, the
 adapter reloads the launched child's plugins, checks that the native inventory is
-exactly the record's built-in list (today `cc-plugin-agents-md@builtin` and
-`cc-plugin-plugin-authoring@builtin`) at their built-in paths, and checks
-effective settings again. A record can list only built-ins the code knows. Missing or
+exactly the record's built-in list at their built-in paths, and checks
+effective settings again. Up to 2.1.312 that list is `cc-plugin-agents-md@builtin` and
+`cc-plugin-plugin-authoring@builtin`; 2.1.354 adds `privacy`, `flag-gate`, `flag` and
+`verbs`, named the same way. A record can list only built-ins the code knows. Missing or
 unexpected inventory and reload errors refuse. The first built-in includes a
 Mod; an empty optional plugin map never meant that all Mods were absent.
+
+Every Claude worker, started or resumed, runs with `DISABLE_AUTOUPDATER=1`,
+`DISABLE_TELEMETRY=1` and `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0`, whatever the
+adapter inherited, as in the runs that qualify a build. It sends no usage
+analytics and fetches no feature flags, and Claude Code documents what goes with
+the flags: ultrareview, the advisor, channels and some MCP features among others,
+and Remote Control where your organization requires Trusted Devices. A
+signed-in 2.1.354 without the second variable loads a `telemetry` built-in that no
+suite ran beside, and refuses. Your own sessions are not touched.
 The legacy `no_mods` assertion now refuses instead of granting admission.
 
 Each profile belongs to its record's exact build and is a startup compatibility snapshot.
@@ -3303,10 +3313,12 @@ before a resume refreshes the ledger.
 
 `--retained` replaces `--executable` with the pinned copy for the declared version,
 `~/.buddy/harness/<harness>/<version>-<sha8>/` plus the record's executable path
-(`claude`, or `bin/codex` inside a copied release tree). The interactive harness
+(`claude`; `claude.app/Contents/MacOS/claude` for a build that ships in
+`claude.app`; or `bin/codex` inside a copied release tree). The interactive harness
 updates itself and keeps only a few versions; a worker should run a copy kept
 outside that storage. The adapter never copies or fetches a binary: put the
-byte-exact copy there first (`ditto` of the file or release directory), and it is
+byte-exact copy there first (`ditto` of the file, the whole `claude.app` or the
+release directory; macOS kills a bare copy of 2.1.354's executable), and it is
 hashed like any other path. Workers and version probes run with
 `DISABLE_AUTOUPDATER=1`.
 

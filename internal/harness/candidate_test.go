@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -414,4 +415,60 @@ func TestCandidateCodexNoOwnClaimWarnTier(t *testing.T) {
 	if admissionVersionGrants("codex", "0.160.0", TierOwnClaimWarn) {
 		t.Fatal("a Codex candidate must never grant own_claim_warn")
 	}
+}
+
+// #225: a candidate whose exact bytes a committed record names must report
+// that record's built-ins, not the code's longer known list: two Codex
+// suites run a Claude peer on such a build. The match is the sha256 alone: other
+// bytes under the same version get the known list, and recorded bytes typed
+// under another version refuse. A record set that cannot be read refuses.
+func TestCandidateBuiltinsOfRecordedBytes(t *testing.T) {
+	two := []string{"cc-plugin-agents-md", "cc-plugin-plugin-authoring"}
+	for _, tc := range []struct {
+		name, version string
+		recorded      bool
+		want          []string
+		code          string
+	}{
+		{"recorded", claudeContractVersion, true, two, ""},
+		{"other-bytes-same-version", claudeContractVersion, false, claudeKnownBuiltins, ""},
+		{"recorded-other-version", "2.1.290", true, nil, "candidate_mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, _, _ := claudeFixture(t)
+			exe := b.(*claudeBackend).executable
+			r := testRecord(t, "claude", claudeContractVersion, exe, TierStart)
+			r.Claude = &ClaudeAdmission{ModProfile: r.Claude.ModProfile, Builtins: two}
+			if !tc.recorded {
+				r.Executable.SHA256 = strings.Repeat("a", 64)
+			}
+			withAdmissions(t, r)
+			err := withCandidate(t, QualificationCandidate{Harness: "claude", Version: tc.version, Artifact: exe, SHA256: sha(t, exe)})
+			if AdmissionCode(err) != tc.code || (err != nil) != (tc.code != "") {
+				t.Fatalf("got %v, want %q", err, tc.code)
+			}
+			if err != nil {
+				return
+			}
+			got, err := admissionRecords("claude", "")
+			if err != nil || len(got) != 1 || !slices.Equal(got[0].Claude.Builtins, tc.want) {
+				t.Fatalf("candidate built-ins %+v %v, want %q", got, err, tc.want)
+			}
+			// Nothing else comes from the record, which grants start alone.
+			if !got[0].grants(TierResume) {
+				t.Fatal("the candidate took the record's tiers")
+			}
+		})
+	}
+	t.Run("unreadable-records", func(t *testing.T) {
+		b, _, _ := claudeFixture(t)
+		exe := b.(*claudeBackend).executable
+		withAdmissions(t)
+		admissionRecords = func(string, string) ([]AdmissionRecord, error) {
+			return nil, refuse("admission_unreadable", "test")
+		}
+		if err := withCandidate(t, QualificationCandidate{Harness: "claude", Version: claudeContractVersion, Artifact: exe, SHA256: sha(t, exe)}); AdmissionCode(err) != "admission_unreadable" {
+			t.Fatalf("got %v", err)
+		}
+	})
 }

@@ -19,6 +19,7 @@ import (
 const claudeFake = `#!/usr/bin/env python3
 import json,sys
 if __import__('os').environ.get('DISABLE_AUTOUPDATER')!='1': sys.exit(7)
+if '--version' not in sys.argv and [__import__('os').environ.get(k) for k in ('DISABLE_TELEMETRY','CLAUDE_CODE_EXPERIMENTAL_CODE_MODE')]!=['1','0']: sys.exit(8)
 if '--version' in sys.argv:
  print('2.1.289 (Claude Code)'); sys.exit(0)
 def emit(v):
@@ -30,7 +31,7 @@ for line in sys.stdin:
  if m['type']=='control_request':
   body={}
   if m['request']['subtype']=='reload_plugins':
-   body={'plugins':[{'name':'cc-plugin-agents-md','path':'builtin','source':'cc-plugin-agents-md@builtin'},{'name':'cc-plugin-plugin-authoring','path':'builtin','source':'cc-plugin-plugin-authoring@builtin'}],'error_count':0,'mcpServers':[]}
+   body={'plugins':[{'name':n,'path':'builtin','source':n+'@builtin'} for n in ('cc-plugin-agents-md','cc-plugin-privacy','cc-plugin-plugin-authoring','cc-plugin-flag-gate','cc-plugin-flag','cc-plugin-verbs')],'error_count':0,'mcpServers':[]}
   if m['request']['subtype']=='get_settings':
    body={'effective':json.load(open(sys.argv[sys.argv.index('--settings')+1]))}
   emit({'type':'control_response','response':{'subtype':'success','request_id':m['request_id'],'response':body}})
@@ -366,7 +367,7 @@ func TestClaudeUnqualifiedExactVersionRefused(t *testing.T) {
 // before any user input. An enabled but harmless observer still refuses: the
 // bounded profile does not infer privileges from an arbitrary plugin's name.
 func TestClaudeNativeModProfileBeforeInput(t *testing.T) {
-	const baseline = `{'plugins':[{'name':'cc-plugin-agents-md','path':'builtin','source':'cc-plugin-agents-md@builtin'},{'name':'cc-plugin-plugin-authoring','path':'builtin','source':'cc-plugin-plugin-authoring@builtin'}],'error_count':0,'mcpServers':[]}`
+	const baseline = `{'plugins':[{'name':n,'path':'builtin','source':n+'@builtin'} for n in ('cc-plugin-agents-md','cc-plugin-privacy','cc-plugin-plugin-authoring','cc-plugin-flag-gate','cc-plugin-flag','cc-plugin-verbs')],'error_count':0,'mcpServers':[]}`
 	for _, test := range []struct{ name, mutate, want string }{
 		{"missing inventory", `body.pop('plugins')`, "differs from the qualified builtin profile"},
 		{"null inventory", `body['plugins']=None`, "differs from the qualified builtin profile"},
@@ -1147,5 +1148,95 @@ func TestClaudeUnsupportedPermissionGetsNativeDeny(t *testing.T) {
 		if err := c.permission(json.RawMessage(malformed.id), json.RawMessage(malformed.raw)); err == nil || writes != 0 {
 			t.Fatalf("malformed request answered with a guess: %s %s (writes %d)", malformed.id, malformed.raw, writes)
 		}
+	}
+}
+
+// #225: a worker, started or resumed, runs under the switches its build was
+// qualified with, over whatever the adapter inherited. The fake exits 8
+// without them, so the launch itself is the observation; the control row shows
+// that the fake checks (no override, a hostile inheritance: refused).
+func TestClaudeWorkerEnvironment(t *testing.T) {
+	saved := claudeWorkerEnv
+	t.Cleanup(func() { claudeWorkerEnv = saved })
+	for _, mode := range []string{"start", "resume"} {
+		for _, pinned := range []bool{true, false} {
+			t.Run(mode+"/"+strconv.FormatBool(pinned), func(t *testing.T) {
+				b, launch, ctx := claudeFixture(t)
+				t.Setenv("DISABLE_AUTOUPDATER", "")
+				t.Setenv("DISABLE_TELEMETRY", "")
+				t.Setenv("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", "1")
+				claudeWorkerEnv = saved
+				if !pinned {
+					claudeWorkerEnv = []string{"DISABLE_AUTOUPDATER=1"}
+				}
+				var err error
+				if mode == "resume" {
+					fake := strings.ReplaceAll(claudeFake, "--session-id", "--resume")
+					if err := os.WriteFile(b.(*claudeBackend).executable, []byte(fake), 0700); err != nil {
+						t.Fatal(err)
+					}
+					_, err = b.Resume(ctx, launch, launch.NativeSessionID, testAuthorization(t))
+				} else {
+					_, err = b.Start(ctx, launch, testAuthorization(t))
+				}
+				if (err == nil) != pinned {
+					t.Fatalf("pinned %v: %v", pinned, err)
+				}
+			})
+		}
+	}
+}
+
+// The launch compares with the RECORD's list, not the code's known one: under
+// a two-name record the two start and today's six refuse.
+func TestClaudeLaunchComparesTheRecordsList(t *testing.T) {
+	const six = "('cc-plugin-agents-md','cc-plugin-privacy','cc-plugin-plugin-authoring','cc-plugin-flag-gate','cc-plugin-flag','cc-plugin-verbs')"
+	two := []string{"cc-plugin-agents-md", "cc-plugin-plugin-authoring"}
+	for _, reports := range []int{2, 6} {
+		t.Run(strconv.Itoa(reports), func(t *testing.T) {
+			b, launch, ctx := claudeFixture(t)
+			exe := b.(*claudeBackend).executable
+			fake := claudeFake
+			if reports == 2 {
+				fake = strings.Replace(claudeFake, six, "('cc-plugin-agents-md','cc-plugin-plugin-authoring')", 1)
+			}
+			if err := os.WriteFile(exe, []byte(fake), 0700); err != nil {
+				t.Fatal(err)
+			}
+			r := testRecord(t, "claude", claudeContractVersion, exe, TierStart)
+			r.Claude = &ClaudeAdmission{ModProfile: r.Claude.ModProfile, Builtins: two}
+			withAdmissions(t, r)
+			_, err := b.Start(ctx, launch, testAuthorization(t))
+			if reports == 2 && err != nil {
+				t.Fatalf("positive control: %v", err)
+			}
+			if reports == 6 && (err == nil || !strings.Contains(err.Error(), "differs from the qualified builtin profile")) {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
+
+// A reply whose payload is given twice, the second in another spelling: the
+// inventory the check reads must be the one the native named first, or none.
+func TestClaudeControlReplySpellingRefuses(t *testing.T) {
+	const reply = `emit({'type':'control_response','response':{'subtype':'success','request_id':m['request_id'],'response':body}})`
+	for _, extra := range []string{"", ",'Response':body", ",'re\u017fponse':body", "},'session_id':'other','Session_ID':''"} {
+		t.Run(extra, func(t *testing.T) {
+			b, launch, ctx := claudeFixture(t)
+			spelled := strings.Replace(reply, "'response':body", "'response':body"+extra, 1)
+			if strings.HasPrefix(extra, "}") { // beside the reply, not in it
+				spelled = strings.Replace(spelled, "''}})", "''})", 1)
+			}
+			fake := strings.Replace(claudeFake, reply, spelled, 1)
+			if err := os.WriteFile(b.(*claudeBackend).executable, []byte(fake), 0700); err != nil {
+				t.Fatal(err)
+			}
+			withAdmissions(t, testRecord(t, "claude", claudeContractVersion, b.(*claudeBackend).executable, TierStart))
+			_, err := b.Start(ctx, launch, testAuthorization(t))
+			if (err == nil) != (extra == "") {
+				t.Fatalf("got %v", err)
+			}
+		})
 	}
 }

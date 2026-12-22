@@ -9,19 +9,20 @@ D-numbers and its fences; this text is the GIVEN in full, and it binds exactly a
 charter does (D-128). The chosen set and why the rest stay in full: D-128.
 
 72. **Claude admission uses a pinned native built-in Mod profile (D-071).**
-    `hooks.mods: "builtin-only-<version>"` selects the separately checked profile
-    matching the exact declared and observed native version. The admitted pairs are
-    the committed admission records (D-079), not this GIVEN; each new build joins
-    only after its own qualification. Start and resume reject a cross-version/profile pair;
+    `hooks.mods: "builtin-only-<version>"` selects the profile
+    of the exact declared and observed native version. The admitted pairs are
+    the committed records (D-079), not this GIVEN; a new build joins
+    only by its own qualification. Start and resume reject a cross-version/profile pair;
     no semver range or automatic conversation upgrade is admitted. Legacy
-    `no_mods` evidence refuses. The adapter checks effective settings, reloads
-    plugins in its owned child before input, requires exactly the two expected
+    `no_mods` refuses. The adapter checks effective settings, reloads
+    plugins in its owned child before input, requires exactly the record's
     native built-ins with their source/path identities and no reload errors,
-    then checks effective settings again. Missing/additional inventory refuses.
-    The agents-md built-in contains a Mod, so empty optional configuration is
-    not evidence of Mod absence. This is a startup snapshot, not continuous
+    then checks settings again. Missing/additional inventory refuses.
+    Every worker runs with `DISABLE_TELEMETRY=1` and Code Mode off, as the suites do.
+    Built-ins include Mods, so empty optional configuration is
+    no evidence of absence. This is a startup snapshot, not continuous
     attestation, plugin startup isolation or a read-only diagnostic. Native
-    initialization/reload precedes inventory admission. Actual native claim denial is a
+    initialization/reload precedes inventory admission. Native claim denial is a
     separate check; optional/managed Mods outside the profile and later native
     configuration changes remain unqualified.
 

@@ -97,11 +97,33 @@ const (
 )
 
 // claudeKnownBuiltins are the built-in plugin identities whose meaning this
-// code has reviewed: agents-md is a context Mod, plugin-authoring a skill
-// without Mod code. A record may list a subset; a native inventory must then
+// code has reviewed. A record may list a subset; a native inventory must then
 // equal the record's list exactly. A new built-in needs reviewed code here
-// first, because its name says nothing about what it can override.
-var claudeKnownBuiltins = []string{"cc-plugin-agents-md", "cc-plugin-plugin-authoring"}
+// first, because its name says nothing about what it can override: a Mod's
+// tool.check runs after the PreToolUse gate and CAN answer allow over its deny
+// (measured, qualify-claude-mods.py's native-mod-override).
+//
+//   - agents-md: a context Mod (loads AGENTS.md). plugin-authoring: a skill, no
+//     Mod code. Both since 2.1.291.
+//   - privacy (2.1.354, #225): source read. Its tool.check passes the verdict
+//     beneath it on, or denies; it never allows. It reads the script files a
+//     shell line names and .git/config, and runs `git config --get user.email`.
+//     No network, prompt or wake.
+//   - flag-gate, flag, verbs (2.1.354, #225): source NOT published. By the
+//     binary's own words the first two bound a Mod's feature-flag reads and
+//     verbs is the spinner's wording. A description is not evidence: a record
+//     can name them only after the Mods suite, on its bytes and with exactly
+//     its list loaded, sees the gate's deny hold for Edit, Write and
+//     NotebookEdit, and the operator's refusal decide where the gate failed.
+//
+// NOT here, on purpose: telemetry, which a signed-in 2.1.354 also loads. Every
+// suite runs with DISABLE_TELEMETRY=1, so no run ever measured it, and the
+// adapter gives its workers the same switch (claudeWorkerEnv).
+//
+// qualify-release.py reads the quoted names out of this initializer: keep
+// every comment outside its braces.
+var claudeKnownBuiltins = []string{"cc-plugin-agents-md", "cc-plugin-privacy", "cc-plugin-plugin-authoring",
+	"cc-plugin-flag-gate", "cc-plugin-flag", "cc-plugin-verbs"}
 
 type suiteRequirement struct{ Suite, Runner, Checker string }
 

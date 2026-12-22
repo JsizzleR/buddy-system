@@ -22,8 +22,18 @@ record another. Here one process holds the sha256 from the copy to the record.
 THE STEPS, AND THE FAILURE EACH ONE PREVENTS.
  1. Read the executable's `--version` (DISABLE_AUTOUPDATER=1) and hash it.
  2. RETAIN it at ~/.buddy/harness/<harness>/<version>-<sha8>/ (Claude: the one
-    Mach-O as `claude`; Codex: the whole release tree, because Codex execs its
-    sidecars by relative path and D-079 hashes all of them). Copied with ditto
+    Mach-O as `claude`, or the whole `claude.app` when the build ships in one;
+    Codex: the whole release tree, because Codex execs its
+    sidecars by relative path and D-079 hashes all of them). WHY THE BUNDLE
+    (#225): 2.1.354's signature binds the bundle's Info.plist, so the kernel
+    SIGKILLs a copy of the bare Mach-O (amfid: "The signature on the file is
+    invalid"), and a round would have died at its first suite. The staged copy
+    must therefore answer `--version` as the source did before it is renamed.
+    The record still pins the Mach-O alone, so a bundle must hold exactly
+    2.1.354's four files (BUNDLE_FILES), one of them code: a later build that
+    adds a helper or a library refuses here, or it would be admitted unpinned.
+    codesign refuses a changed Info.plist (measured); whether the kernel does
+    was not measured. Copied with ditto
     into a stage directory beside the target, verified entry by entry against
     the source, then renamed into place: a half-copied package is never at the
     target path. An existing package is NEVER overwritten: if it is byte-identical
@@ -140,7 +150,9 @@ def entries(root):
     and per file sha256 and size, per link its target. Special files refuse."""
     root = pathlib.Path(root)
     out = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    def unreadable(error):
+        raise Refusal("cannot list the package: " + str(error))
+    for dirpath, dirnames, filenames in os.walk(root, onerror=unreadable):
         dirnames.sort()
         for name in sorted(dirnames + filenames):
             p = pathlib.Path(dirpath) / name
@@ -159,12 +171,22 @@ def entries(root):
     return out
 
 
+# Every non-directory entry of 2.1.354's claude.app. The last is the notarization
+# ticket's own file, not code.
+BUNDLE_FILES = ["Contents/Info.plist", "Contents/MacOS/claude", "Contents/_CodeSignature/CodeResources", "Contents/CodeResources"]
+
+
 def source_of(harness, executable):
     """(artifact, package source, path of the executable inside the package)."""
     artifact = pathlib.Path(executable).expanduser().resolve(strict=True)
     if not artifact.is_file():
         raise Refusal(str(artifact) + " is not a regular file")
     if harness == "claude":
+        if artifact.parts[-4:] == ("claude.app", "Contents", "MacOS", "claude"):
+            snapshot(harness, artifact.parents[2])  # refuses other files before the source is run
+            return artifact, artifact.parents[2], "claude.app/Contents/MacOS/claude"
+        if any(part.lower().endswith(".app") for part in artifact.parts[:-1]):
+            raise Refusal("a Claude build in a bundle is claude.app/Contents/MacOS/claude, not " + str(artifact))
         return artifact, artifact, "claude"
     if artifact.name != "codex" or artifact.parent.name != "bin":
         raise Refusal("a Codex executable is bin/codex inside its release tree, not " + str(artifact))
@@ -172,10 +194,16 @@ def source_of(harness, executable):
 
 
 def snapshot(harness, package):
-    """What a retained copy must equal: the tree's entries, or for Claude the
-    one file's mode, digest and size."""
-    if harness == "codex":
-        return entries(package)
+    """What a retained copy must equal: the tree's entries, or for a bare
+    Claude Mach-O the one file's mode, digest and size."""
+    if harness == "codex" or pathlib.Path(package).suffix == ".app":
+        got = entries(package)
+        # Here, on the very listing the copy is compared with: a check made
+        # earlier missed a file added before the copy (Codex code pass).
+        held = [(x["path"], x["type"]) for x in got if x["type"] != "dir"]
+        if harness == "claude" and sorted(held) != sorted((f, "file") for f in BUNDLE_FILES):
+            raise Refusal("claude.app holds other files than the reviewed four, and a record pins only its executable: " + repr(held))
+        return got
     st = os.stat(package)
     return [{"path": "claude", "type": "file", "mode": "%04o" % stat.S_IMODE(st.st_mode),
              "sha256": admission.sha256(package), "size": st.st_size}]
@@ -185,31 +213,47 @@ def ditto(src, dst):
     subprocess.run(["ditto", str(src), str(dst)], check=True, capture_output=True)
 
 
-def retain(harness, package, version, sha, home, copier=ditto):
+def placed(harness, package, root):
+    """Where package sits under a retained root: Codex's tree IS the root, a
+    Claude bundle keeps its name, a bare Mach-O is `claude`."""
+    if harness == "codex":
+        return root
+    return root / ("claude.app" if pathlib.Path(package).suffix == ".app" else "claude")
+
+
+def retain(harness, package, version, sha, home, copier=ditto, runs=None):
     """Copy package to <home>/.buddy/harness/<harness>/<version>-<sha8>/ and
-    return (target, "copied"|"reused"). See step 2 in the module comment."""
+    return (target, "copied"|"reused"). See step 2 in the module comment.
+    runs(root) raises when the copy under root does not run; a staged copy
+    that does not is never retained."""
+    runs = runs or (lambda root: None)
     want = snapshot(harness, package)
     base = pathlib.Path(home) / ".buddy" / "harness" / harness
     target = base / (version + "-" + sha[:8])
     if os.path.lexists(target):
-        if target.is_symlink() or not target.is_dir() or snapshot(harness, target / "claude" if harness == "claude" else target) != want:
+        # A link in the copy's place would be "reused" while the bytes stay
+        # the updater's to delete.
+        copy = placed(harness, package, target)
+        if target.is_symlink() or not target.is_dir() or copy.is_symlink() or not copy.exists() or snapshot(harness, copy) != want:
             raise Refusal("retained package " + str(target) + " exists and differs from the source; it is never overwritten")
+        runs(target)
         return target, "reused"
     base.mkdir(parents=True, exist_ok=True)
     stage = pathlib.Path(tempfile.mkdtemp(prefix=".stage-", dir=base))
     try:
         os.chmod(stage, 0o755)
-        copier(package, stage / "claude" if harness == "claude" else stage)
-        got = snapshot(harness, stage / "claude" if harness == "claude" else stage)
+        copier(package, placed(harness, package, stage))
+        got = snapshot(harness, placed(harness, package, stage))
         if got != want:
             raise Refusal("the staged copy does not match the source entry for entry; nothing retained")
         if snapshot(harness, package) != want:
             raise Refusal("the source changed while it was copied; nothing retained")
+        runs(stage)
         os.rename(stage, target)
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
         raise
-    if snapshot(harness, target / "claude" if harness == "claude" else target) != want:
+    if snapshot(harness, placed(harness, package, target)) != want:
         raise Refusal("the retained package changed after the rename: " + str(target))
     return target, "copied"
 
@@ -404,7 +448,16 @@ def qualify(harness, executable, home, out_root, peer=None, today=None, git=None
         if not any(peer_sha in shas for shas in admission.recorded("claude", pathlib.Path(out_root) / "internal/harness/admissions").values()):
             raise Refusal("--claude-peer must be a recorded Claude build's bytes")
     head, clean = git["head"](), git["clean"]()
-    target, how = retain(harness, package, version, sha, home, copier)
+
+    def runs(root):
+        try:
+            got = (probe or admission.version_text)(harness, root / exe_path)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            raise Refusal("the copy at " + str(root) + " does not run: " + str(e)) from None
+        if got != text:
+            raise Refusal("the copy at " + str(root) + " answers " + repr(got) + ", its source " + repr(text))
+
+    target, how = retain(harness, package, version, sha, home, copier, runs)
     retained = target / exe_path
     if admission.sha256(retained) != sha:
         raise Refusal("the retained executable is not the bytes that were hashed")
@@ -414,6 +467,8 @@ def qualify(harness, executable, home, out_root, peer=None, today=None, git=None
     logs = pathlib.Path(logs or tempfile.mkdtemp(prefix="buddy-qualify-release-", dir="/private/tmp"))
     evidence_rel = "docs/admissions/%s-%s-%s" % (today, harness, tag)
     evidence_dir = pathlib.Path(out_root) / evidence_rel
+    if evidence_dir.exists():  # found only after every suite had run, before
+        raise Refusal("evidence for this build and day already exists: " + evidence_rel)
     results, outputs = [], {}
     for tier in HARNESS_TIERS[harness]:
         for suite, runner, checker in suites[tier]:
@@ -516,7 +571,13 @@ def self_test():
          suites["claude"]["own_claim_warn"] == [("claude-own-claim", "qualify-claude-own-claim.py", "check-claude-own-claim.py")] and
          "own_claim_warn" not in suites["codex"])
     contracts, builtins, gate = code_constants(go)
-    case("code_constants_parsed", contracts["claude"] and builtins and gate["codex"]["command"].startswith("'<adapter>'"))
+    case("code_constants_parsed", contracts["claude"] and gate["codex"]["command"].startswith("'<adapter>'"))
+    # The writer takes every quoted string inside the Go initializer, so a
+    # quoted word in a comment there would join the record, and a brace would
+    # cut the list short (Codex design pass, #225). The names are written here
+    # a second time so either shows.
+    case("known_builtins_parsed_exactly", builtins == ["cc-plugin-" + n for n in (
+        "agents-md", "privacy", "plugin-authoring", "flag-gate", "flag", "verbs")])
     # run_suite finds a receipt only by a RECEIPT= or ROOT= line. The first
     # native release run (2.1.299, 2026-10-13) found none for claude-mods,
     # which printed only a JSON summary: its 38/38 run counted as "no
@@ -656,6 +717,106 @@ def self_test():
         s6 = qualify("claude", src, home, tmp / "dirty", today="2026-10-13", git=dirty, suite_runner=r6, checker_runner=c6,
                      copier=None, probe=probe, logs=tmp, admission_go=go)
         case("dirty_tree_writes_no_record", not (tmp / "dirty").exists() and s6["granted"] and "dirty" in s6["record"])
+        # #225: a build that ships in claude.app is retained as the whole
+        # bundle and recorded at its path inside it; a copy that does not run
+        # is refused before any suite, and nothing of it is left retained.
+        app = home / "bundles" / "b1" / "claude.app"
+        mach = app / "Contents/MacOS/claude"
+        mach.parent.mkdir(parents=True)
+        mach.write_bytes(b"bundled claude 9.9.9\n")
+        mach.chmod(0o755)
+        (app / "Contents/_CodeSignature").mkdir()
+        for f in ("Info.plist", "CodeResources", "_CodeSignature/CodeResources"):
+            (app / "Contents" / f).write_bytes(b"<plist/>\n")
+        (home / "versions" / "bundled").symlink_to(mach)
+        bsha = admission.sha256(mach)
+        tag = "9.9.9-" + bsha[:8]
+        kept = home / ".buddy/harness/claude" / tag
+        started = []
+
+        def bundled(name, copier=None, probe=probe):
+            r, c = fake_suites()
+
+            def counted(*a):
+                started.append(a[1])
+                return r(*a)
+            qualify("claude", home / "versions/bundled", home, tmp / name, today="2026-10-13", git=git, suite_runner=counted,
+                    checker_runner=c, copier=copier or (lambda a, b: shutil.copytree(a, b, symlinks=True)), probe=probe, logs=tmp, admission_go=go)
+            return json.loads((tmp / name / "internal/harness/admissions/claude" / tag / "admission.json").read_text())
+
+        def killed(h, p):
+            if ".buddy" in pathlib.Path(p).parts:
+                raise RuntimeError("--version failed")
+            return probe(h, p)
+
+        def refused(want, *a, **kw):
+            try:
+                bundled(*a, **kw)
+            except Refusal as e:
+                return want in str(e)
+            return False
+        case("copy_that_does_not_run_refused_before_any_suite", refused("does not run", "bundle-killed", probe=killed) and
+             not started and not kept.exists() and not list(kept.parent.glob(".stage-*")))
+        case("copy_answering_another_version_refused", refused("answers", "bundle-other",
+             probe=lambda h, p: "9.9.8 (Claude Code)" if ".buddy" in pathlib.Path(p).parts else probe(h, p)) and not started and not kept.exists())
+        brec = bundled("bundle")
+        case("bundle_retained_whole_and_recorded_at_its_path", started and entries(kept / "claude.app") == entries(app) and
+             os.listdir(kept) == ["claude.app"] and
+             brec["executable"] == {"path": "claude.app/Contents/MacOS/claude", "sha256": bsha, "size": mach.stat().st_size})
+        case("identical_bundle_reused", retain("claude", app, "9.9.9", bsha, home, copier=None)[1] == "reused")
+        started.clear()
+        shutil.rmtree(tmp / "bundle" / "internal/harness/admissions/claude" / tag)
+        case("old_evidence_refused_before_any_suite", refused("already exists", "bundle") and not started)
+        case("reused_copy_that_does_not_run_refused", refused("does not run", "bundle-reuse-killed", probe=killed) and
+             not started and kept.exists())
+        (kept / "claude.app/Contents/Info.plist").write_bytes(b"<other/>\n")
+        case("bundle_with_another_info_plist_never_reused", refused("differs from the source", "bundle-plist"))
+        shutil.rmtree(kept / "claude.app")
+        case("package_without_the_bundle_never_reused", refused("differs from the source", "bundle-gone"))
+        (kept / "claude.app").symlink_to(app)
+        case("link_to_the_source_bundle_never_reused", refused("differs from the source", "bundle-link"))
+        helper = app / "Contents/helper"
+        helper.write_bytes(b"x")
+        asked = []
+        case("bundle_with_another_file_refused_before_it_runs", refused("other files", "bundle-helper",
+             probe=lambda h, p: asked.append(p) or probe(h, p)) and not asked)
+        helper.unlink()
+
+        def late(h, p):
+            helper.write_bytes(b"x")  # after the source was found, before it is copied
+            return probe(h, p)
+        case("bundle_with_a_file_added_late_refused", refused("other files", "bundle-helper-late", probe=late))
+        helper.unlink()
+        shut = app / "Contents/shut"
+        shut.mkdir()
+        shut.chmod(0)
+        case("bundle_with_an_unreadable_directory_refused", refused("cannot list", "bundle-shut"))
+        shut.chmod(0o755)
+        shut.rmdir()
+        helper.symlink_to("/bin/sh")
+        case("bundle_with_a_link_refused", refused("other files", "bundle-helper-link"))
+        (home / ".buddy/harness/claude" / ("9.9.6-" + sha[:8])).mkdir()
+        try:
+            retain("claude", src, "9.9.6", sha, home, copier=None)
+            case("empty_package_refused_for_a_bare_build", False)
+        except Refusal:
+            case("empty_package_refused_for_a_bare_build", True)
+        odd = home / "bundles" / "b2" / "other.app" / "claude"
+        odd.parent.mkdir(parents=True)
+        odd.write_bytes(b"x")
+        try:
+            loud = home / "bundles" / "b3" / "claude.APP" / "Contents/MacOS/claude"
+            loud.parent.mkdir(parents=True)
+            loud.write_bytes(b"x")
+            source_of("claude", loud)
+            case("bundle_suffix_in_another_case_refused", False)
+        except Refusal:
+            case("bundle_suffix_in_another_case_refused", True)
+        try:
+            source_of("claude", odd)
+            case("another_bundle_layout_refused", False)
+        except Refusal:
+            case("another_bundle_layout_refused", source_of("claude", src)[1:] == (src.resolve(), "claude"))
         tree = home / "rel" / "bin"
         tree.mkdir(parents=True)
         (tree / "codex").write_bytes(b"fake codex\n")

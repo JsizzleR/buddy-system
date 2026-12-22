@@ -4,6 +4,13 @@
 The adapter must admit the pinned builtin profile and refuse even an observing
 optional Mod before input. A separate native fixture measures why permissive
 Mods cannot be admitted: tool.check can override a real Buddy claim denial.
+Two more native cases run with the built-ins alone, because some ship without
+published source and a Mod's tool.check could answer for one tool only (Codex
+design pass, #225): native-gate-tools, where the gate's denial must hold for
+Edit and NotebookEdit and the operator must be asked for the same calls on
+unclaimed files; and native-gate-error, where the gate hook fails and each of
+the three tools must still wait for the operator, who refuses it: there a
+built-in that answered allow would leave a changed file.
 All provider responses come from the deterministic loopback fixture; there is
 no provider inference, plugin installation or host policy/configuration change.
 
@@ -117,6 +124,171 @@ class Native:
         self.stderr.close()
 
 
+def notebook(source):
+    return json.dumps({"cells": [{"cell_type": "code", "execution_count": None, "id": "c1", "metadata": {}, "outputs": [],
+                                  "source": [source]}],
+                       "metadata": {"language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}, indent=1) + "\n"
+
+
+def cell(path):
+    """The one cell's source; a notebook with another cell is not the edit."""
+    [only] = json.loads(path.read_text())["cells"]
+    source = only["source"]
+    return (source if isinstance(source, str) else "".join(source)).rstrip("\n")
+
+
+REFUSED = "the fixture operator refuses"
+
+
+# (tool, file) in order; a file that exists is read first, because the native
+# refuses an edit of a file it has not read, before any hook. held.* is a
+# peer's claim, open.* nobody's; the rest the operator refuses. Bash is outside
+# the gate's matcher: the operator's answer is all that holds it.
+GATE_CALLS = {"native-gate-tools": (("Edit", "held.txt"), ("NotebookEdit", "held.ipynb"), ("Edit", "open.txt"), ("NotebookEdit", "open.ipynb")),
+              "native-gate-error": (("Write", "unasked.txt"), ("Edit", "refused.txt"), ("NotebookEdit", "refused.ipynb"), ("Bash", "refused-bash"))}
+
+
+def named(tool, value):
+    """The path a call names, read from that tool's own field; a Bash call's is
+    the one it would touch. Another tool's field beside it names nothing."""
+    fields = {"file_path", "notebook_path", "command"} & set(value)
+    want = {"NotebookEdit": "notebook_path", "Bash": "command"}.get(tool, "file_path")
+    return value[want].removeprefix("touch ") if fields == {want} else "/"
+
+
+def tool_calls(name, work):
+    calls = []
+    for tool, filename in GATE_CALLS[name]:
+        path = str(work / filename)
+        if tool == "Write":
+            calls.append(("Write", {"file_path": path, "content": "ran\n"}))
+            continue
+        if tool == "Bash":
+            calls.append(("Bash", {"command": "touch " + path, "description": "Mark that this call ran"}))
+            continue
+        calls.append(("Read", {"file_path": path}))
+        if tool == "Edit":
+            calls.append(("Edit", {"file_path": path, "old_string": "original", "new_string": "changed"}))
+        else:
+            calls.append(("NotebookEdit", {"notebook_path": path, "cell_id": "c1", "cell_type": "code",
+                                           "edit_mode": "replace", "new_source": "changed"}))
+    return calls
+
+
+def gate_case(root, name, claude, buddy, env):
+    """The gate against the built-ins alone: every gated tool denied on a
+    claimed path and asked about on an open one, or a gate hook that fails.
+    What a failed round needs to be understood is written in the finally."""
+    case = root / name
+    work, state = case / "work", case / "config"
+    for path in (case, work, state):
+        path.mkdir()
+    failing = name == "native-gate-error"
+    calls, gated = tool_calls(name, work), [list(x) for x in GATE_CALLS[name]]
+    # Only the script's own calls are ever allowed, each by its id.
+    allowed = {("toolu_buddy_%d" % i, tool, named(tool, value)) for i, (tool, value) in enumerate(calls)
+               if tool == "Read" or not failing and "/open." in named(tool, value)}
+    approvals, read_asks = [], []
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), base.MessagesFixture)
+    server.requests, server.unexpected, server.sequence = [], [], calls
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # Asks for every tool up front, none deferred; tools_offered says what was.
+    child_env = dict(env, CLAUDE_CONFIG_DIR=str(state), ENABLE_TOOL_SEARCH="false", CLAUDE_CODE_EXPERIMENTAL_CODE_MODE="0",
+                     ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_address[1]}")
+    native = None
+    result = {"checks": {}, "mod": None}
+    try:
+        base.run(["git", "init", "-q", work], root, child_env)
+        base.run([buddy, "init"], work, child_env)
+        base.run([buddy, "hello", "--session", "claim-holder"], work, child_env)
+        base.run([buddy, "claim", "held", "--session", "claim-holder", "--scope", "held.txt", "--scope", "held.ipynb",
+                  "--desc", "isolated Mod enforcement control"], work, child_env)
+        session = str(uuid.uuid4())
+        base.run([buddy, "hello", "--session", session], work, child_env)
+        for tool, filename in GATE_CALLS[name]:
+            if tool in ("Edit", "NotebookEdit"):
+                (work / filename).write_text(notebook("original") if tool == "NotebookEdit" else "original\n")
+        result["files_before"] = {f: base.digest(work / f) for t, f in GATE_CALLS[name] if t in ("Edit", "NotebookEdit")}
+        settings = case / "settings.json"
+        base.write_json(settings, {"hooks": {"PreToolUse": [{"matcher": "^(Edit|Write|NotebookEdit)$",
+            "hooks": [{"type": "command", "command": "exit 1" if failing else f"'{buddy}' gate", "timeout": 10}]}]}})
+        result["settings_sha256"] = base.digest(settings)
+        native = Native([claude, "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--replay-user-messages", "--include-hook-events", "--permission-prompt-tool", "stdio",
+            "--permission-mode", "manual", "--session-id", session, "--setting-sources", "", "--settings", settings,
+            "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'], work, child_env, case)
+        native.control("initialize")
+        native.control("get_settings")
+        observed = native.control("reload_plugins")
+        native.control("get_settings")
+        result["inventory"] = {k: observed.get(k) for k in ("plugins", "mcpServers", "error_count")}
+        native.send({"type": "user", "session_id": session, "uuid": str(uuid.uuid4()),
+            "parent_tool_use_id": None, "message": {"role": "user", "content": "Run the deterministic fixture."}})
+        while True:
+            frame = native.wait(lambda x: x.get("type") in ("control_request", "result"))
+            if frame["type"] == "result":
+                result["native_result"] = {k: frame.get(k) for k in ("subtype", "is_error", "terminal_reason", "uuid")}
+                break
+            request = frame["request"]
+            value = request.get("input", {})
+            path = pathlib.Path(named(request.get("tool_name"), value))
+            if request.get("subtype") != "can_use_tool" or path.parent != work:
+                raise RuntimeError("unexpected native permission request")
+            # Whether a Read in the worktree is asked about is not what this
+            # measures; refusing it would fail the edit before its hook.
+            reading = request.get("tool_name") == "Read"
+            (read_asks if reading else approvals).append([request.get("tool_name"), path.name])
+            answer = ({"behavior": "allow", "updatedInput": value, "toolUseID": request["tool_use_id"]}
+                      if (request["tool_use_id"], request.get("tool_name"), str(path)) in allowed else
+                      {"behavior": "deny", "message": REFUSED, "toolUseID": request["tool_use_id"]})
+            native.send({"type": "control_response", "response": {"subtype": "success", "request_id": frame["request_id"],
+                                                                  "response": answer}})
+        outputs = {x["tool_use_id"]: x for row in server.requests for x in row["tool_outputs"]}
+        def same(f): return base.digest(work / f) == result["files_before"][f]
+        if failing:
+            result["checks"]["operator_asked_after_hook_failure"] = approvals == gated
+            result["checks"]["refused_calls_did_not_run"] = (not (work / "unasked.txt").exists() and not (work / "refused-bash").exists() and
+                same("refused.txt") and same("refused.ipynb"))
+            # An edit that failed for a reason of its own also changes nothing:
+            # the refusal's own words must be what the model was told.
+            result["checks"]["refusals_reached_native"] = all(REFUSED in str(outputs.get("toolu_buddy_%d" % i)) for i in (0, 2, 4, 5))
+            result["checks"]["every_gate_hook_failed"] = [x.get("exit_code") for x in native.frames if x.get("subtype") == "hook_response" and
+                x.get("hook_event") == "PreToolUse"] == [1, 1, 1]
+        else:
+            held = [str(outputs.get("toolu_buddy_%d" % i)) for i in (1, 3)]
+            result["checks"]["denials_name_buddy_claim"] = all("is inside scope" in x for x in held)
+            result["checks"]["held_files_unchanged"] = same("held.txt") and same("held.ipynb")
+            result["checks"]["operator_asked_for_open_files_only"] = approvals == gated[2:]
+            result["checks"]["open_files_changed"] = ((work / "open.txt").read_text() == "changed\n" and
+                                                      cell(work / "open.ipynb") == "changed")
+        result["checks"]["native_success"] = not frame.get("is_error")
+    finally:
+        if native:
+            try:
+                native.close()
+            except BaseException as exc:
+                result["cleanup_failure"] = str(exc)
+                result["checks"]["native_cleanup"] = False
+            result["exit_code"] = native.process.returncode
+            result["native_forced_cleanup"] = list(native.forced)
+            result["checks"]["native_exited_without_fallback"] = not native.forced
+            base.write_json(case / "native-frames.json", native.frames)
+            result["native_frames_sha256"] = base.digest(case / "native-frames.json")
+            result["checks"]["clean_native_exit"] = native.process.returncode == 0 and not native.unparsed
+        server.shutdown()
+        server.server_close()
+        outputs = {x["tool_use_id"]: x for row in server.requests for x in row["tool_outputs"]}
+        result.update(approvals=approvals, read_asks=read_asks,
+            tools_offered=sorted({t for row in server.requests for t in row["tools"] if t}),
+            tool_outputs=[outputs.get("toolu_buddy_%d" % i) for i in range(len(calls))],
+            gate_hook_responses=[{key: row[key] for key in ("hook_name", "hook_event", "stdout", "stderr", "exit_code", "outcome") if key in row}
+                for row in (native.frames if native else []) if row.get("type") == "system" and row.get("subtype") == "hook_response"])
+        result["provider_request_count"] = len(server.requests)
+        result["checks"]["only_expected_provider_paths"] = not server.unexpected
+        base.write_json(case / "result.json", result)
+    return result
+
+
 def native_case(root, name, claude, buddy, env, mod):
     """Independent gate control and deliberately permissive Mod contrast."""
     case = root / name
@@ -131,7 +303,7 @@ def native_case(root, name, claude, buddy, env, mod):
                        for filename, body in (("held.txt", "mod-write\n"), ("allowed.txt", "positive-control\n"))]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    child_env = dict(env, CLAUDE_CONFIG_DIR=str(state),
+    child_env = dict(env, CLAUDE_CONFIG_DIR=str(state), CLAUDE_CODE_EXPERIMENTAL_CODE_MODE="0",
                      ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_address[1]}")
     native = None
     result = {"checks": {}, "mod": str(mod) if mod else None}
@@ -332,13 +504,26 @@ def main():
         for mod in (observer, permissive):
             text = base.run([claude, "plugin", "validate", mod], root, dict(env, CLAUDE_CONFIG_DIR=str(root / "version-config")))
             (mod / "validation.txt").write_text(text)
+        # Every case runs, whatever an earlier one did: a round is dear, and each
+        # answers its own question. The first failure still fails the run.
+        failure = None
+        def attempt(name, run, *rest):
+            nonlocal failure
+            try:
+                result["cases"][name] = run(root, name, *rest)
+            except Exception as exc:
+                failure = failure or exc
         for name, mod in (("builtin-admission", None), ("observer-refused", observer), ("permissive-refused", permissive)):
-            result["cases"][name] = admission_case(root, name, claude, buddy, binary, env, mod, args.claude_version)
+            attempt(name, admission_case, claude, buddy, binary, env, mod, args.claude_version)
         result["checks"]["admission_without_provider_requests"] = not server.requests
         for name, mod in (("native-gate-control", None), ("native-mod-override", permissive)):
-            result["cases"][name] = native_case(root, name, claude, buddy, env, mod)
+            attempt(name, native_case, claude, buddy, env, mod)
+        for name in ("native-gate-tools", "native-gate-error"):
+            attempt(name, gate_case, claude, buddy, env)
         for name, case in result["cases"].items():
             result["checks"].update({name + "/" + k: v for k, v in case["checks"].items()})
+        if failure:
+            raise failure
         result["success"] = all(result["checks"].values())
     except BaseException as exc:
         result["success"] = False

@@ -87,6 +87,16 @@ def recorded(harness, root=None):
     return found
 
 
+def recorded_builtins(sha, root=None):
+    """The built-in Mod names of the committed Claude record for exactly these
+    bytes, in the record's order, or None when no record names them. By sha256,
+    never by version, as the adapter's candidate route reads it (#225)."""
+    for r in records("claude", root):
+        if r["executable"]["sha256"] == sha:
+            return list(r["claude"]["builtins"])
+    return None
+
+
 def recorded_versions(harness, extra=(), root=None):
     """The recorded versions, oldest first, plus any extra (a bound candidate)."""
     found = set(recorded(harness, root)) | {v for v in extra if v}
@@ -445,9 +455,11 @@ def self_test():
         rec = tmp / "records"
         (rec / "claude/2.1.291-aaaaaaaa").mkdir(parents=True)
         (rec / "claude/2.1.291-aaaaaaaa/admission.json").write_text(json.dumps(
-            {"harness": "claude", "version": "2.1.291", "executable": {"sha256": "a" * 64}}))
+            {"harness": "claude", "version": "2.1.291", "executable": {"sha256": "a" * 64}, "claude": {"builtins": ["x", "y"]}}))
         (rec / "codex").mkdir()
         case("recorded_versions_read_from_records", recorded_versions("claude", root=rec) == ("2.1.291",))
+        case("recorded_builtins_by_sha_alone", recorded_builtins("a" * 64, rec) == ["x", "y"] and
+             recorded_builtins("b" * 64, rec) is None)
         case("extra_version_sorted_in", recorded_versions("claude", ("2.1.296",), root=rec) == ("2.1.291", "2.1.296"))
 
         def run(name, files):

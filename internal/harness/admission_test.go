@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -480,6 +481,52 @@ func TestAdmissionBuiltinInventory(t *testing.T) {
 	}
 	if err := claudeModCompatibility(inventory(append(both, "cc-plugin-managed-guard")...), append(both, "cc-plugin-managed-guard")); err == nil {
 		t.Fatal("an unknown built-in was admitted because a list named it")
+	}
+	// #225: 2.1.354's list. Exactly it is admitted, in any order; each name
+	// missing, one repeated in a missing one's place, and the telemetry
+	// built-in a signed-in start adds (no suite ran beside it) each refuse,
+	// and neither build's list admits the other's.
+	six := []string{"cc-plugin-agents-md", "cc-plugin-privacy", "cc-plugin-plugin-authoring", "cc-plugin-flag-gate", "cc-plugin-flag", "cc-plugin-verbs"}
+	if !slices.Equal(claudeKnownBuiltins, six) {
+		t.Fatalf("known built-ins %q", claudeKnownBuiltins)
+	}
+	if err := claudeModCompatibility(inventory(six...), six); err != nil {
+		t.Fatalf("positive control: %v", err)
+	}
+	for i, name := range six {
+		short := slices.Delete(slices.Clone(six), i, i+1)
+		if err := claudeModCompatibility(inventory(short...), six); err == nil {
+			t.Fatalf("an inventory without %s was admitted", name)
+		}
+		if err := claudeModCompatibility(inventory(append(short, short[0])...), six); err == nil {
+			t.Fatalf("an inventory repeating %s in place of %s was admitted", short[0], name)
+		}
+	}
+	signedIn := slices.Insert(slices.Clone(six), 1, "cc-plugin-telemetry")
+	for _, list := range [][]string{six, signedIn} {
+		if err := claudeModCompatibility(inventory(signedIn...), list); err == nil {
+			t.Fatalf("the telemetry built-in was admitted under %q", list)
+		}
+	}
+	// A second spelling of a key must not replace the list the first one names.
+	three := inventory("cc-plugin-agents-md", "cc-plugin-plugin-authoring", "cc-plugin-privacy")
+	two := string(inventory(both...))
+	list := two[strings.Index(two, "["):]
+	list = list[strings.Index(two, `"plugins":`)-strings.Index(two, "[")+len(`"plugins":`):]
+	hidden := strings.TrimSuffix(string(three), "}") + `,"Plugins":` + list
+	if err := claudeModCompatibility([]byte(hidden), both); err == nil {
+		t.Fatalf("a hidden third built-in was admitted: %s", hidden)
+	}
+	for _, extra := range []string{`"Plugins":` + list, `"Held":true`, `"MCPServers":[{}]`, "\"mcp\u017fervers\":[{}]", `"Error_Count":1`} {
+		if err := claudeModCompatibility([]byte(strings.TrimSuffix(two, "}")+","+extra+"}"), both); err == nil {
+			t.Fatalf("a second spelling was passed over: %s", extra)
+		}
+	}
+	if err := claudeModCompatibility([]byte(strings.Replace(two, `"name":"cc-plugin-agents-md"`, `"name":"cc-plugin-agents-md","Name":"cc-plugin-privacy"`, 1)), both); err == nil {
+		t.Fatal("a plugin with two names was admitted")
+	}
+	if claudeModCompatibility(inventory(six...), both) == nil || claudeModCompatibility(inventory(both...), six) == nil {
+		t.Fatal("one build's inventory was admitted under another's record")
 	}
 	data := embeddedRecordJSON(t, "claude")
 	if _, err := ParseAdmission(data); err != nil {

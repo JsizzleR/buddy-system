@@ -265,9 +265,7 @@ func (c *claudeBackend) launch(ctx context.Context, launch Launch, resumeID stri
 	if err := sameExecutable(c.executable, checked); err != nil {
 		return "", err
 	}
-	// A worker runs the pinned bytes it was admitted on. The interactive
-	// harness updates freely; a worker must not update itself mid-run.
-	proc, err := startClaudeProcess(ctx, auth, c.executable, args, launch.Worktree, []string{"DISABLE_AUTOUPDATER=1"})
+	proc, err := startClaudeProcess(ctx, auth, c.executable, args, launch.Worktree, claudeWorkerEnv)
 	if err != nil {
 		return "", err
 	}
@@ -285,8 +283,8 @@ func (c *claudeBackend) launch(ctx context.Context, launch Launch, resumeID stri
 		// This native control reloads the launched child's plugins; it is not
 		// a read-only diagnostic. Unlike a caller's no_mods assertion, its
 		// response identifies the effective plugin set before a model input.
-		// The pinned builtin profile permits AGENTS.md context support and
-		// the authoring skill, not arbitrary permission-affecting Mods.
+		// The pinned builtin profile permits the reviewed built-ins
+		// (claudeKnownBuiltins), not arbitrary permission-affecting Mods.
 		var inventory json.RawMessage
 		inventory, err = c.controlData(ctx, map[string]any{"subtype": "reload_plugins"})
 		if err == nil {
@@ -305,6 +303,32 @@ func (c *claudeBackend) launch(ctx context.Context, launch Launch, resumeID stri
 	}
 	return id, nil
 }
+
+// claudeWorkerEnv is what every worker, started or resumed, runs under, over
+// whatever the adapter inherited: the switches known to decide what loads and
+// by which route a tool runs, set as the suites have them. It is not the
+// suites' whole environment (they also use a fake key, a fresh config
+// directory and a few more opt-outs), and no suite can miss it: they export
+// DISABLE_TELEMETRY themselves, so TestClaudeWorkerEnvironment is what holds it.
+//
+//   - DISABLE_AUTOUPDATER: a worker runs the pinned bytes it was admitted on.
+//     The interactive harness updates freely; a worker must not mid-run.
+//   - DISABLE_TELEMETRY (#225): every suite sets it. Measured on 2.1.354: a
+//     signed-in start without it reports a seventh built-in, telemetry, that
+//     no suite ever ran beside, so a green qualification would have refused
+//     the operator's own worker; with it the signed-in list is the fixture's
+//     six. Documented: it also stops feature-flag fetching, and with it the
+//     features that need flags (USAGE names some). Refused: an optional name in
+//     the record (it loosens the exact-equality rule) and qualifying with
+//     telemetry on (the suites would no longer be loopback-only).
+//   - CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0: Code Mode runs tool calls from
+//     inside a script, a route no suite has qualified, and since 2.1.329 a
+//     gate hook that errors there no longer refuses the call. It is off by
+//     default. Under --print 2.1.354 read the variable only from the --settings
+//     env block (D-284), and claudeSettingsCheck refuses an env key: that is
+//     what holds here. This 0 is for a build that reads the shell's value;
+//     documented: a 0 in any one place keeps it off.
+var claudeWorkerEnv = []string{"DISABLE_AUTOUPDATER=1", "DISABLE_TELEMETRY=1", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0"}
 
 func (c *claudeBackend) effectiveSettings(ctx context.Context, command string) error {
 	// --setting-sources excludes user/project settings, not managed policy.
@@ -325,43 +349,71 @@ func (c *claudeBackend) effectiveSettings(ctx context.Context, command string) e
 	return claudeSettingsCompatibility(observed.Effective, command)
 }
 
+// otherSpelling refuses a key encoding/json would read as one of known but that
+// is not it. ToUpper first: the decoder also folds the long s and the Kelvin
+// sign, which ToLower alone leaves as they are.
+func otherSpelling(object map[string]json.RawMessage, known ...string) error {
+	fold := func(s string) string { return strings.ToLower(strings.ToUpper(s)) }
+	for key := range object {
+		for _, name := range known {
+			if key != name && fold(key) == fold(name) {
+				return fmt.Errorf("key %q in another spelling", name)
+			}
+		}
+	}
+	return nil
+}
+
 // This inventory is a startup compatibility snapshot, not ongoing enforcement
-// or proof of no Mods. In the measured natives agents-md is a built-in Mod and
-// plugin-authoring is a builtin skill without Mod code. The inventory must be
-// EXACTLY the admission record's built-in list, each a name this code knows
+// or proof of no Mods. The inventory must be EXACTLY the admission record's built-in list, each a name this code knows
 // (claudeKnownBuiltins). Other builtins (including the managed-policy guard),
 // installed Mods and any uncertain reload refuse.
 func claudeModCompatibility(data []byte, builtins []string) error {
-	var observed struct {
-		Plugins    json.RawMessage `json:"plugins"`
-		MCPServers json.RawMessage `json:"mcpServers"`
-		ErrorCount *int            `json:"error_count"`
-		Held       *bool           `json:"held"`
+	// Read by exact key: decoding into a struct folds case and lets the last
+	// spelling win, so a "Plugins" after "plugins" hid a built-in (Codex code
+	// pass, #225). Another spelling of a key read here refuses: it could say
+	// "Held" beside a clean list. No native was seen to send either.
+	var errorCount *int
+	var held *bool
+	if len(data) > 4<<20 {
+		data = nil
 	}
-	if len(data) > 4<<20 || json.Unmarshal(data, &observed) != nil || observed.ErrorCount == nil || *observed.ErrorCount != 0 || observed.Held != nil && *observed.Held {
+	observed, err := strictJSONObject(data)
+	if err == nil {
+		err = otherSpelling(observed, "plugins", "mcpServers", "error_count", "held")
+	}
+	if raw, ok := observed["held"]; ok && err == nil {
+		err = json.Unmarshal(raw, &held)
+	}
+	if err != nil || json.Unmarshal(observed["error_count"], &errorCount) != nil || errorCount == nil || *errorCount != 0 || held != nil && *held {
 		return errors.New("Claude Mod inventory reload is missing, malformed, held or has errors")
 	}
 	var servers []json.RawMessage
-	if json.Unmarshal(observed.MCPServers, &servers) != nil || servers == nil || len(servers) != 0 {
+	if json.Unmarshal(observed["mcpServers"], &servers) != nil || servers == nil || len(servers) != 0 {
 		return errors.New("Claude Mod profile requires an observed empty native MCP server set")
 	}
-	var plugins []struct {
-		Name   string `json:"name"`
-		Path   string `json:"path"`
-		Source string `json:"source"`
-	}
-	decoder := json.NewDecoder(strings.NewReader(string(observed.Plugins)))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&plugins) != nil || len(plugins) != len(builtins) {
+	var plugins []json.RawMessage
+	if json.Unmarshal(observed["plugins"], &plugins) != nil || len(plugins) != len(builtins) {
 		return errors.New("Claude Mod inventory differs from the qualified builtin profile")
 	}
 	seen := map[string]bool{}
-	for _, plugin := range plugins {
-		if plugin.Path != "builtin" || plugin.Source != plugin.Name+"@builtin" || seen[plugin.Name] ||
-			!slices.Contains(builtins, plugin.Name) || !slices.Contains(claudeKnownBuiltins, plugin.Name) {
+	for _, raw := range plugins {
+		fields, err := strictJSONObject(raw)
+		var name, path, source string
+		into := map[string]*string{"name": &name, "path": &path, "source": &source}
+		for key, value := range fields {
+			if into[key] == nil || json.Unmarshal(value, into[key]) != nil {
+				err = errors.New("unknown or malformed field")
+			}
+		}
+		if err != nil {
+			return errors.New("Claude Mod inventory differs from the qualified builtin profile")
+		}
+		if path != "builtin" || source != name+"@builtin" || seen[name] ||
+			!slices.Contains(builtins, name) || !slices.Contains(claudeKnownBuiltins, name) {
 			return errors.New("Claude Mod inventory contains an unqualified plugin identity")
 		}
-		seen[plugin.Name] = true
+		seen[name] = true
 	}
 	return nil
 }
@@ -685,6 +737,22 @@ func (c *claudeBackend) frame(raw json.RawMessage) error {
 			c.emit(Event{Kind: "compaction_boundary", NativeSessionID: c.nativeID, ItemID: f.UUID})
 		}
 	case "control_response":
+		// The reply carries the inventory and the effective settings, so its
+		// own keys are read exactly too (Codex re-verify, #225).
+		outer, err := strictJSONObject(raw)
+		if err == nil {
+			err = otherSpelling(outer, "type", "response", "session_id")
+		}
+		var reply map[string]json.RawMessage
+		if err == nil {
+			reply, err = strictJSONObject(outer["response"])
+		}
+		if err == nil {
+			err = otherSpelling(reply, "subtype", "request_id", "error", "response")
+		}
+		if err != nil {
+			return errors.New("malformed Claude control response")
+		}
 		c.mu.Lock()
 		ch := c.waiters[f.Response.RequestID]
 		c.mu.Unlock()

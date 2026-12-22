@@ -28,7 +28,7 @@ for line in sys.stdin:
  if m['type']=='control_request':
   body={}
   if m['request']['subtype']=='reload_plugins':
-   body={'plugins':[{'name':'cc-plugin-agents-md','path':'builtin','source':'cc-plugin-agents-md@builtin'},{'name':'cc-plugin-plugin-authoring','path':'builtin','source':'cc-plugin-plugin-authoring@builtin'}],'error_count':0,'mcpServers':[]}
+   body={'plugins':[{'name':n,'path':'builtin','source':n+'@builtin'} for n in ('cc-plugin-agents-md','cc-plugin-privacy','cc-plugin-plugin-authoring','cc-plugin-flag-gate','cc-plugin-flag','cc-plugin-verbs')],'error_count':0,'mcpServers':[]}
   if m['request']['subtype']=='get_settings':
    body={'effective':json.load(open(sys.argv[sys.argv.index('--settings')+1]))}
   emit({'type':'control_response','response':{'subtype':'success','request_id':m['request_id'],'response':body}})

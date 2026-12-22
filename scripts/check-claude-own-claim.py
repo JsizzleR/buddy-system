@@ -459,7 +459,7 @@ def synthetic(root, tag, form="sibling"):
     stdouts = [doc(permissionDecision="deny", permissionDecisionReason=DENIAL + " claimed by session work/s-fixtureh"), "",
                doc(additionalContext=warn_text(CALLS[2][0], work)), doc(additionalContext=warn_text(CALLS[3][0], work))]
     rows = [{"type": "buddy_fixture_native_process", "pid": 501}, {"type": "buddy_fixture_native_process", "pid": 503},
-            {"type": "system", "subtype": "init", "session_id": sid, "plugins": g.BUILTIN_MODS},
+            {"type": "system", "subtype": "init", "session_id": sid, "plugins": g.builtin_mods(None)},
             {"type": "user", "session_id": sid, "isReplay": True, "parent_tool_use_id": None}]
     for n, (name, _, decision) in enumerate(CALLS):
         rows.append({"type": "assistant", "session_id": sid, "parent_tool_use_id": None, "tool_blocks": [

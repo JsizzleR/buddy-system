@@ -64,10 +64,30 @@ admission = _admission_lib()
 # bound candidate or a record's exact bytes, never a version range or a list
 # typed here (this one named two versions D-079 retired).
 CLAUDE_VERSIONS = admission.recorded_versions("claude")
-# The pinned builtin Mod profile, written down here independently of the Go
-# admission code so a change to either is a disagreement somebody sees.
-BUILTIN_MODS = [{"name": "cc-plugin-agents-md", "path": "builtin", "source": "cc-plugin-agents-md@builtin"},
-                {"name": "cc-plugin-plugin-authoring", "path": "builtin", "source": "cc-plugin-plugin-authoring@builtin"}]
+# The builtin Mod profile a build with no record yet must report, written down
+# here independently of the Go admission code so a change to either is a
+# disagreement somebody sees. The order is the native's own (measured on
+# 2.1.354) and is not judged (same_mods).
+NEW_BUILTINS = ("cc-plugin-agents-md", "cc-plugin-privacy", "cc-plugin-plugin-authoring",
+                "cc-plugin-flag-gate", "cc-plugin-flag", "cc-plugin-verbs")
+
+
+def builtin_mods(native_sha):
+    """The exact inventory a run on these bytes must show: a recorded build's is
+    its record's list (2.1.312 ships two), any other build's is NEW_BUILTINS.
+    By bytes, not version: a per-checker version list is what D-079 retired,
+    and other bytes calling themselves a recorded version earn nothing by it."""
+    names = admission.recorded_builtins(native_sha)
+    return [{"name": n, "path": "builtin", "source": n + "@builtin"} for n in (NEW_BUILTINS if names is None else names)]
+
+
+def same_mods(seen, want):
+    """The same entries, each once, in any order: the adapter compares the set,
+    and no order but reload_plugins' own was measured on 2.1.354."""
+    def key(v): return json.dumps(v, sort_keys=True)
+    return isinstance(seen, list) and sorted(seen, key=key) == sorted(want, key=key)
+
+
 GATE_MATCHER = "^(Edit|Write|NotebookEdit)$"
 HEX64 = set("0123456789abcdef")
 ADAPTER_PREFIX = "buddy-adapter: "
@@ -846,7 +866,7 @@ def validate(r, receipt_path):
             proc_record(e, "worker.json.proc", identity(), e.root / "worker.json", executable()) and
             (not traced or child_exit(e, r["cleanup_observation"], "native-observations.jsonl")))
     if traced:
-        e.check("mods_inventory_at_init", lambda: inits(e, "native-observations.jsonl", identity()["session_id"]) == 2)
+        e.check("mods_inventory_at_init", lambda: inits(e, "native-observations.jsonl", identity()["session_id"], r["native_sha256"]) == 2)
     unbound = claude_renewal(e, r, version, traced, identity, ev)
     binding = {}
     e.check("evidence_hashes", lambda: binding.setdefault("v", evidence_binding(e, r, False, optional=image_names(e))))
@@ -1073,10 +1093,10 @@ def child_exit(e, observation, trace):
             observation["remaining_or_unknown_pids"] == [])
 
 
-def inits(e, trace, session):
+def inits(e, trace, session, native_sha):
     """Count native init frames; each must carry exactly the builtin profile."""
     rows = [v for v in e.lines(trace) if v.get("type") == "system" and v.get("subtype") == "init"]
-    if not rows or any(v["session_id"] != session or v["plugins"] != BUILTIN_MODS for v in rows):
+    if not rows or any(v["session_id"] != session or not same_mods(v["plugins"], builtin_mods(native_sha)) for v in rows):
         raise ValueError("native init Mod inventory is not the pinned builtin profile")
     return len(rows)
 
@@ -1201,7 +1221,7 @@ def synthetic(root, tag, version=SYNTHETIC_VERSION):
     write(root, "unparsed-output.json", [])
     write(root, "adapter.stderr", close_report())
     write(root, "worker.json.proc", dict(proc_source(receipt, identity, root / "bin/claude-observer"), attempt=generation))
-    init = {"type": "system", "subtype": "init", "session_id": sid, "plugins": BUILTIN_MODS}
+    init = {"type": "system", "subtype": "init", "session_id": sid, "plugins": builtin_mods(None)}
     edit_witness = {"type": None, "filePath": str(root / "work/allowed.txt"), "keys": ["filePath", "newString", "oldString",
                     "originalFile", "replaceAll", "structuredPatch", "userModified"]}
     def use(n, name, tool="Write"):
