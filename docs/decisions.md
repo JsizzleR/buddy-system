@@ -19696,3 +19696,44 @@ D-058 found the lane's exec path named by its version, so only argv[0] said clau
 - docs: USAGE, the handoff paragraphs
 - index: CLAUDE.md "Handoff size" line; charter GIVEN 114
 - amends: D-270 (a grant told its session nothing; "may" is now the default), D-274 (the report is the backstop, not the trigger)
+
+## D-287 — Code Mode's inner calls were renamed: `beat` knows one by either prefix, `repl_` or `toolu_cc_`, or by the UUID that ends its id, so the next rename alone does not lose mail again; an id of any other shape is the model's own and drains (issue #221; amends D-195)
+
+2026-12-22 (UTC) · lane codemode-id (Opus 5.6 at high, run r1221a, class code, tier lite). The operator, in the coordinator's pane, 2026-12-22 about 01:00Z: "work the remaining issues, act as orchestrator". The UUID sign is this lane's choice, not the operator's word. Nothing was launched.
+
+**The defect.** D-195 keeps `beat` from draining mail on a call a Code Mode script made, because a late one marks a message delivered in a turn whose hook context the model never sees (2 of 2). It knew such a call by `repl_`. On Claude Code 2.1.354 the prefix is `toolu_cc_` (D-284, 6 of 6), so the guard matched nothing. Its test pinned the old id and stayed green.
+
+**What the recorded payloads offer** (D-284's session 4, read again):
+
+| Id | Shape |
+|---|---|
+| inner call, 2.1.325 to 2.1.328 | `repl_` and a UUID with dashes |
+| inner call, 2.1.354 | `toolu_cc_` and a UUID without |
+| the model's own call, the outer REPL's too | `toolu_01` and 22 characters |
+
+- No other field separates the two. An inner PostToolUse has the same keys as the outer REPL call's.
+- The third row is every distinct model id in this machine's transcripts of the last 20 days: 71,955 of 71,955.
+
+**The rule** (`innerCallID`). A known prefix, or a UUID (all four dashes or none, either case) that is the whole last part of the id. Either is enough, so a new prefix alone does not go unseen, as long as something other than a letter or digit still stands before the UUID. `tool_response.late` on the REPL call is unchanged.
+
+**An unknown shape drains.** Holding mail on every id that is not `toolu_01` was cut: a provider that spells its ids another way (Bedrock's are known as `toolu_bdrk_…`; not measured here) would get no mail during a turn at all. The UUID sign does have that cost for a gateway that mints UUID ids for the model's own calls: mail waits for the next prompt or the Stop, and the authority and LANDED lines, which only `beat` prints, are never shown (`buddy wait check` still says LANDED). No such gateway was seen here. Accepted, because the miss it guards against loses mail.
+
+**Also cut.**
+- Reading `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` in the hook, to hold unknown ids only where Code Mode is on: whether a hook sees that variable was not recorded.
+- Remembering which turn has stopped: a schema change, as D-195 found.
+
+**Other readers of a tool call's id.** The memory slot (`memCallOf`) and the adapter (`internal/harness/claude.go`) use it as an opaque key, and only ask whether it is empty. The qualification scripts look for `toolu_buddy_`, which their own stand-in provider mints. None depends on Claude Code's spelling.
+
+**Recorded open.** The late case was not driven again on 2.1.354, nor was an interactive session, whose ids may differ from `claude -p`'s. `late: true` was last seen on 2.1.325.
+
+**Checks.** `internal/cli` passes, plain and under `-race`. `TestCodeModeOutputDrainsNothing` holds both recorded ids, each sign alone, and the model's own ids as the positive controls. Mutation in private copies, after a passing control: 16 of 16 killed.
+
+**Review (lite).** Self-review: 2 raised, 2 fixed (a comment that said the rename had lost mail, where only the guard is known to be off; Bedrock's ids now marked as not measured). Codex@xhigh code, one pass (gpt-6.3-astra, `95348db..9cab459`, 80 s): 6 raised, 6 fixed, 2 reproduced. An uppercase UUID escaped, and a partly dashed one was held (both reproduced as mutants); this entry promised the authority and LANDED lines at hooks that never print them; two wrong boundaries passed the whole table; the claim about a rename left out a prefix with no separator.
+
+### Where it lives
+- index: CLAUDE.md § Decisions, the "Gate recognition" line (number added)
+- GIVEN: 130 (what an inner call's id looks like)
+- code: `internal/cli/cli.go` (`innerCallID`, `codeOutput`); `internal/cli/codemode_test.go`
+- skill: none
+- USAGE: "Mail under Code Mode"
+- amends: D-195 ("a PostToolUse whose `tool_use_id` starts `repl_`"); D-284's open item on the `toolu_cc_` ids is closed

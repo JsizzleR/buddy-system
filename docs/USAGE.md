@@ -1340,13 +1340,14 @@ working on, arm nothing (D-247)" (`buddy fleet wait`
 when only the fleet owes; "a job of yours running or not" in place of "to rest
 for a reply" for a coordinator; never under Codex, whose Stop holds nothing).
 
-**Mail under Code Mode (D-195).** Claude Code's experimental Code Mode runs
+**Mail under Code Mode (D-195, D-287).** Claude Code's experimental Code Mode runs
 hooks on background code's output, and when that output lands after the
 turn's Stop, no hook's context in the turn it opens reaches the model
 (measured on 2.1.325: two messages marked delivered unread). So `busy` on a
 prompt with `source: poll_event` only retracts the idle mark, and `beat` on a
-call a script made (`tool_use_id` `repl_…`) or on a REPL call re-reported late
-(`tool_response.late`) beats like a subagent's call and drains nothing. Mail
+call a script made (a `tool_use_id` that starts `repl_` or `toolu_cc_`, or ends
+in a UUID) or on a REPL call re-reported late (`tool_response.late`) beats like
+a subagent's call and drains nothing. Mail
 waits for the next main-thread call, the REPL call's own PostToolUse when its
 script settles in its turn, or the Stop.
 

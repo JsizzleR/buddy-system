@@ -16,7 +16,7 @@ import (
 // that Stop was marked delivered there by the late inner call's beat (2 of 2),
 // and busy's context on the poll_event is discarded too (a marker emitted on
 // every one never reached the transcript). The payload shapes below are the
-// recorded ones, trimmed.
+// recorded ones, trimmed. The inner call's id was renamed by 2.1.354 (D-287).
 
 // codeHook is a hook payload for sess-b with the Code Mode fields set: a tool
 // call's tool_use_id and tool_response, or a prompt's source.
@@ -52,6 +52,16 @@ func TestCodeModeOutputDrainsNothing(t *testing.T) {
 	}{
 		// The two late PostToolUse events of a measured loss, in their order.
 		{"a late inner call", "beat", "Bash", "repl_1257ad16-8138-417a-a0ea-d38dd9267a6a", bashOut, "", false},
+		// 2.1.354's spelling of the same call (D-287): the id is a recorded one.
+		{"an inner call, renamed", "beat", "Write", "toolu_cc_151c3f078db14036b7d47c02316068cd", bashOut, "", false},
+		// Each sign alone: a known prefix with no UUID behind it, and a UUID
+		// behind a prefix nobody has seen, dashed and bare.
+		{"repl_ and no UUID", "beat", "Bash", "repl_7", bashOut, "", false},
+		{"toolu_cc_ and no UUID", "beat", "Bash", "toolu_cc_7", bashOut, "", false},
+		{"a UUID behind an unknown prefix", "beat", "Bash", "script_1257ad16-8138-417a-a0ea-d38dd9267a6a", bashOut, "", false},
+		{"a bare UUID behind an unknown prefix", "beat", "Bash", "toolu_js_151c3f078db14036b7d47c02316068cd", bashOut, "", false},
+		{"an uppercase UUID", "beat", "Bash", "script_1257AD16-8138-417A-A0EA-D38DD9267A6A", bashOut, "", false},
+		{"a UUID and nothing else", "beat", "Bash", "151c3f078db14036b7d47c02316068cd", bashOut, "", false},
 		{"the REPL call re-reported late", "beat", "REPL", "toolu_016AnszDgPQVBzu9gkSqCgDu",
 			map[string]any{"code": "$`...`.then(self.log)", "result": nil, "stdout": `"BG-DONE-4"`,
 				"stderr": "", "evalId": 4, "late": true}, "", false},
@@ -67,6 +77,14 @@ func TestCodeModeOutputDrainsNothing(t *testing.T) {
 		{"a tool response that is an array", "beat", "mcp__x__y", "toolu_01",
 			[]any{map[string]any{"type": "text", "text": "late"}}, "", true},
 		{"repl_ elsewhere in the id", "beat", "Bash", "toolu_repl_01", bashOut, "", true},
+		{"toolu_cc_ elsewhere in the id", "beat", "Bash", "x_toolu_cc_01", bashOut, "", true},
+		{"cc without its underscore", "beat", "Bash", "toolu_cc5UiycW9Htk98Dyb19xvAp", bashOut, "", true},
+		{"another provider's id", "beat", "Bash", "toolu_bdrk_01X5UiycW9Htk98Dyb19xvAp", bashOut, "", true},
+		{"a UUID that does not end the id", "beat", "Bash", "x_151c3f078db14036b7d47c02316068cd_01", bashOut, "", true},
+		{"hex running into the UUID's length", "beat", "Bash", "toolu_0151c3f078db14036b7d47c02316068cd", bashOut, "", true},
+		{"a letter running into the UUID", "beat", "Bash", "script_g151c3f078db14036b7d47c02316068cd", bashOut, "", true},
+		{"some of a UUID's dashes", "beat", "Bash", "script_1257ad16-8138417aa0ead38dd9267a6a", bashOut, "", true},
+		{"no id at all", "beat", "Bash", "", bashOut, "", true},
 		// Codex code pass: the late arm is the REPL tool's only, and a field
 		// of another shape decodes as no marker rather than failing the hook.
 		{"late on another tool", "beat", "mcp__x__y", "toolu_01", map[string]any{"late": true}, "", true},

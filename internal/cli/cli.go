@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -731,9 +732,8 @@ func (h hookInput) pollEvent() bool { return rawString(h.Source) == "poll_event"
 
 // codeOutput says this PostToolUse is one Code Mode may fire after the turn
 // that owns it has ended, when a script's late output starts a new turn
-// (D-195, 2.1.325, 3 of 3 each): the inner call a script made (its
-// tool_use_id is `repl_<uuid>`, where a model's own call is `toolu_...`), or
-// the REPL call itself re-reported for that late output (tool_response.late
+// (D-195, 2.1.325, 3 of 3 each): the inner call a script made (innerCallID),
+// or the REPL call itself re-reported for that late output (tool_response.late
 // is true; never on a REPL call that settles in its turn). Measured: a message
 // queued after the Stop was drained there, by the late inner call's beat, and
 // the model never saw it (2 of 2). An inner call's PostToolUse inside a live
@@ -743,7 +743,7 @@ func (h hookInput) pollEvent() bool { return rawString(h.Source) == "poll_event"
 // length. The late arm is the REPL tool's only (Codex code pass): another
 // tool's response that happens to say late:true is that tool's business.
 func (h hookInput) codeOutput() bool {
-	if strings.HasPrefix(rawString(h.ToolUseID), "repl_") {
+	if innerCallID(rawString(h.ToolUseID)) {
 		return true
 	}
 	if h.ToolName != "REPL" {
@@ -753,6 +753,30 @@ func (h hookInput) codeOutput() bool {
 		Late bool `json:"late"`
 	}
 	return json.Unmarshal(h.ToolResponse, &r) == nil && r.Late
+}
+
+// uuidTail is a UUID, with all four dashes or none, in either case, that ends
+// an id and is all of its last part: nothing alphanumeric runs into it.
+var uuidTail = regexp.MustCompile(`(?i)(?:^|[^0-9a-z])(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32})$`)
+
+// innerCallID says a tool_use_id is one Claude Code minted for a call made
+// inside a Code Mode script. The id is the only field that tells such a call
+// from the model's own, and its prefix has already been renamed once:
+// `repl_<uuid>` on 2.1.325 to 2.1.328, `toolu_cc_<uuid without dashes>` on
+// 2.1.354 (6 of 6). With `repl_` alone the rename switched D-195's guard off
+// and no test noticed (D-287). So two signs, either enough: a known prefix, or
+// a UUID at the end, which both builds minted and the model's own ids never
+// carried (`toolu_01` and 22 characters; 71,955 of 71,955 on one machine). A
+// new prefix alone does not go unseen, if it still ends in a separator.
+//
+// An id of any other shape is the model's own and drains: counting every
+// unknown id as inner would hold back all mid-turn mail for a provider that
+// spells its ids another way. The UUID sign does that to a gateway that mints
+// UUID ids for the model's own calls: its mail waits for the prompt or the
+// Stop, and beat's authority and LANDED lines, which no other hook prints, are
+// never shown. Mail late, where the miss it guards against is mail lost.
+func innerCallID(id string) bool {
+	return strings.HasPrefix(id, "repl_") || strings.HasPrefix(id, "toolu_cc_") || uuidTail.MatchString(id)
 }
 
 // subagent says the hook fired inside a subagent: Claude Code adds agent_id
