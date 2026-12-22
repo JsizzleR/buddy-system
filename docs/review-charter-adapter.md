@@ -8,13 +8,13 @@ The main charter keeps a one-line stub of each, under the same number, naming it
 D-numbers and its fences; this text is the GIVEN in full, and it binds exactly as the main
 charter does (D-128). The chosen set and why the rest stay in full: D-128.
 
-72. **Claude admission uses a pinned native built-in Mod profile (D-071, D-291).**
+72. **Claude admission pins a built-in Mod profile (D-071, D-291).**
     `hooks.mods: "builtin-only-<version>"` selects the profile
-    of the exact declared and observed native version. The admitted pairs are
-    the committed records (D-079), not this GIVEN; a new build joins
+    of the exact declared and observed version. The admitted pairs are
+    the committed records (D-079); a new build joins
     only by its own qualification. Start and resume reject a cross-version/profile pair;
-    no semver range or automatic upgrade is admitted. Legacy
-    `no_mods` refuses. The adapter checks effective settings, reloads
+    no semver range or automatic upgrade.
+    `no_mods` refuses, as does a filled `env` map in `~/.claude.json` (D-293). The adapter checks effective settings, reloads
     plugins in its owned child before input, requires exactly the record's
     native built-ins with their source/path identities and no reload errors,
     then checks settings again. Missing/additional inventory refuses.

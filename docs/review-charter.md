@@ -656,7 +656,7 @@ ledger row entered through the CLI (D-006).
     gate settings (`onFailure` block optional: D-292) and the pinned built-in Mod profile (D-071). No install, trust
     mutation, existing-session attach or task table. Its hook admits a cwd physically in the worktree, past no nested repository (D-227). Qualification: the plan receipt.
 
-72. **Claude admission uses a pinned native built-in Mod profile (D-071, D-291).** Admitted pairs: the D-079 records; legacy `no_mods` refuses. Do not propose: semver ranges, an automatic upgrade. (full text: `CODEX_CHARTER=adapter`)
+72. **Claude admission pins a built-in Mod profile (D-071, D-291).** Pairs: D-079 records. Refused: `no_mods`, a filled `~/.claude.json` `env` map (D-293). Do not propose: semver ranges, auto-upgrade. (full text: `CODEX_CHARTER=adapter`)
 
 73. **Offline compatibility diagnostics do not open the source ledger with
     SQLite (D-072).** `buddy diagnose` reads a bounded stable main-file image

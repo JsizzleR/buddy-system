@@ -20001,3 +20001,30 @@ What a seen pass costs, and what a refusal of it says, is unchanged; it also cou
 - skill: none
 - index: CLAUDE.md "Codex, adapter" line; charter GIVENs 71 and 137
 - amends: D-070, D-077 (the gate entry's keys), D-079 (an exception: the id stays), D-107 (its note that the adapter refuses `onFailure` and would need a new contract to take it), D-291 (its open item on the key)
+
+## D-293 — buddy-adapter refuses a Claude launch while Claude Code's own global config file holds an `env` map, whatever it sets: by its source, Claude Code puts that map over the worker's environment, past the refusal of an inherited `CLAUDE_CODE_SHELL_PREFIX` (closes one of D-291's "Recorded open")
+
+2026-12-22 (UTC) · lane gate-onfailure_2 (Opus 5.6), class code, tier full. The operator, in the orchestrator's pane at 14:35Z: "on the claude.json , just fix it with a lane, no issue".
+
+**Read, not run.** 2.1.312's shipped source: at startup it copies a legacy top-level `env` map in its global config file over its process environment. `--setting-sources ""` does not leave it out and `get_settings` does not report it. It lands over what the adapter inherited and over the adapter's own `DISABLE_AUTOUPDATER` and `DISABLE_TELEMETRY`. A 2.1.312 worker keeps the map it started with; 2.1.299 may read it again. 2.1.354 ships as bytecode; its strings still hold `getLegacyEnvMap` and `legacyEnvMapAtLaunch`, the functions that do this, and one message says a switch with "an off value ... in ~/.claude.json" "overrides --settings". No documentation page read mentions the map. That a prefix set there loses the gate's denial follows from the two, and was not run.
+
+**Which file.** 2.1.312 reads one: `.config.json` in the config directory if it is a non-empty file (or an empty one it can write, where the other is absent), else `.claude.json` in `CLAUDE_CONFIG_DIR`, else in the home directory; with `CLAUDE_CODE_CUSTOM_OAUTH_URL` set the name is `.claude-custom-oauth.json`. An empty `CLAUDE_CONFIG_DIR` puts the first in the working directory and the others in the home directory.
+
+**Decided.**
+- Every start and resume refuses, before the executable runs and again right before the worker starts, while any of those files holds an `env` that is not absent, null or `{}`. All three are checked, not the one 2.1.312 would pick: the rule was read in one build.
+- Any key. Refused: only the names the adapter already refuses. `PATH`, `BASH_ENV`, `NODE_OPTIONS` and a proxy reach the gate hook too, a list is never complete, and the settings contract already refuses `env` whole. The cost: an operator with a harmless map there moves it before using the adapter.
+- Absent: nothing to apply, so the launch goes on. Empty: refuses, because 2.1.354's strings suggest it fills an empty file from a backup; an empty `.config.json` beside a good `.claude.json` refuses too, and removing it is the fix. Not a regular file, unreadable, over 64 MiB, not one JSON object, or a doubled top-level key: refuses, since Claude Code may see a map where this reader does not. So does an unset `HOME` where it is needed.
+- A relative directory is resolved from the worktree's physical path, as the worker's own working directory is.
+- The refusal names the file and up to four keys (each cut at a `=`), fenced, and no value. It is the admission code `global_config_env`: no worker exists, so the controller takes its `.start` intent back and the operator can start again. The file is read, never written.
+- The contract id stays: a launch that starts is judged and run as it was, and the qualification suites each use a fresh config directory.
+- Tests of the two packages that launch run under a `CLAUDE_CONFIG_DIR` that names nothing, so none reads the operator's file.
+
+**Open.** An edit after the second look, until the native has read the file, is not caught (D-005). The native composes accents (NFC) in the directory of `.config.json`; this does not, which matters only where a file system tells the two spellings apart (not macOS's). `--version`, probed from the adapter's directory, may read another file; it runs no hook and no tool. `buddy diagnose` does not look, as it does not for the inherited variables. The refusals of those variables are plain errors, so a start they refuse keeps its `.start` intent: older than this change, not touched here. That the map is applied was never seen in a run.
+
+### Where it lives
+- code: `internal/harness/claude_globalconfig.go`, called from `claudeBackend.launch`
+- tests: `TestClaudeGlobalConfigEnvRefusesALaunch`, `TestClaudeGlobalConfigChangedBeforeTheStart`, `TestClaudeGlobalConfigFileChoice`, `TestClaudeGlobalConfigUnjudgedRefuses`, `TestClaudeGlobalConfigRefusalLeavesNoStartIntent`
+- docs: USAGE "Structured adapters"
+- skill: none
+- index: CLAUDE.md "Codex, adapter" line; charter GIVEN 72
+- amends: D-291 (its open item on the legacy `env` map is closed)

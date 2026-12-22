@@ -24,6 +24,14 @@ func TestMain(m *testing.M) {
 	// had no bound until #130 (D-053). In the watchdog process it never returns.
 	testguard.Arm()
 	testguard.ScrubGitEnv()
+	// A Claude launch reads the native's global config file (D-293), and no test
+	// may read the operator's. A path with nothing at it, since a directory made
+	// here is left behind by every helper process that never returns to TestMain.
+	self, err := os.Executable()
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("CLAUDE_CONFIG_DIR", self+".no-claude-config")
 	code := m.Run()
 	if built.dir != "" {
 		_ = os.RemoveAll(built.dir)

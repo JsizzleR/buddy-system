@@ -232,6 +232,11 @@ func (c *claudeBackend) launch(ctx context.Context, launch Launch, resumeID stri
 	if !filepath.IsAbs(launch.Worktree) {
 		return "", errors.New("Claude worktree must be absolute")
 	}
+	// The same prefix, or any other variable, from Claude Code's own global
+	// config file, which its source applies over the environment checked above (D-293).
+	if err := claudeGlobalConfigEnv(launch.Worktree); err != nil {
+		return "", err
+	}
 	checked, err := observeExecutable(c.executable)
 	if err != nil {
 		return "", err
@@ -276,6 +281,10 @@ func (c *claudeBackend) launch(ctx context.Context, launch Launch, resumeID stri
 		"--permission-mode", mode, identityFlag, id, "--setting-sources", "", "--settings", launch.HookConfig,
 		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`}
 	if err := sameExecutable(c.executable, checked); err != nil {
+		return "", err
+	}
+	// Again: the file may have changed since the look above.
+	if err := claudeGlobalConfigEnv(launch.Worktree); err != nil {
 		return "", err
 	}
 	proc, err := startClaudeProcess(ctx, auth, c.executable, args, launch.Worktree, claudeWorkerEnv)

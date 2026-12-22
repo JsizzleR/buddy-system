@@ -3219,6 +3219,11 @@ suite ran beside, and refuses. Your own sessions are not touched.
 A start or resume refuses when the adapter inherits `CLAUDE_CODE_SAFE_MODE` or
 `CLAUDE_CODE_SIMPLE` turned on, or a nonempty `CLAUDE_CODE_SHELL_PREFIX`: each can skip or
 wrap the gate hook. Unset it for the adapter.
+It refuses, too, while Claude Code's own global config file is empty or holds a filled top-level
+`env` map, whatever it sets: by its source (2.1.312, not run) that map goes over the worker's
+environment (D-293). It looks at `~/.claude.json`, `~/.claude-custom-oauth.json` and
+`~/.claude/.config.json`, or at those names in `CLAUDE_CONFIG_DIR`. The refusal names file and
+keys: take the map out; export what a worker needs. It is only read.
 The legacy `no_mods` assertion refuses.
 
 Each profile belongs to its record's exact build and is a startup compatibility snapshot.
@@ -3312,7 +3317,7 @@ denied, and no record can grant Codex `reconcile`. Before anything runs (not eve
 and requires its contract, platform, tier and profile; then the exact version
 text; then the live checks above. A refusal names its code: `admission_missing`,
 `artifact_mismatch`, `package_mismatch`, `contract_mismatch`, `platform_mismatch`,
-`tier_not_granted`, `profile_mismatch`, `version_mismatch`. An unrecorded version
+`tier_not_granted`, `profile_mismatch`, `version_mismatch`, `global_config_env` (D-293). An unrecorded version
 is refused before the `.start` intent is written; a start-only record is refused
 before a resume refreshes the ledger.
 
