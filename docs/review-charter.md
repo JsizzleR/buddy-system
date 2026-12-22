@@ -231,7 +231,7 @@ ledger row entered through the CLI (D-006).
 
 29. **A `bye` is fenced by the registered PROCESS, found by NAME (D-025, D-261).** Hook-run
     `hello` and `beat` register the hook's `claude` ancestor (up to 16 hops, by exec path
-    or argv[0], never depth or `p_comm`, the version string; `$CLAUDE_PID` names it,
+    or argv[0], never depth; `p_comm` only failing both; `$CLAUDE_PID` names it,
     D-261); `bye` drops its own registration and ends the session only when no other
     registered process is alive, by pid AND start time. Several registrations are legal
     (`--resume`), one with none is UNBOUND and ended by any bye, a manual `bye` needs
@@ -519,17 +519,18 @@ ledger row entered through the CLI (D-006).
     stripping `GIT_*` wholesale, or relying on the hook alone.
 
 60. **A `claude --bg` lane anchors at its own process, and its row names no pane (D-058,
-    #50).** MEASURED (2.1.283): the lane retitles its argv[0] to the single string
-    `claude bg-spare` (exec path is the versioned file), so the walk passed it and anchored at
-    the shared `claude daemon`. The lane is the hook's direct parent, and it takes the
-    environment of the command that STARTED the daemon (a `--bg` launch or an attach), so
-    its pane and any variable, BUDDY_HANDOFF_AT included, are that command's. The walk also matches an argv[0] whose
-    first word is exactly `claude`; an exact name still wins, and the walk stops at the first
-    match, so an interactive session in its measured shape (the hook's direct parent) anchors
-    where it always did. A retitle-only anchor records no pane. A lane live ACROSS the upgrade
-    keeps its daemon registration and pane until the operator's `bye <id> --force` (accepted,
-    not fixed). Do not propose anchoring at the daemon with a flag, reading
-    CLAUDE_JOB_DIR, or a looser (path or prefix) retitle match.
+    #50; D-282, #206).** MEASURED: the lane is the hook's direct parent and retitles its
+    argv[0] to the single string `claude bg-spare`; its exec path ended in the version on
+    2.1.283 and is `…/MacOS/claude` on 2.1.354, an interactive session's base name. It takes
+    the environment of the command that STARTED the daemon (a `--bg` launch or an attach), so
+    its pane and any variable, BUDDY_HANDOFF_AT included, are that command's. The walk
+    judges argv[0] first: base `claude` is exact, else first word `claude` is
+    the retitle, which records no pane; an exec path beside it, only exactly. It stops at the first
+    match, so an interactive session in its measured shape anchors where it did.
+    A live row keeps its pane when a refresh brings none (accepted); one of
+    before D-058 names the daemon too: the operator's `bye <id> --force`. Do not
+    propose anchoring at the daemon with a flag, reading CLAUDE_JOB_DIR, or a looser (path or
+    prefix) retitle match.
 
 61. **A wake's text names its message and the second it was named (D-059, #51).** MEASURED:
     Claude Code drops a peer message identical to the previous one from the same sender

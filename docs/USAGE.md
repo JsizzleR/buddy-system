@@ -1574,19 +1574,21 @@ The annotations after the id are what an orchestrator picks on:
   hold several.
 - `pid 30479` — the harness process this row IS: the `claude` process the
   session's hooks were spawned by, found by walking up from the hook (by exec
-  path and `argv[0]`, never by the kernel's `p_comm`, which for the launcher is
-  a version string). It is what the operator kills to end the session without
-  asking it — a coordinator can report that a session is safe to kill and must
-  never be able to obtain permission to kill it, and a pid on the roster keeps
-  the coordinator out of that loop. `pid 30479 GONE` means the process is no
+  path and `argv[0]`; by the kernel's `p_comm`, which cannot tell a background
+  lane from a session, only where those cannot be read). It is what the
+  operator kills to end the session without asking it — a coordinator can
+  report that a session is safe to kill and must never be able to obtain
+  permission to kill it, and a pid on the roster keeps the coordinator out of
+  that loop. `pid 30479 GONE` means the process is no
   longer there (killed without `bye`): diagnostic only, nothing ends or reaps
   on it. Two pids on one row (`pid 100,200`) is a session id opened twice
   (`--resume` while the first still runs); the row ends only when the last one
   says `bye`. A row with no `pid` is **unbound** — its `hello` was hand-run or
   predates this, and its `bye` ends it as it always did. A `claude --bg` lane
-  renames its own process `claude bg-spare`; that retitle is matched too, so
-  its row names the lane itself, the pid `claude agents --json` shows, and not
-  the shared `claude daemon` above it, which outlives every lane (D-058).
+  renames its own process `claude bg-spare`; that retitle is matched too, before
+  the exec path (which ends in `claude` too, measured on Claude Code 2.1.354;
+  D-282), so its row names the lane itself, the pid `claude agents --json`
+  shows, and not the shared `claude daemon` above it, which outlives every lane (D-058).
 - `pane tmux:%3` — the terminal the harness inherited its environment
   from (`TMUX_PANE`, or herdr's `HERDR_PANE_ID`, which wins when both are
   set), read at registration: which

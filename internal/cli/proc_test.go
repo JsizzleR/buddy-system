@@ -30,6 +30,8 @@ func fakeTree(tree map[int]fakeProc) func(int) (int, []string, int64, bool) {
 const (
 	versioned = "/Users/me/.local/share/claude/versions/2.1.283" // base "2.1.283"
 	launcher  = "/Users/me/.local/bin/claude"
+	// What the versioned path resolves to from 2.1.349: base "claude".
+	bundled = "/Users/me/.local/share/claude/versions/bundles/2.1.354@b8afcb8ba871.307533d0/claude.app/Contents/MacOS/claude"
 )
 
 // measured is the --bg chain as it was measured: hook -> lane -> pty host ->
@@ -39,6 +41,19 @@ func measured() map[int]fakeProc {
 	return map[int]fakeProc{
 		300: {ppid: 301, names: []string{versioned, "claude bg-spare"}, born: 3},
 		301: {ppid: 302, names: []string{versioned, "claude bg-pty-host"}, born: 2},
+		302: {ppid: 1, names: []string{launcher, launcher}, born: 1},
+	}
+}
+
+// measuredBundled is the same chain on 2.1.354 (2026-12-22, #206), with the
+// hook's own shell below it: the lane and its pty host are exec'd by the
+// bundle's resolved path, whose base name is an interactive session's, so of
+// the names the walk reads only argv[0] tells them apart.
+func measuredBundled() map[int]fakeProc {
+	return map[int]fakeProc{
+		310: {ppid: 300, names: []string{"/bin/bash", "/bin/sh"}, born: 4},
+		300: {ppid: 301, names: []string{bundled, "claude bg-spare"}, born: 3},
+		301: {ppid: 302, names: []string{bundled, "claude bg-pty-host"}, born: 2},
 		302: {ppid: 1, names: []string{launcher, launcher}, born: 1},
 	}
 }
@@ -67,6 +82,12 @@ func TestAnchorWalk(t *testing.T) {
 		{"interactive through a wrapper", interactive(), 200, 100, false},
 		{"a --bg lane anchors at itself, not the daemon", measured(), 300, 300, true},
 		{"control: the daemon alone is still an exact match", measured(), 302, 302, false},
+		{"a --bg lane exec'd from the app bundle is still a retitle", measuredBundled(), 310, 300, true},
+		{"any mode word is the retitle, not `bg-spare` alone: the pty host", measuredBundled(), 301, 301, true},
+		{"control: an interactive session exec'd from the bundle is not", map[int]fakeProc{
+			320: {ppid: 1, names: []string{bundled, "claude"}, born: 6}}, 320, 320, false},
+		{"...nor one that repeats the path as argv[0]", map[int]fakeProc{
+			321: {ppid: 1, names: []string{bundled, bundled}, born: 6}}, 321, 321, false},
 		{"npm harness stays unbound", map[int]fakeProc{
 			400: {ppid: 1, names: []string{"/usr/local/bin/node", "node"}}}, 400, 0, false},
 		{"a lookalike word is not the harness", map[int]fakeProc{
@@ -79,10 +100,25 @@ func TestAnchorWalk(t *testing.T) {
 			503: {ppid: 1, names: []string{"/Users/x/claude stuff/bin/node", "node"}}}, 503, 0, false},
 		{"a bare word and a trailing space is not a retitle", map[int]fakeProc{
 			504: {ppid: 1, names: []string{"/opt/x", "claude "}}}, 504, 0, false},
-		{"an exact name wins over a retitle on the same process", map[int]fakeProc{
-			600: {ppid: 1, names: []string{launcher, "claude bg-spare"}, born: 6}}, 600, 600, false},
-		{"...whichever order the names come in", map[int]fakeProc{
+		// Flipped on purpose by D-282: D-058 had the exact name win here.
+		{"a retitle wins over an exact exec path on the same process", map[int]fakeProc{
+			600: {ppid: 1, names: []string{launcher, "claude bg-spare"}, born: 6}}, 600, 600, true},
+		{"an exec path is never the retitle: argv[0] is a path to claude", map[int]fakeProc{
 			601: {ppid: 1, names: []string{"claude bg-spare", launcher}, born: 6}}, 601, 601, false},
+		{"an exec path is never the retitle: argv[0] is not claude", map[int]fakeProc{
+			602: {ppid: 1, names: []string{"claude stuff/bin/node", "node"}}}, 602, 0, false},
+		{"a relative path to claude with a space in it is exact, not a retitle", map[int]fakeProc{
+			603: {ppid: 1, names: []string{"claude stuff/bin/claude", "claude stuff/bin/claude"}, born: 6}}, 603, 603, false},
+		{"an exact exec path still anchors under a foreign argv[0]", map[int]fakeProc{
+			604: {ppid: 1, names: []string{launcher, "renamed"}, born: 6}}, 604, 604, false},
+		{"a lone name is read as argv[0]: the retitle", map[int]fakeProc{
+			605: {ppid: 1, names: []string{"claude bg-spare"}, born: 6}}, 605, 605, true},
+		// The lone name could be an exec path; nothing says which, and D-058
+		// read it as a retitle too. Pinned so a change is a choice.
+		{"a lone exec path that starts `claude ` is read as argv[0]", map[int]fakeProc{
+			607: {ppid: 1, names: []string{"claude stuff/bin/node"}, born: 6}}, 607, 607, true},
+		{"no name at all is unbound", map[int]fakeProc{
+			606: {ppid: 1}}, 606, 0, false},
 		{"a lookup that fails mid-walk is unbound", map[int]fakeProc{
 			700: {ppid: 701, names: []string{"/bin/sh", "sh"}}}, 700, 0, false},
 	} {
@@ -172,6 +208,55 @@ func TestHelloRecordsNoPaneForARetitledAnchor(t *testing.T) {
 			}
 			if got := strings.Contains(row, "pane "); got != tc.wantPane {
 				t.Fatalf("pane on the row = %v, want %v:\n%s", got, tc.wantPane, roster)
+			}
+		})
+	}
+}
+
+// The defect end to end (#206): the verdict the WALK gives on each measured
+// tree, carried through hello to the row, with the daemon's inherited pane in
+// the environment. The test above injects the verdict, so it stayed green
+// while the walk got it wrong.
+func TestHelloNamesNoPaneForAMeasuredBackgroundLane(t *testing.T) {
+	boundedParallel(t)
+	for _, tc := range []struct {
+		name     string
+		tree     map[int]fakeProc
+		start    int
+		wantPane bool
+	}{
+		{"control: 2.1.283 lane, right before #206 too", measured(), 300, false},
+		{"2.1.354 lane", measuredBundled(), 310, false},
+		{"control: 2.1.354 interactive", map[int]fakeProc{
+			310: {ppid: 300, names: []string{"/bin/bash", "/bin/sh"}, born: 4},
+			300: {ppid: 1, names: []string{launcher, "claude"}, born: 3}}, 310, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			if _, errw, code := f.run(t, f.repo, "", "init"); code != 0 {
+				t.Fatal(errw)
+			}
+			got, ok := anchorWalk(tc.start, fakeTree(tc.tree))
+			if !ok {
+				t.Fatal("the walk found no harness")
+			}
+			f.env["HERDR_PANE_ID"] = "w2Q:p87"
+			f.proc, f.retitled = got.Ref, got.Retitled
+			f.alive[got.Ref.PID] = got.Ref.Born
+			if _, errw, code := f.run(t, f.repo, hookJSON("sess-l", f.repo, "", ""), "hello", "--label", "lane"); code != 0 {
+				t.Fatalf("hello: %s", errw)
+			}
+			roster, _, _ := f.run(t, f.repo, "", "sessions")
+			row := rowFor(roster, "lane")
+			if !strings.Contains(row, "pid 300") {
+				t.Fatalf("the row names the session's own process either way:\n%s", roster)
+			}
+			panes, want := strings.Count(row, "pane "), 0
+			if tc.wantPane {
+				want = 1
+			}
+			if panes != want || tc.wantPane != strings.Contains(row+" ", "pane herdr:w2Q:p87 ") {
+				t.Fatalf("want the daemon starter's pane on the row = %v, and no other:\n%s", tc.wantPane, roster)
 			}
 		})
 	}

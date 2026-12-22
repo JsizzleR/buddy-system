@@ -3392,6 +3392,11 @@ and a GONE test that let the daemon die, now tested. Twelve mutants, each watche
 `claude` prefix or an empty remainder accepted as the retitle, the retitle tried before the
 exact name, beat's and bye's anchor emptied for a retitled caller).
 
+*Amended by D-282:* "an exact name on any of a process's names still wins" held only while a
+lane's exec path ended in a version. argv[0] is now judged first, and an exec
+path beside it is never read as a retitle. Nor would a lane that stops retitling fall back to the daemon: it would
+match exactly and could name the daemon starter's pane.
+
 ## D-059 — A wake's text names its message and the second it was named, and no content
 
 2026-09-27 · issue #51
@@ -19493,3 +19498,48 @@ Tokens only: the repo keeps no price table a report uses, and none is added (the
 - docs: USAGE "The coordination record"
 - index: CLAUDE.md "Review, models" line; charter GIVEN 112 (both texts); the tier bullet's default
 - amends: D-111 (the default's model and date; its "nothing in buddy reads a lane's model", which GIVEN 112 had made "do not propose a verb or check reading a lane's model", is now: none PICKS one, and this line reads the observed model to tell the coordinator), D-275 (a `model-pick` row may be auto, and its `--for` may be a model)
+
+## D-282 — A process's argv[0] is judged before its exec path, so a `claude --bg` lane is told from an interactive session again and its row names no pane: from Claude Code 2.1.349 a lane's program file is called `claude` too (fixes #206; amends D-058)
+
+2026-12-22 (UTC) · lane bg-pane (Opus 5.6 at high, class code, tier full) under s-30ded36f, run r1221a. The operator, in s-30ded36f's pane, 2026-12-22 about 01:15Z: "fix #206 if it's confirmed?", and about 01:22Z: "split #206 into its own lane if it's confirmed". Lane cc-measure confirmed it; this lane launched nothing.
+
+**Measured** (cc-measure, 2026-12-22 01:20Z, Claude Code 2.1.354, one `claude --bg` lane started from herdr pane w2Q:p87 with no daemon running; exec path and argv[0] from `kern.procargs2`, n=1):
+
+| Process | Exec path | argv[0] |
+|---|---|---|
+| the hook's shell | `/bin/bash` | `/bin/sh` |
+| the lane | `~/.local/share/claude/versions/bundles/2.1.354@<hash>/claude.app/Contents/MacOS/claude` | `claude bg-spare` |
+| its pty host | the same | `claude bg-pty-host` |
+| the daemon | `~/.local/bin/claude` | `~/.local/bin/claude` |
+| an interactive session, and a `claude -p` | `~/.local/bin/claude` | `claude` |
+
+`buddy who` gave the lane's own pid, which is right, and `pane herdr:w2Q:p87`, which is the launcher's: the daemon had inherited `HERDR_PANE_ID` from the shell that started it. A coordinator that closes a finished lane by its row's pane would have closed itself.
+
+**Why.** On 2.1.283 the lane's exec path ended in the version, so only its argv[0] said `claude` and D-058 could let an exact name on either win. From 2.1.349 `versions/<v>` is a symlink into an app bundle (issue #206, the install layout), the lane is exec'd by the resolved path, and that path's base matched exactly before the retitle was looked at.
+
+**The rule.** `harnessMatch` judges argv[0] first: a base name of exactly `claude` is exact; else a first word of exactly `claude` with something after it is the retitle. Only then the exec path, which matches exactly or not at all. An interactive session's argv[0], in every shape measured, is `claude` or a path to it (`~/.local/bin/claude`, one live `--resume` session, `ps`, 2026-12-22), so it is exact before its exec path is read, and it keeps its pane. When procInfo has one name it cannot say which it is, and that name is read as argv[0], as D-058 read it. `proc_test.go`'s case "an exact name wins over a retitle on the same process" is flipped on purpose.
+
+**What moves.** For every pair of names that matched before, the match and so the pid, `bye`'s fence and `GONE` are unchanged, with one exception: a relative EXEC path that starts `claude ` and does not end in `/claude`, under an argv[0] that matches neither way (`claude stuff/bin/node`, `node`), used to match as a retitle and is now no harness, so the walk goes on past it. That is what D-058 meant by "never a path". Otherwise only the retitled verdict moves, and hello's pane is its one reader.
+
+**Cut.** The retitle tried first over all the names: `claude stuff/bin/claude` as an exec path under a bare `claude` would turn an interactive session into a lane. The retitle tried before argv[0]'s own base name: the same path repeated as argv[0] would (Codex design pass). `CLAUDE_JOB_DIR` as the signal: it was set in the measured lane's hook and unset in the `claude -p` control, and D-058 cut it as no better documented than the retitle.
+
+**Recorded open.**
+1. If a later version stops retitling, a lane matches exactly and can name the daemon starter's pane again, and nothing notices. D-058 expected such a lane to fall back to the daemon; with a program file called `claude` it no longer would.
+2. A live row keeps the pane it has when a refresh brings none (D-025), under this binary too: a lane an older binary registered, one stopped when idle and resumed by an attach included (no `bye` was sent, D-261), and, not measured, a session that said hello in a pane, died without a `bye` and was resumed as a lane under the same id. The pid is right, so the lane's own `bye` ends the row, unless another registered process is alive. A refresh that brings a pane replaces it, and a hello after the `bye` replaces it with whatever it brings, nothing included.
+3. A `claude` run INSIDE a lane (a `claude -p` from its Bash tool) is an exact match, and its environment came down from the daemon, so its own row names that pane. So since D-025; not measured.
+4. Not measured: a lane under a daemon that was already up, `claude attach`, a resumed lane, and the exec path on any version between 2.1.283 and 2.1.354.
+5. `p_comm`, procInfo's last resort when `kern.procargs2` is refused, was the version string (D-025) and is now `claude` (this machine, 2026-12-22, ten of ten running sessions). A lane read that way would match exactly and could name a pane. No trigger is known, since a hook and its lane run as one user.
+6. A walk that finds no harness (a failed lookup, more than 16 hops) is not a retitle either, so hello records the pane it is given, a lane's too. Older than this change, and kept: an npm-installed harness is never found, and its pane is its own.
+7. A session started under a chosen argv[0] of `claude <word>` (`exec -a "claude work" claude`) reads as a lane and shows no pane; where its exec path ends in `claude` it kept one before. Not measured.
+
+**Test shape.** The measured tree beside 2.1.283's, through the walk, and through hello to the row, with the daemon's pane in the environment and an interactive control one input away that records it. The older hello test injects the verdict, so it stayed green over the defect. The name-order cases (an exec path beside an argv[0] never the retitle, a path with a space repeated as argv[0], a foreign argv[0], one name, none; the pty host, so the rule is not `bg-spare` alone), and `execNames` on the measured layout, since the order of the names is now part of the rule. 15 mutants by `go test -overlay`, each watched red, the unmutated control green; the old `harnessMatch` put back fails four walk cases and the row's.
+
+**Review (full).** Codex@xhigh design (gpt-6.3-astra, 46 s): 3 raised, 3 fixed (a relative path to claude repeated as argv[0] read as a lane; residual 2's end overstated; a missing case that keeps the old fallback out). Panel@opus, two read-only lenses: 13 raised, 12 fixed (`p_comm` now reads `claude`; a live row's pane under this binary; stale or absolute wording), 1 answered: `scripts/env-check.sh` counts running sessions by the last word of `ps comm`, so it misses a lane and counts the daemon; older than this change, reported to the coordinator, not touched here. Codex@xhigh code (153 s): 9 raised, 9 fixed (residuals 6 and 7, the exception's exact condition, the pty-host case, a no-pane check that took any other pane). Fable: 6 raised, 6 fixed, all wording. Codex@xhigh re-verify, one round (90 s): the nine fixed; 4 raised, 4 fixed. No pass found a defect in the rule after the design.
+
+### Where it lives
+- code: `internal/cli/proc.go` (`harnessMatch`), `internal/cli/proc_darwin.go` (the order `execNames` returns)
+- tests: `internal/cli/proc_test.go`, `internal/cli/proc_darwin_test.go`
+- docs: USAGE's `pid` and `pane` row fields
+- index: CLAUDE.md "Identity" line
+- GIVEN: 29, 60
+- amends: D-058 (which name is judged first; what a lane that stops retitling falls back to)

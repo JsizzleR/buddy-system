@@ -9,10 +9,11 @@ package cli
 // incarnation provably do not share is the harness PROCESS that spawns their
 // hooks. Measured 2026-09-20 on this box, 17 of 17 sampled hook processes
 // had the claude process as their DIRECT parent, and `kern.procargs2` names
-// it: exec path `.../bin/claude`, argv[0] `claude`. (`p_comm` does NOT — the
+// it: exec path `.../bin/claude`, argv[0] `claude`. (`p_comm` did NOT — the
 // kernel records the basename of the file actually exec'd, which for the
-// launcher is a version string such as `2.1.278`; matching on it would never
-// anchor. Measured before it was believed.)
+// launcher was a version string such as `2.1.278`; matching on it would never
+// have anchored. Measured before it was believed. Since the app-bundle layout
+// it reads `claude`, for a session and a background lane alike: D-282.)
 //
 // THE ANCHOR IS FOUND BY NAME, NOT BY DEPTH. "The hook's parent" breaks the
 // moment an operator wraps the hook line in `timeout` or a script: the
@@ -52,10 +53,11 @@ var harnessNames = map[string]bool{"claude": true}
 const maxAnchorHops = 16
 
 // procInfo is the platform seam: the parent pid, the names the process goes
-// by (its exec path and its argv[0], either may be missing), and its start
-// time. ok is false when the pid does not exist or the platform cannot
-// answer. Implemented in proc_darwin.go; proc_other.go answers false for
-// everything, which leaves every session on that platform unbound.
+// by (its exec path, then its argv[0]; either may be missing, and the order is
+// what harnessMatch reads argv[0] by), and its start time. ok is false when
+// the pid does not exist or the platform cannot answer. Implemented in
+// proc_darwin.go; proc_other.go answers false for everything, which leaves
+// every session on that platform unbound.
 
 // lastProcErr is the error the most recent procInfo drew from the kernel,
 // for procAlive to classify through procGone. Not concurrent: hooks are
@@ -63,16 +65,18 @@ const maxAnchorHops = 16
 var lastProcErr error
 
 // harnessProc is the anchor a walk found: the process, and whether it was
-// recognised ONLY by a retitled argv[0] (see harnessMatch). A retitled anchor
-// is a process the harness's daemon spawned, not a session started from a
-// terminal, and hello records no terminal handle for it (D-058).
+// recognised by a RETITLED argv[0] (see harnessMatch). A retitled anchor is
+// read as a process the harness's daemon spawned, which is the shape measured,
+// not a session started from a terminal, and hello records no terminal handle
+// for it (D-058).
 type harnessProc struct {
 	Ref      store.ProcRef
 	Retitled bool
 }
 
-// harnessMatch says whether a process's names make it the harness, and
-// whether only a RETITLED argv[0] did.
+// harnessMatch says whether a process's names (procInfo's: the exec path, then
+// argv[0]; either may be missing) make it the harness, and whether its argv[0]
+// is the RETITLE.
 //
 // THE RETITLE (D-058, #50). A `claude --bg` lane is a process the claude
 // daemon spawns, and it renames its own argv to the single string
@@ -85,22 +89,44 @@ type harnessProc struct {
 // the hook's DIRECT parent (measured: a hook's ppid was the pid `claude
 // agents --json` reports), so matching the retitle stops the walk there.
 //
+// argv[0] IS JUDGED BEFORE THE EXEC PATH (D-282, #206). D-058 let an exact name
+// on either win over the retitle, which held only while a lane's exec path
+// ended in a version. From 2.1.349 that path is a symlink into an app bundle,
+// and the lane is exec'd by the resolved one (measured on 2.1.354:
+// `…/claude.app/Contents/MacOS/claude`, argv[0] still "claude bg-spare"), so
+// the exec path matched exactly, the lane read as an interactive session, and
+// its row named the pane of whoever started the daemon: the pane a
+// coordinator closes. What the process calls itself is what tells the two
+// apart; its exec path's base name no longer does. An interactive
+// session's argv[0], as measured, is `claude` or a path to it, exact either
+// way; one started under a chosen argv[0] of `claude <word>` reads as a lane
+// and loses its pane, which is the honest side to be wrong on.
+//
 // EXACTLY the word `claude` before the first space, and never a path: the
 // harness writes the bare word, and a looser rule would let an exec path
 // with a space in it ("/Users/x/claude stuff/bin/node") or a lookalike
-// ("claudette x") anchor a session. An exact match on any name wins over a
-// retitled one, and an interactive session's own `claude` (exec path
-// `…/bin/claude`, argv[0] `claude`) is the hook's direct parent, so nothing
-// above or below it can newly win: the walk stops at the first match.
+// ("claudette x") anchor a session. Beside an argv[0] the exec path is never
+// read as a retitle, and an argv[0] whose BASE is `claude` is exact before it can be one: a
+// relative "claude stuff/bin/claude" is a path to the harness, and calling it
+// a retitle would drop an interactive session's pane (Codex design pass).
+//
+// If a later harness stops retitling, a lane matches exactly and can name the
+// daemon starter's pane again, and nothing here can notice.
 func harnessMatch(names []string) (match, retitled bool) {
-	for _, name := range names {
+	if len(names) == 0 {
+		return false, false
+	}
+	// With one name procInfo cannot say which it is; it is read as argv[0].
+	argv0 := names[len(names)-1]
+	if harnessNames[filepath.Base(argv0)] {
+		return true, false
+	}
+	if first, rest, ok := strings.Cut(argv0, " "); ok && rest != "" && harnessNames[first] {
+		return true, true
+	}
+	for _, name := range names[:len(names)-1] {
 		if harnessNames[filepath.Base(name)] {
 			return true, false
-		}
-	}
-	for _, name := range names {
-		if first, rest, ok := strings.Cut(name, " "); ok && rest != "" && harnessNames[first] {
-			return true, true
 		}
 	}
 	return false, false
