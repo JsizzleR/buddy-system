@@ -30,8 +30,9 @@ package harness
 //     `type` (filePath, oldString, newString, originalFile, structuredPatch,
 //     replaceAll, userModified). One sample per version and no failed-Edit
 //     control, so Edit omission stays unqualified: an Edit renews only on an
-//     explicit false, which no measured version sends. NotebookEdit was not
-//     measured.
+//     explicit false, which no measured version sends. A successful
+//     NotebookEdit was measured once, on 2.1.354: is_error OMITTED and no
+//     `type` or `filePath` either, so it stays unqualified the same way.
 //
 // tool_result_meta (D-078 addendum, 2026-10-14). The field is @internal in
 // the native schema; relying on it is acceptable only because admission is
@@ -48,8 +49,8 @@ package harness
 //     tool_result of THIS frame; otherwise the whole frame is unexpected
 //     (renew nothing, coverage unknown while a use is outstanding);
 //   - no entry for the result: proceed to the is_error / witness rule;
-//   - one entry, holding only id, non_execution_kind and permission_decision,
-//     whose permission_decision (when present) holds a string decision and
+//   - one entry, holding only id, non_execution_kind and permission_decision
+//     (and 2.1.354's keys, on their own conditions below), whose permission_decision (when present) holds a string decision and
 //     optionally a string source and reason_type and nothing else:
 //     non_execution_kind "permission-rule" or "user-rejected", with no
 //     decision or a "reject", on a result that carries no completion signal,
@@ -59,6 +60,29 @@ package harness
 //   - anything else (two entries, another kind, a kind with "accept", an
 //     id-only entry, a `remedy`, a kind beside a completion signal) renews
 //     nothing and reports coverage unknown.
+//
+// 2.1.354 (2026-12-22, #225) sends three keys more, each read only in the
+// company it was measured in (47 entries, six suites, one build):
+//
+//   - `refused_by`, only "hook", and inside permission_decision
+//     `hook_framing`, only an object holding exactly a string `lead`: only on a
+//     hook's refusal, which is kind "permission-rule", decision "reject",
+//     source "hook" and an explicit is_error:true, in a frame with no success
+//     witness. Before this, a Write the gate had REFUSED was reported as one
+//     that may have completed unseen.
+//     They always came together; either alone is read too, because the same
+//     entry with neither is already unexecuted.
+//   - `write_kind`, only "create" or "update": only beside decision "accept",
+//     no kind, an OMITTED is_error and the Write success witness of that same
+//     type. It is no witness itself, and with is_error omitted the version still decides
+//     (claudeWriteOmissionVersions, which 2.1.354 is not in), so this key can
+//     renew nothing on a build whose omission is unqualified. Beside
+//     is_error:true it must not proceed: that would drop, without a word, a
+//     write its own entry says was made.
+//
+// A fourth, `call_ended` ("stopped_before_run", beside "user-rejected"), came
+// once, on a Bash an interrupt cancelled. It stays unknown: a Bash result is
+// never judged here, and a Write cancelled that way costs a report.
 //
 // A completion signal is an explicit is_error:false, or an OMITTED is_error
 // beside the Write success witness (create/update naming the recorded path,
@@ -272,11 +296,12 @@ func (c *claudeBackend) toolResults(raw json.RawMessage) {
 		return
 	}
 	results := 0
-	ids := map[string]bool{}
+	ids, twice := map[string]bool{}, map[string]bool{}
 	for _, b := range blocks {
 		if b.Type == "tool_result" {
 			results++
 			if b.ToolUseID != "" {
+				twice[b.ToolUseID] = ids[b.ToolUseID]
 				ids[b.ToolUseID] = true
 			}
 		}
@@ -320,7 +345,18 @@ func (c *claudeBackend) toolResults(raw json.RawMessage) {
 		}
 		delete(c.fileTools, b.ToolUseID)
 		c.fileBytes -= len(tool.path)
-		witness := tool.name == "Write" && results == 1 && claudeWriteWitness(f.ToolUseResult, tool.path)
+		// The first of two results consumed the correlation and the second went
+		// unread: a refusal, then a success under the same id, was silent (Codex
+		// code pass on #225). Both are spent here, so no later frame renews on
+		// the id either. No measured frame repeats an id.
+		if twice[b.ToolUseID] {
+			note("a user frame held two results for one tool use")
+			continue
+		}
+		witness := ""
+		if tool.name == "Write" && results == 1 {
+			witness = claudeWriteWitness(f.ToolUseResult, tool.path)
+		}
 		switch verdict, why := meta.verdict(b.ToolUseID, b.IsError, witness); verdict {
 		case claudeMetaUnexecuted:
 			continue // native says it did not run: nothing to renew, nothing missed
@@ -337,7 +373,7 @@ func (c *claudeBackend) toolResults(raw json.RawMessage) {
 			}
 			continue
 		}
-		if witness && claudeWriteOmissionQualified(version) {
+		if witness != "" && claudeWriteOmissionQualified(version) {
 			paths = append(paths, tool.path)
 			continue
 		}
@@ -392,10 +428,10 @@ func readClaudeResultMeta(raw json.RawMessage, results map[string]bool) (claudeR
 
 // verdict applies R' rule 2 to the result with tool_use_id id, whose block
 // carried isError (nil when omitted), in a frame that carried the Write
-// success witness for it when witness is true. The witness counts on every
+// success witness for it when witness, its type, is not "". The witness counts on every
 // version: what it would prove depends on the version's qualification, but
 // that it contradicts a non-execution kind does not.
-func (m claudeResultMeta) verdict(id string, isError json.RawMessage, witness bool) (claudeMetaVerdict, string) {
+func (m claudeResultMeta) verdict(id string, isError json.RawMessage, witness string) (claudeMetaVerdict, string) {
 	const (
 		shape   = "a file tool's tool_result_meta entry had an unmeasured shape"
 		unclear = "a file tool's tool_result_meta entry did not establish whether it ran"
@@ -409,11 +445,13 @@ func (m claudeResultMeta) verdict(id string, isError json.RawMessage, witness bo
 	}
 	entry := entries[0]
 	for k := range entry {
-		if k != "id" && k != "non_execution_kind" && k != "permission_decision" {
+		if k != "id" && k != "non_execution_kind" && k != "permission_decision" && k != "refused_by" && k != "write_kind" {
 			return claudeMetaUnknown, shape // e.g. `remedy`, which a result that ran may carry
 		}
 	}
-	decision := ""
+	kind, _ := jsonString(entry["non_execution_kind"])
+	failed, isBool := jsonBool(isError)
+	decision, source, framed := "", "", false
 	raw, decided := entry["permission_decision"]
 	if decided {
 		// A `null` reads as an empty map, with no decision.
@@ -422,6 +460,17 @@ func (m claudeResultMeta) verdict(id string, isError json.RawMessage, witness bo
 			return claudeMetaUnknown, shape
 		}
 		for k, v := range pd {
+			if k == "hook_framing" {
+				var framing map[string]json.RawMessage
+				if json.Unmarshal(v, &framing) != nil || len(framing) != 1 {
+					return claudeMetaUnknown, shape
+				}
+				if _, ok := jsonString(framing["lead"]); !ok {
+					return claudeMetaUnknown, shape
+				}
+				framed = true
+				continue
+			}
 			if _, ok := jsonString(v); !ok || (k != "decision" && k != "source" && k != "reason_type") {
 				return claudeMetaUnknown, shape
 			}
@@ -429,13 +478,28 @@ func (m claudeResultMeta) verdict(id string, isError json.RawMessage, witness bo
 		// A missing or non-string decision reads as "", which is neither
 		// "reject" nor "accept" and so lands in unknown below.
 		decision, _ = jsonString(pd["decision"])
+		source, _ = jsonString(pd["source"])
 	}
-	if raw, ok := entry["non_execution_kind"]; ok {
-		kind, _ := jsonString(raw)
+	// 2.1.354's keys, each only in its measured company (the header).
+	hookRefusal := kind == "permission-rule" && decision == "reject" && source == "hook" && isBool && failed && witness == ""
+	if framed && !hookRefusal {
+		return claudeMetaUnknown, shape
+	}
+	if raw, ok := entry["refused_by"]; ok {
+		if by, _ := jsonString(raw); by != "hook" || !hookRefusal {
+			return claudeMetaUnknown, shape
+		}
+	}
+	if raw, ok := entry["write_kind"]; ok {
+		// A kind or a decision other than "accept" beside it is unknown below.
+		if wrote, _ := jsonString(raw); wrote == "" || wrote != witness || isError != nil {
+			return claudeMetaUnknown, shape
+		}
+	}
+	if _, ok := entry["non_execution_kind"]; ok {
 		// A completion signal contradicts "did not run" (the header): an
 		// explicit false, or an omitted is_error beside the success witness.
-		failed, isBool := jsonBool(isError)
-		completed := isBool && !failed || isError == nil && witness
+		completed := isBool && !failed || isError == nil && witness != ""
 		if (kind == "permission-rule" || kind == "user-rejected") && (!decided || decision == "reject") && !completed {
 			return claudeMetaUnexecuted, ""
 		}
@@ -449,17 +513,19 @@ func (m claudeResultMeta) verdict(id string, isError json.RawMessage, witness bo
 
 // claudeWriteWitness is the measured 2.1.291 and 2.1.299 success shape of a
 // Write's tool_use_result: {"type":"create"|"update","filePath":<the input
-// path>,...}.
+// path>,...}, and 2.1.354's. It returns that type, or "" for no witness.
 // A denial's tool_use_result is a string ("Error: ...") and never matches.
-func claudeWriteWitness(raw json.RawMessage, path string) bool {
+func claudeWriteWitness(raw json.RawMessage, path string) string {
 	var w map[string]json.RawMessage
 	if json.Unmarshal(raw, &w) != nil || w == nil {
-		return false
+		return ""
 	}
 	kind, ok := jsonString(w["type"])
 	if !ok || kind != "create" && kind != "update" {
-		return false
+		return ""
 	}
-	got, ok := jsonString(w["filePath"])
-	return ok && got == path
+	if got, ok := jsonString(w["filePath"]); !ok || got != path {
+		return ""
+	}
+	return kind
 }

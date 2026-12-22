@@ -911,19 +911,25 @@ UNQUALIFIED_RENEWAL_CHECKS = {"claim_renewal_capability_declared", "unqualified_
 # one, read unexecuted until the orchestrator's 2026-10-14 decision, and no
 # measured frame takes it. The field is @internal in the native schema, and
 # relying on it is acceptable only because admission is per exact build.
-META_ENTRY_KEYS = frozenset(("id", "non_execution_kind", "permission_decision"))
+# 2.1.354 (2026-12-22) adds three keys, read only in the company they were
+# measured in: `refused_by` "hook" and `hook_framing` {lead: <string>} on a
+# hook's refusal (permission-rule, reject, source hook, is_error true, no
+# success witness), and `write_kind` on an accepted Write whose is_error is
+# omitted beside its success witness of the same type, create or update.
+# `call_ended` stays unknown.
+META_ENTRY_KEYS = frozenset(("id", "non_execution_kind", "permission_decision", "refused_by", "write_kind"))
 META_DECISION_KEYS = frozenset(("decision", "source", "reason_type"))
 META_UNEXECUTED_KINDS = ("permission-rule", "user-rejected")
 ABSENT = "<absent>"
 
 
-def meta_verdict(meta, result_ids, tid, is_error=ABSENT, witness=False):
+def meta_verdict(meta, result_ids, tid, is_error=ABSENT, witness=""):
     """'proceed', 'unexecuted' or 'unknown' for result `tid` of a frame whose
     tool_result_meta is `meta` (None when absent or null, as the Go reader)
     and whose tool_result ids are `result_ids`. `is_error` is the result's
     value, ABSENT when the key is missing (the observer's own spelling).
-    `witness` is True when the frame carries the Write success witness for
-    `tid` (create/update naming the recorded path, one result block)."""
+    `witness` is the type of the Write success witness the frame carries for
+    `tid` (create/update naming the recorded path, one result block), or ""."""
     if meta is None:
         return "proceed"
     # R' 0 and 1, for the whole frame: a list of objects with string ids,
@@ -941,19 +947,30 @@ def meta_verdict(meta, result_ids, tid, is_error=ABSENT, witness=False):
     if set(entry) - META_ENTRY_KEYS:
         return "unknown"
     decided = "permission_decision" in entry
+    hook_words = [entry["refused_by"] == "hook"] if "refused_by" in entry else []
+    pd = {}
     if decided:
         pd = entry["permission_decision"]
+        if isinstance(pd, dict) and "hook_framing" in pd:
+            pd = dict(pd)
+            framing = pd.pop("hook_framing")
+            hook_words.append(isinstance(framing, dict) and set(framing) == {"lead"} and isinstance(framing["lead"], str))
         if (not isinstance(pd, dict) or set(pd) - META_DECISION_KEYS or "decision" not in pd or
                 not all(isinstance(v, str) for v in pd.values())):
             return "unknown"
+    if hook_words and not (all(hook_words) and is_error is True and not witness and entry.get("non_execution_kind") == "permission-rule" and
+                           (pd.get("decision"), pd.get("source")) == ("reject", "hook")):
+        return "unknown"
+    if "write_kind" in entry and not (witness and entry["write_kind"] == witness and is_error == ABSENT):
+        return "unknown"
     if "non_execution_kind" in entry:
         kind = entry["non_execution_kind"]
         completed = is_error is False or (is_error == ABSENT and witness)
         if (kind in META_UNEXECUTED_KINDS and
-                (not decided or entry["permission_decision"]["decision"] == "reject") and not completed):
+                (not decided or pd["decision"] == "reject") and not completed):
             return "unexecuted"
         return "unknown"
-    if decided and entry["permission_decision"]["decision"] == "accept":
+    if decided and pd["decision"] == "accept":
         return "proceed"
     return "unknown"
 
@@ -987,7 +1004,8 @@ def matched_write(e, path):
                  witness.get("filePath") == path)
     if not (at < i < end and v.get("isReplay") is not True and v.get("parent_tool_use_id") is None and
             len(v["tool_blocks"]) == 1 and (v["tool_blocks"][0]["is_error"] is False or v["tool_blocks"][0]["is_error"] == ABSENT) and
-            meta_verdict(v.get("tool_result_meta"), frame_result_ids(v), tid, v["tool_blocks"][0]["is_error"], witnessed) == "proceed" and
+            meta_verdict(v.get("tool_result_meta"), frame_result_ids(v), tid, v["tool_blocks"][0]["is_error"],
+                         witness["type"] if witnessed else "") == "proceed" and
             witnessed):
         raise ValueError("the allowed Write's result is not a renewable success")
     return tid
@@ -1664,7 +1682,7 @@ def meta_self_test():
     for arm in doc["arms"]:
         target = next(b for b in arm["results"] if b["id"] == arm["id"])
         ids = frame_result_ids({"tool_blocks": [{"type": "tool_result", "id": b["id"]} for b in arm["results"]]})
-        got = meta_verdict(arm.get("meta"), ids, arm["id"], target.get("is_error", ABSENT), arm.get("witness", False))
+        got = meta_verdict(arm.get("meta"), ids, arm["id"], target.get("is_error", ABSENT), arm.get("witness", ""))
         if got != arm["verdict"]:
             raise AssertionError("meta_verdict(%s) = %s, the Go table says %s" % (arm["name"], got, arm["verdict"]))
     witnessed = 0
@@ -1678,15 +1696,17 @@ def meta_self_test():
             witness = (len(uses) == 1 and len(blocks) == 1 and isinstance(tur, dict) and
                        tur.get("type") in ("create", "update") and tur.get("filePath") == uses[0]["path"])
             witnessed += witness
-            got = meta_verdict(frame.get("tool_result_meta"), ids, b["tool_use_id"], b.get("is_error", ABSENT), witness)
+            got = meta_verdict(frame.get("tool_result_meta"), ids, b["tool_use_id"], b.get("is_error", ABSENT), tur["type"] if witness else "")
             if got != row["verdicts"][b["tool_use_id"]]:
                 raise AssertionError("meta_verdict of measured %s %s = %s" % (row["source"], b["tool_use_id"], got))
-            # No measured result takes the witness arm (the Go test asserts the same).
-            if meta_verdict(frame.get("tool_result_meta"), ids, b["tool_use_id"], b.get("is_error", ABSENT)) != got:
+            # No measured result takes the witness arm (the Go test asserts the
+            # same); a write_kind is read only beside the witness.
+            bare = meta_verdict(frame.get("tool_result_meta"), ids, b["tool_use_id"], b.get("is_error", ABSENT))
+            if bare != ("unknown" if "write_kind" in str(frame.get("tool_result_meta")) else got):
                 raise AssertionError("measured %s %s takes the witness arm" % (row["source"], b["tool_use_id"]))
-    if witnessed < 30:
-        raise AssertionError("the success witness was found on %d measured results, want at least 30" % witnessed)
-    if len(doc["arms"]) < 40 or len(doc["measured"]) < 79:
+    if witnessed < 34:
+        raise AssertionError("the success witness was found on %d measured results, want at least 34" % witnessed)
+    if len(doc["arms"]) < 112 or len(doc["measured"]) < 90:
         raise AssertionError("the tool_result_meta fixture lost rows")
     with tempfile.TemporaryDirectory(prefix="buddy-claude-gate-meta-") as tmp:
         root = Path(tmp).resolve() / "run"

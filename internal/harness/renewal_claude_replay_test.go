@@ -124,8 +124,8 @@ func TestClaudeMetaReplayOfMeasuredFrames(t *testing.T) {
 	}
 	// A floor, so a fixture that lost its rows cannot pass as a replay of
 	// nothing: 38 frames of 2.1.291 (17 with tool_result_meta) and 41 of
-	// 2.1.299 were measured.
-	if versions["2.1.291"] < 38 || versions["2.1.299"] < 41 {
-		t.Fatalf("replayed %v measured frames, want at least 38 of 2.1.291 and 41 of 2.1.299", versions)
+	// 2.1.299 were measured, and eleven of 2.1.354's were kept (#225).
+	if versions["2.1.291"] < 38 || versions["2.1.299"] < 41 || versions["2.1.354"] < 11 {
+		t.Fatalf("replayed %v measured frames, want at least 38 of 2.1.291, 41 of 2.1.299 and 11 of 2.1.354", versions)
 	}
 }

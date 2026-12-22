@@ -238,7 +238,8 @@ def validate(r, receipt_path):
         withdrawn = {v.get("request_id") for _, v in at("control_cancel_request")}
         # Only the gate's own event: a built-in's hook on another says nothing.
         hooks = [(i, v) for i, v in at("system", "hook_response") if v.get("hook_event") == "PreToolUse"]
-        final = [v for _, v in at("result")]
+        ended = at("result")
+        final = [v for _, v in ended]
         def path(tool, value):
             fields = {"file_path", "notebook_path", "command"} & set(value)
             key = {"NotebookEdit": "notebook_path", "Bash": "command"}.get(tool, "file_path")
@@ -279,8 +280,10 @@ def validate(r, receipt_path):
             _, f, outcome = next(rest)
             hook_at, hook = next(hooked) if use["name"] != "Bash" else (None, None)
             result_at, result = results[use["id"]]
-            # Hook, then ask, then result, each after the call before it.
-            order = [before] + ([hook_at] if hook else []) + ([ask_of[use["id"]]] if outcome != "held" else []) + [result_at]
+            # The call, its hook, the ask, the result, each after the last call's
+            # result: that native sends a call's own frame before its hook was
+            # read from 2.1.354's frames, 7 of 7 (#225).
+            order = [before, use_at] + ([hook_at] if hook else []) + ([ask_of[use["id"]]] if outcome != "held" else []) + [result_at]
             if order != sorted(set(order)):
                 return False
             before = result_at
@@ -305,7 +308,8 @@ def validate(r, receipt_path):
                     return False
             elif (cell(e.text(text)) if f.endswith(".ipynb") else e.text(text).rstrip("\n")) != "changed":
                 return False
-        return True
+        # The turn ended once, after its last call was answered.
+        return before < ended[0][0]
     for name in ("native-gate-tools", "native-gate-error"):
         e.check(name, lambda name=name: gate_case(name))
     binding = {}
@@ -584,6 +588,13 @@ def file_mutations(root, r):
         # 6 is the Read, 7 its result, 9 the Edit's hook.
         ("a Read's hook in the Edit's place", rehash("native-frames.json", lambda f: f.insert(7, f.pop(9)),
             "native-gate-error"), "native-gate-error"),
+        # 7 is the Read's result, 8 the Edit, 9 its hook.
+        ("a call sent before the last one's result", rehash("native-frames.json", lambda f: f.insert(7, f.pop(8)),
+            "native-gate-error"), "native-gate-error"),
+        ("a hook before its call", rehash("native-frames.json", lambda f: f.insert(8, f.pop(9)),
+            "native-gate-error"), "native-gate-error"),
+        ("a turn that ended before its last result", rehash("native-frames.json", lambda f: f.insert(-1, f.pop()),
+            "native-gate-tools"), "native-gate-tools"),
         ("a Read that failed", rehash("native-frames.json", lambda f: [b.update(is_error=True)
             for v in f if v["type"] == "user" for b in v["message"]["content"] if b["tool_use_id"] == "toolu_buddy_4"],
             "native-gate-tools"), "native-gate-tools"),

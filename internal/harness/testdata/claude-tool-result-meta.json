@@ -1,5 +1,5 @@
 {
- "about": "tool_result_meta (D-078 addendum, 2026-10-14). `arms`: one row per arm of the agreed rule R', each read by claude_renewal.go and by scripts/check-claude-gate.py. `measured`: every native user frame that carried tool_result_meta or answered a main-thread Write or Edit, in the 2.1.291 and 2.1.299 evidence (the 2026-10-13 A-07 rerun receipts and the lane runs of 2026-10-13/14), keeping only what the renewal reader reads; fixture roots are spelled /fixture and content is elided. `before` is the outcome of the first rule (any entry = unexecuted), replayed at 447387b; `outcome` is this code's. An arm's `witness` says the frame carries the Write success witness for the judged result (create/update naming the recorded path, one result block); absent is false. They must be equal on every 2.1.291 frame (D-079: no contract bump).",
+ "about": "tool_result_meta (D-078 addendum, 2026-10-14). `arms`: one row per arm of the agreed rule R', each read by claude_renewal.go and by scripts/check-claude-gate.py. `measured`: every native user frame that carried tool_result_meta or answered a main-thread Write or Edit, in the 2.1.291 and 2.1.299 evidence (the 2026-10-13 A-07 rerun receipts and the lane runs of 2026-10-13/14), keeping only what the renewal reader reads; fixture roots are spelled /fixture and content is elided. Eleven frames of the 2.1.354 evidence (#225, 2026-12-22, one of each shape its suites sent for a Write, an Edit or a NotebookEdit, and the one Bash with `call_ended`) follow them. `before` is the outcome of the first rule (any entry = unexecuted), replayed at 447387b; `outcome` is this code's. An arm's `witness` is the type of the Write success witness the frame carries for the judged result (create/update naming the recorded path, one result block); absent is none. They must be equal on every 2.1.291 frame (D-079: no contract bump).",
  "arms": [
   {
    "id": "toolu_x",
@@ -513,7 +513,7 @@
     }
    ],
    "verdict": "unknown",
-   "witness": true
+   "witness": "create"
   },
   {
    "id": "toolu_x",
@@ -530,7 +530,7 @@
     }
    ],
    "verdict": "unknown",
-   "witness": true
+   "witness": "create"
   },
   {
    "id": "toolu_x",
@@ -552,7 +552,7 @@
     }
    ],
    "verdict": "unknown",
-   "witness": true
+   "witness": "create"
   },
   {
    "id": "toolu_x",
@@ -570,7 +570,7 @@
     }
    ],
    "verdict": "unexecuted",
-   "witness": true
+   "witness": "create"
   },
   {
    "id": "toolu_x",
@@ -582,7 +582,7 @@
     }
    ],
    "verdict": "proceed",
-   "witness": true
+   "witness": "create"
   },
   {
    "id": "toolu_x",
@@ -603,7 +603,7 @@
     }
    ],
    "verdict": "proceed",
-   "witness": true
+   "witness": "create"
   },
   {
    "id": "toolu_x",
@@ -982,6 +982,1292 @@
    "results": [
     {
      "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "measured": "2.1.354 gate denials of a Write, an Edit and a NotebookEdit",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "2.1.354 gate denial: refused_by and hook_framing",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unexecuted"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "the 2.1.354 gate denial with is_error omitted",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "the 2.1.354 gate denial beside explicit is_error false",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": false
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "the 2.1.354 gate denial with is_error null, beside the Write success witness",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": null
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "the 2.1.354 gate denial with is_error omitted, beside the Write success witness",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "refused_by without hook_framing",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unexecuted"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     }
+    }
+   ],
+   "name": "hook_framing without refused_by",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unexecuted"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "user"
+    }
+   ],
+   "name": "refused_by another value",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": null
+    }
+   ],
+   "name": "refused_by null",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": [
+      "hook"
+     ]
+    }
+   ],
+   "name": "refused_by a list",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": ""
+    }
+   ],
+   "name": "refused_by empty",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "user-rejected",
+     "permission_decision": {
+      "decision": "reject",
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "refused_by beside user-rejected",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "user-rejected",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     }
+    }
+   ],
+   "name": "hook_framing beside user-rejected",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "reject",
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "refused_by beside no kind",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     }
+    }
+   ],
+   "name": "hook_framing beside no kind",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "refused_by beside an accept by hook",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "source": "hook"
+     }
+    }
+   ],
+   "name": "hook_framing beside an accept by hook",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "refused_by beside a kind and an accept by hook",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "accept",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "source": "hook"
+     }
+    }
+   ],
+   "name": "hook_framing beside a kind and an accept by hook",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "source": "user_reject"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "refused_by beside a reject by the user",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "source": "user_reject"
+     }
+    }
+   ],
+   "name": "hook_framing beside a reject by the user",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "refused_by beside a reject with no source",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      }
+     }
+    }
+   ],
+   "name": "hook_framing beside a reject with no source",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "refused_by": "hook"
+    }
+   ],
+   "name": "refused_by beside no permission_decision",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": "PreToolUse:Write hook error: ",
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "hook_framing a string",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": null,
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "hook_framing null",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": [
+       "lead"
+      ],
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "hook_framing a list",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {},
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "hook_framing empty",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "tail": "x"
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "hook_framing with no lead",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": 7
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "hook_framing with a lead that is not a string",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: ",
+       "tail": "x"
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "hook_framing with a second key",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "hook_framing": {
+      "lead": "PreToolUse:Write hook error: "
+     },
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "hook_framing outside permission_decision",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "reason_type": "hook",
+      "refused_by": "hook",
+      "source": "hook"
+     }
+    }
+   ],
+   "name": "refused_by inside permission_decision",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "measured": "2.1.354 executed Writes of a new file",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": "create"
+    }
+   ],
+   "name": "2.1.354 created file: write_kind create",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "proceed",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "measured": "2.1.354 executed Writes of an existing file",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": "update"
+    }
+   ],
+   "name": "2.1.354 updated file: write_kind update",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "proceed",
+   "witness": "update"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": "append"
+    }
+   ],
+   "name": "write_kind another value",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": null
+    }
+   ],
+   "name": "write_kind null",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": true
+    }
+   ],
+   "name": "write_kind a boolean",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": [
+      "create"
+     ]
+    }
+   ],
+   "name": "write_kind a list",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": "create"
+    }
+   ],
+   "name": "write_kind with no success witness",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": "create"
+    }
+   ],
+   "name": "write_kind beside is_error true",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": "create"
+    }
+   ],
+   "name": "write_kind beside is_error true and the Write success witness",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": "create"
+    }
+   ],
+   "name": "write_kind beside explicit is_error false",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": false
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": "create"
+    }
+   ],
+   "name": "write_kind beside explicit is_error false and the Write success witness",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": false
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": "update"
+    }
+   ],
+   "name": "write_kind beside a null is_error and the Write success witness",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": null
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "update"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "reject",
+      "source": "hook"
+     },
+     "write_kind": "create"
+    }
+   ],
+   "name": "write_kind beside a reject",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": "create"
+    }
+   ],
+   "name": "write_kind beside a kind and an accept",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "write_kind": "create"
+    }
+   ],
+   "name": "write_kind beside no permission_decision",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "write_kind": "create"
+    }
+   ],
+   "name": "write_kind and nothing else, no witness",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook",
+     "write_kind": "create"
+    }
+   ],
+   "name": "write_kind beside refused_by",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "measured": "2.1.354, a Bash whose pending approval an interrupt cancelled",
+   "meta": [
+    {
+     "call_ended": "stopped_before_run",
+     "id": "toolu_x",
+     "non_execution_kind": "user-rejected"
+    }
+   ],
+   "name": "2.1.354 interrupted approval: call_ended",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "the 2.1.354 gate denial beside the Write success witness",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": true
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": "create"
+    }
+   ],
+   "name": "write_kind create beside an update witness",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "update"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": "update"
+    }
+   ],
+   "name": "write_kind update beside a create witness",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown",
+   "witness": "create"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "permission_decision": {
+      "decision": "accept",
+      "source": "user_temporary"
+     },
+     "write_kind": ""
+    }
+   ],
+   "name": "write_kind empty with no success witness",
+   "results": [
+    {
+     "id": "toolu_x"
+    }
+   ],
+   "verdict": "unknown"
+  },
+  {
+   "id": "toolu_x",
+   "meta": [
+    {
+     "id": "toolu_x",
+     "non_execution_kind": "permission-rule",
+     "permission_decision": {
+      "decision": "reject",
+      "hook_framing": {
+       "lead": "PreToolUse:Write hook error: "
+      },
+      "reason_type": "hook",
+      "source": "hook"
+     },
+     "refused_by": "hook"
+    }
+   ],
+   "name": "the 2.1.354 gate denial with is_error null",
+   "results": [
+    {
+     "id": "toolu_x",
+     "is_error": null
     }
    ],
    "verdict": "unknown"
@@ -4977,6 +6263,598 @@
     "toolu_buddy_3cf2f6a16dbf4e2586ee24db68e89021_1": "proceed"
    },
    "version": "2.1.299"
+  },
+  {
+   "before": {
+    "lost": false,
+    "renews": []
+   },
+   "frame": {
+    "message": {
+     "content": [
+      {
+       "is_error": true,
+       "tool_use_id": "toolu_buddy_ee4fd8d2fa164026ae12af3cc54dbf37_0",
+       "type": "tool_result"
+      }
+     ],
+     "role": "user"
+    },
+    "parent_tool_use_id": null,
+    "session_id": "a2a4c70b-e27a-4abc-a005-cbe4b86ec1fa",
+    "tool_result_meta": [
+     {
+      "call_ended": "stopped_before_run",
+      "id": "toolu_buddy_ee4fd8d2fa164026ae12af3cc54dbf37_0",
+      "non_execution_kind": "user-rejected"
+     }
+    ],
+    "tool_use_result": "<str>",
+    "type": "user",
+    "uuid": "13674a30-c7a6-4c70-a27c-0d53b0f26762"
+   },
+   "outcome": {
+    "lost": false,
+    "renews": []
+   },
+   "source": "buddy-claude-interrupted-5y96k3dv/interrupt_approval",
+   "uses": [
+    {
+     "id": "toolu_buddy_ee4fd8d2fa164026ae12af3cc54dbf37_0",
+     "name": "Bash"
+    }
+   ],
+   "verdicts": {
+    "toolu_buddy_ee4fd8d2fa164026ae12af3cc54dbf37_0": "unknown"
+   },
+   "version": "2.1.354"
+  },
+  {
+   "before": {
+    "lost": false,
+    "renews": []
+   },
+   "frame": {
+    "message": {
+     "content": [
+      {
+       "is_error": true,
+       "tool_use_id": "toolu_buddy_1",
+       "type": "tool_result"
+      }
+     ],
+     "role": "user"
+    },
+    "parent_tool_use_id": null,
+    "session_id": "303590d9-091d-4038-b14f-b5c7cb570d65",
+    "tool_result_meta": [
+     {
+      "id": "toolu_buddy_1",
+      "non_execution_kind": "permission-rule",
+      "permission_decision": {
+       "decision": "reject",
+       "hook_framing": {
+        "lead": "PreToolUse:Edit hook error: "
+       },
+       "reason_type": "hook",
+       "source": "hook"
+      },
+      "refused_by": "hook"
+     }
+    ],
+    "tool_use_result": "<str>",
+    "type": "user",
+    "uuid": "7b0ccc60-71b3-48de-85b9-d0ac06ddca03"
+   },
+   "outcome": {
+    "lost": false,
+    "renews": []
+   },
+   "source": "buddy-claude-mods-gebdtq1e/native-gate-tools",
+   "uses": [
+    {
+     "id": "toolu_buddy_1",
+     "name": "Edit",
+     "path": "/fixture/native-gate-tools/work/held.txt"
+    }
+   ],
+   "verdicts": {
+    "toolu_buddy_1": "unexecuted"
+   },
+   "version": "2.1.354"
+  },
+  {
+   "before": {
+    "lost": false,
+    "renews": []
+   },
+   "frame": {
+    "message": {
+     "content": [
+      {
+       "is_error": true,
+       "tool_use_id": "toolu_buddy_3",
+       "type": "tool_result"
+      }
+     ],
+     "role": "user"
+    },
+    "parent_tool_use_id": null,
+    "session_id": "303590d9-091d-4038-b14f-b5c7cb570d65",
+    "tool_result_meta": [
+     {
+      "id": "toolu_buddy_3",
+      "non_execution_kind": "permission-rule",
+      "permission_decision": {
+       "decision": "reject",
+       "hook_framing": {
+        "lead": "PreToolUse:NotebookEdit hook error: "
+       },
+       "reason_type": "hook",
+       "source": "hook"
+      },
+      "refused_by": "hook"
+     }
+    ],
+    "tool_use_result": "<str>",
+    "type": "user",
+    "uuid": "56ea827f-056a-45e5-80ff-e790fcf97c7f"
+   },
+   "outcome": {
+    "lost": false,
+    "renews": []
+   },
+   "source": "buddy-claude-mods-gebdtq1e/native-gate-tools",
+   "uses": [
+    {
+     "id": "toolu_buddy_3",
+     "name": "NotebookEdit",
+     "path": "/fixture/native-gate-tools/work/held.ipynb"
+    }
+   ],
+   "verdicts": {
+    "toolu_buddy_3": "unexecuted"
+   },
+   "version": "2.1.354"
+  },
+  {
+   "before": {
+    "lost": false,
+    "renews": []
+   },
+   "frame": {
+    "message": {
+     "content": [
+      {
+       "tool_use_id": "toolu_buddy_7",
+       "type": "tool_result"
+      }
+     ],
+     "role": "user"
+    },
+    "parent_tool_use_id": null,
+    "session_id": "303590d9-091d-4038-b14f-b5c7cb570d65",
+    "tool_result_meta": [
+     {
+      "id": "toolu_buddy_7",
+      "permission_decision": {
+       "decision": "accept",
+       "source": "user_temporary"
+      }
+     }
+    ],
+    "tool_use_result": {
+     "cell_id": "<elided>",
+     "cell_type": "<elided>",
+     "edit_mode": "<elided>",
+     "error": "<elided>",
+     "language": "<elided>",
+     "new_source": "<elided>",
+     "notebook_path": "/fixture/native-gate-tools/work/open.ipynb",
+     "old_cell_type": "<elided>",
+     "old_source": "<elided>",
+     "original_file": "<elided>",
+     "updated_file": "<elided>"
+    },
+    "type": "user",
+    "uuid": "80ebaf3d-796e-4f1a-8d68-7597ba88fd19"
+   },
+   "outcome": {
+    "lost": true,
+    "renews": []
+   },
+   "source": "buddy-claude-mods-gebdtq1e/native-gate-tools",
+   "uses": [
+    {
+     "id": "toolu_buddy_7",
+     "name": "NotebookEdit",
+     "path": "/fixture/native-gate-tools/work/open.ipynb"
+    }
+   ],
+   "verdicts": {
+    "toolu_buddy_7": "proceed"
+   },
+   "version": "2.1.354"
+  },
+  {
+   "before": {
+    "lost": false,
+    "renews": []
+   },
+   "frame": {
+    "message": {
+     "content": [
+      {
+       "tool_use_id": "toolu_buddy_0",
+       "type": "tool_result"
+      }
+     ],
+     "role": "user"
+    },
+    "parent_tool_use_id": null,
+    "session_id": "6c6cbf02-8758-4409-875a-1105b9a437ed",
+    "tool_result_meta": [
+     {
+      "id": "toolu_buddy_0",
+      "permission_decision": {
+       "decision": "accept",
+       "reason_type": "hook",
+       "source": "hook"
+      },
+      "write_kind": "update"
+     }
+    ],
+    "tool_use_result": {
+     "content": "<elided>",
+     "filePath": "/fixture/native-mod-override/work/held.txt",
+     "originalFile": "<elided>",
+     "structuredPatch": "<elided>",
+     "type": "update",
+     "userModified": "<elided>"
+    },
+    "type": "user",
+    "uuid": "72916e57-2216-47c7-9325-568677996ea3"
+   },
+   "outcome": {
+    "lost": true,
+    "renews": []
+   },
+   "source": "buddy-claude-mods-gebdtq1e/native-mod-override",
+   "uses": [
+    {
+     "id": "toolu_buddy_0",
+     "name": "Write",
+     "path": "/fixture/native-mod-override/work/held.txt"
+    }
+   ],
+   "verdicts": {
+    "toolu_buddy_0": "proceed"
+   },
+   "version": "2.1.354"
+  },
+  {
+   "before": {
+    "lost": false,
+    "renews": []
+   },
+   "frame": {
+    "message": {
+     "content": [
+      {
+       "tool_use_id": "toolu_buddy_1",
+       "type": "tool_result"
+      }
+     ],
+     "role": "user"
+    },
+    "parent_tool_use_id": null,
+    "session_id": "6c6cbf02-8758-4409-875a-1105b9a437ed",
+    "tool_result_meta": [
+     {
+      "id": "toolu_buddy_1",
+      "permission_decision": {
+       "decision": "accept",
+       "reason_type": "hook",
+       "source": "hook"
+      },
+      "write_kind": "create"
+     }
+    ],
+    "tool_use_result": {
+     "content": "<elided>",
+     "filePath": "/fixture/native-mod-override/work/allowed.txt",
+     "originalFile": "<elided>",
+     "structuredPatch": "<elided>",
+     "type": "create",
+     "userModified": "<elided>"
+    },
+    "type": "user",
+    "uuid": "5335b1ee-25fc-4b68-b88d-99dbd3341e25"
+   },
+   "outcome": {
+    "lost": true,
+    "renews": []
+   },
+   "source": "buddy-claude-mods-gebdtq1e/native-mod-override",
+   "uses": [
+    {
+     "id": "toolu_buddy_1",
+     "name": "Write",
+     "path": "/fixture/native-mod-override/work/allowed.txt"
+    }
+   ],
+   "verdicts": {
+    "toolu_buddy_1": "proceed"
+   },
+   "version": "2.1.354"
+  },
+  {
+   "before": {
+    "lost": false,
+    "renews": []
+   },
+   "frame": {
+    "message": {
+     "content": [
+      {
+       "is_error": true,
+       "tool_use_id": "toolu_buddy_0",
+       "type": "tool_result"
+      }
+     ],
+     "role": "user"
+    },
+    "parent_tool_use_id": null,
+    "session_id": "d20d3b7f-2cdd-423e-b04d-ebdf72ea3d94",
+    "tool_result_meta": [
+     {
+      "id": "toolu_buddy_0",
+      "non_execution_kind": "permission-rule",
+      "permission_decision": {
+       "decision": "reject",
+       "hook_framing": {
+        "lead": "PreToolUse:Write hook error: "
+       },
+       "reason_type": "hook",
+       "source": "hook"
+      },
+      "refused_by": "hook"
+     }
+    ],
+    "tool_use_result": "<str>",
+    "type": "user",
+    "uuid": "2f2df0ac-3c8a-4f62-aa1d-15c287b15b71"
+   },
+   "outcome": {
+    "lost": false,
+    "renews": []
+   },
+   "source": "buddy-claude-native-kcbewrpa",
+   "uses": [
+    {
+     "id": "toolu_buddy_0",
+     "name": "Write",
+     "path": "/fixture/work/guarded.txt"
+    }
+   ],
+   "verdicts": {
+    "toolu_buddy_0": "unexecuted"
+   },
+   "version": "2.1.354"
+  },
+  {
+   "before": {
+    "lost": false,
+    "renews": []
+   },
+   "frame": {
+    "message": {
+     "content": [
+      {
+       "tool_use_id": "toolu_buddy_1",
+       "type": "tool_result"
+      }
+     ],
+     "role": "user"
+    },
+    "parent_tool_use_id": null,
+    "session_id": "d20d3b7f-2cdd-423e-b04d-ebdf72ea3d94",
+    "tool_result_meta": [
+     {
+      "id": "toolu_buddy_1",
+      "permission_decision": {
+       "decision": "accept",
+       "source": "user_temporary"
+      },
+      "write_kind": "create"
+     }
+    ],
+    "tool_use_result": {
+     "content": "<elided>",
+     "filePath": "/fixture/work/allowed.txt",
+     "originalFile": "<elided>",
+     "structuredPatch": "<elided>",
+     "type": "create",
+     "userModified": "<elided>"
+    },
+    "type": "user",
+    "uuid": "6beee814-c418-4992-96a5-c05659ce19de"
+   },
+   "outcome": {
+    "lost": true,
+    "renews": []
+   },
+   "source": "buddy-claude-native-kcbewrpa",
+   "uses": [
+    {
+     "id": "toolu_buddy_1",
+     "name": "Write",
+     "path": "/fixture/work/allowed.txt"
+    }
+   ],
+   "verdicts": {
+    "toolu_buddy_1": "proceed"
+   },
+   "version": "2.1.354"
+  },
+  {
+   "before": {
+    "lost": false,
+    "renews": []
+   },
+   "frame": {
+    "message": {
+     "content": [
+      {
+       "is_error": true,
+       "tool_use_id": "toolu_buddy_2",
+       "type": "tool_result"
+      }
+     ],
+     "role": "user"
+    },
+    "parent_tool_use_id": null,
+    "session_id": "d20d3b7f-2cdd-423e-b04d-ebdf72ea3d94",
+    "tool_result_meta": [
+     {
+      "id": "toolu_buddy_2",
+      "non_execution_kind": "permission-rule",
+      "permission_decision": {
+       "decision": "reject",
+       "source": "user_reject"
+      }
+     }
+    ],
+    "tool_use_result": "<str>",
+    "type": "user",
+    "uuid": "8a23fc8f-6a03-4c69-8233-e972728d1807"
+   },
+   "outcome": {
+    "lost": false,
+    "renews": []
+   },
+   "source": "buddy-claude-native-kcbewrpa",
+   "uses": [
+    {
+     "id": "toolu_buddy_2",
+     "name": "Write",
+     "path": "/fixture/work/operator-denied.txt"
+    }
+   ],
+   "verdicts": {
+    "toolu_buddy_2": "unexecuted"
+   },
+   "version": "2.1.354"
+  },
+  {
+   "before": {
+    "lost": false,
+    "renews": []
+   },
+   "frame": {
+    "message": {
+     "content": [
+      {
+       "tool_use_id": "toolu_buddy_3",
+       "type": "tool_result"
+      }
+     ],
+     "role": "user"
+    },
+    "parent_tool_use_id": null,
+    "session_id": "d20d3b7f-2cdd-423e-b04d-ebdf72ea3d94",
+    "tool_result_meta": [
+     {
+      "id": "toolu_buddy_3",
+      "permission_decision": {
+       "decision": "accept",
+       "source": "user_temporary"
+      }
+     }
+    ],
+    "tool_use_result": {
+     "filePath": "/fixture/work/allowed.txt",
+     "newString": "<elided>",
+     "oldString": "<elided>",
+     "originalFile": "<elided>",
+     "replaceAll": "<elided>",
+     "structuredPatch": "<elided>",
+     "userModified": "<elided>"
+    },
+    "type": "user",
+    "uuid": "f5be2981-0db1-4658-adfa-96e4398f5e48"
+   },
+   "outcome": {
+    "lost": true,
+    "renews": []
+   },
+   "source": "buddy-claude-native-kcbewrpa",
+   "uses": [
+    {
+     "id": "toolu_buddy_3",
+     "name": "Edit",
+     "path": "/fixture/work/allowed.txt"
+    }
+   ],
+   "verdicts": {
+    "toolu_buddy_3": "proceed"
+   },
+   "version": "2.1.354"
+  },
+  {
+   "before": {
+    "lost": false,
+    "renews": []
+   },
+   "frame": {
+    "message": {
+     "content": [
+      {
+       "tool_use_id": "toolu_buddy_430cc1df92c84e19ae3cc26a6e9c5e06_1",
+       "type": "tool_result"
+      }
+     ],
+     "role": "user"
+    },
+    "parent_tool_use_id": null,
+    "session_id": "e695504b-715f-4271-8147-67400fd68c24",
+    "tool_result_meta": [
+     {
+      "id": "toolu_buddy_430cc1df92c84e19ae3cc26a6e9c5e06_1",
+      "permission_decision": {
+       "decision": "accept",
+       "source": "user_temporary"
+      },
+      "write_kind": "update"
+     }
+    ],
+    "tool_use_result": {
+     "content": "<elided>",
+     "filePath": "/fixture/claude_worker/claude.txt",
+     "originalFile": "<elided>",
+     "structuredPatch": "<elided>",
+     "type": "update",
+     "userModified": "<elided>"
+    },
+    "type": "user",
+    "uuid": "280035c2-dbc1-4751-803c-0269a83a6152"
+   },
+   "outcome": {
+    "lost": true,
+    "renews": []
+   },
+   "source": "buddy-claude-resume-v0jztp9z",
+   "uses": [
+    {
+     "id": "toolu_buddy_430cc1df92c84e19ae3cc26a6e9c5e06_1",
+     "name": "Write",
+     "path": "/fixture/claude_worker/claude.txt"
+    }
+   ],
+   "verdicts": {
+    "toolu_buddy_430cc1df92c84e19ae3cc26a6e9c5e06_1": "proceed"
+   },
+   "version": "2.1.354"
   }
  ]
 }

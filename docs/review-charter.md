@@ -715,16 +715,16 @@ ledger row entered through the CLI (D-006).
     `BeatLogical` (it erased idle), one event per tool result (it blocks the reader), or
     renewal from attempts or patch text. `lifecycle beat --path` is repeatable.
     `tool_result_meta` (D-078 addendum): a frame whose list is
-    not objects with string ids each naming a tool_result of that frame is unexpected; for a
-    result, two entries are unknown; one entry with only `id`, `non_execution_kind`,
+    not objects with string ids each naming a tool_result of that frame is unexpected; two
+    entries for a result are unknown; one with only `id`, `non_execution_kind`,
     `permission_decision` (string `decision`, optional string `source`, `reason_type`) is
     UNEXECUTED when its kind is `permission-rule` or `user-rejected` with no decision or
-    `reject` and the result carries no completion signal (explicit `is_error:false`, or an
+    `reject` with no completion signal (explicit `is_error:false`, or an
     omitted `is_error` beside the Write success witness), PROCEEDS to the is_error/witness rule when
-    it has no kind and decision `accept`, and is otherwise unknown (renew nothing, coverage
-    unknown). Do not propose reading an entry's presence as "not executed" (2.1.299 puts one
-    on executed results) or treating `accept` as completion. The field is `@internal`;
-    exact-build admission is why relying on it is acceptable.
+    it has no kind and decision `accept`, else is unknown (renew nothing, coverage
+    unknown). 2.1.354's `refused_by`, `hook_framing` and `write_kind`: only in measured
+    company. Do not propose reading an entry's presence as "not executed" (2.1.299 puts one on
+    executed results) or `accept` as completion. `@internal`: hence exact-build admission.
 
 80. **Native admission is a committed exact-artifact record, embedded in the adapter (D-079, D-235).** Reconcile is never granted; a parse-rule change altering a measured outcome bumps the contract id; a record precedes a planned adapter run, not each release (D-156). Do not propose: a runtime registry, ranges or probing alone, a metadata hash cache, invalidation by adapter hash. (full text: `CODEX_CHARTER=adapter`)
 81. **A qualification candidate is bound by typed sha256 and a loopback provider (D-080).** Every receipt carries `qualification_candidate`; cross-mode resume refuses. Do not propose: a candidate without the typed digest, a non-loopback provider. (full text: `CODEX_CHARTER=adapter`)
