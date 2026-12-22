@@ -118,9 +118,14 @@ skill).
   never amend, squash, push or move main; each writes the one commit message
   its item lands under to a file. The orchestrator squashes each READY lane
   onto one integrated tree off main (`git cherry-pick -n` + `git commit -F`),
-  runs the shared tier there, and fast-forwards main.
+  runs the shared tier there, and fast-forwards main. In a repository I named
+  for it, whose pre-push hook runs that whole tier, it pushes first and the
+  hook's run is the tier (the fleet skill's `land-by-push.md`), unless I am
+  holding a push.
   *Why:* a lane green on its own branch went red squashed, under `-race`, on
   an older race its change widened; only the integrated tree's tier counts.
+  And at least 32 of 36 pushes re-tested a commit already green, about 45
+  minutes each, and found no fault.
 
 - **The orchestrator closes its own finished lanes**: `herdr pane close <pane
   id>` (or `claude stop <8hex>`) for a lane IT opened, once the lane has said

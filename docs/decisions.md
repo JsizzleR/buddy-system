@@ -2735,6 +2735,8 @@ leaving, or a 3h default deadline a hold plus a 65-minute tier can outlast.
 
 *Amended 2026-12-16 (two-wordings, run r1216b, issue #202):* an expired READY is declared again unasked while its run is open, and since 2026-12-10 the EXPIRED line says so for a wait declared `--ready`. A deliverable that is not code has no commit to name, so its READY is a plain `wait --on <run>` with the note `READY: <path> <version word>`, and the line told that lane to ask. It now says "declare it again, with its READY note, on what is still open, without asking" when the note starts `READY:` and a target is still open. Nothing else in the row tells such a lane from a rider still working (`--note "done in 10"`). The note is the waiter's own words and picks only the advice the waiter is shown: no verdict, exit code or landing rule turns on it, and the views print it as before. Every other wait prints as before.
 
+*Amended 2026-12-22 (D-295):* in a repository whose pre-push hook runs the whole tier and whose operator allowed it, the integrator pushes the pinned commit first and the hook's run is the run's one tier; local main is fast-forwarded once the push succeeded. Elsewhere, and while a push is held, the order here stands.
+
 ## D-050 — One install/upgrade script rebuilds every binary the machine runs
 
 2026-09-26 · operator request, right after D-049's schema bump
@@ -9181,6 +9183,8 @@ uniquely taught name lost, every citation supported; its one P2 is folded (`gh s
 Mutation: `--codex-hooks` cut from a private copy of the fleet skill failed
 `TestSkillTeachesEveryVerbAndFlag`, naming `buddy diagnose --codex-hooks`.
 
+*Amended 2026-12-22 (D-295):* the integrated tree's tier is still the one that counts; where D-295's order is allowed it is run by the pre-push hook, on a clean copy of that tree's commit, and not a second time by the integrator.
+
 ### Where it lives
 - index: CLAUDE.md § Decisions, the "This file." line (amended; number added)
 - CLAUDE.md: § Commands (the report paragraph and Knobs, now pointers), § Environment gotchas
@@ -9892,6 +9896,8 @@ false ;;` inside an arm, and the fleet skill still said a recipient's wait can r
 since D-093; both fixed. Fable cross-check: no blocking finding, the three above left open. Codex re-verify at xhigh, round 1:
 both fixes closed; this paragraph's first wording of those three overclaimed, corrected. Round 2: no
 finding.
+
+*Amended 2026-12-22 (D-295):* under `land-by-push.sh` the job to declare is the script, by the pid it prints first. It is no wrapper that outlives its tier: it ends with its push and prints one last line at every stop, so GONE without that line is a failed run, as here.
 
 ## D-132 — Wake lines and chat rows print UTC, marked `Z` (issue #62; amends D-059)
 
@@ -20054,3 +20060,45 @@ What a seen pass costs, and what a refusal of it says, is unchanged; it also cou
 - docs: USAGE, the handoff paragraphs, "Landing through an orchestrator" and the coordination record
 - skill: core "Landing through an orchestrator"; fleet "Landing several lanes through one run" and step 10, `resume.md`, `model-pick.md`
 - index: CLAUDE.md "Coordination state" line; charter GIVENs 102 and 114
+
+## D-295 — One hermetic tier per landing, and it is the push: the pre-push hook's run is the run's tier, local main moves once the push succeeded, then the install (amends D-049, D-122, D-131)
+
+2026-12-22 (UTC) · lane one-tier (Opus 5.6), class code, tier lite, base 61ac7ca. The operator, in the orchestrator's pane at about 19:20Z: "yes", to "may I change the process so the full tests run once, during the push, with local main updated right after the push succeeds?". The word covers this order of push and landing in this repository. It covers no setting, hook wiring, `--no-verify` or `BUDDY_PREPUSH_SKIP`.
+
+**What was wrong.** The integrator ran the tier in its integration tree, moved local main, and pushed; the hook then ran the same tier on the same commit. Of 36 pushes since 2026-11-20 at least 32 re-tested a commit already green, and none of those found a fault. A landing took a median 113 minutes from the first READY to installed (12 landings since 2026-12-16), about 45 of them the second run. By that count the new order takes about 68; it has landed nothing yet, so that is arithmetic.
+
+**Decided.** `skills/buddy-fleet/land-by-push.sh <integration worktree> <commit>`, one background call:
+- It prints the load and the last finished CI run on main, and refuses before the tier whatever it can see: the tree not clean at the commit; origin's main (fetched) or local main no ancestor of it, or already it; the main checkout off main, or dirty where the commit writes (git's own two-tree check, `read-tree -n`).
+- It pushes `<commit>:refs/heads/main` from that tree. The hook tests a clean copy of the exact commit (D-223), so of the two runs the stricter one is kept.
+- It fetches, checks that origin's main is the commit, fast-forwards the main checkout with `--ff-only --no-autostash --no-overwrite-ignore` (by default merge writes over a peer's ignored file), checks that local main is the commit, and runs `scripts/install.sh` with no flags.
+- It never retries, resets, stashes, forces or skips. Each stop has its own exit code and last line: refused (2), hook red or no verdict (1), not transferred, or not known to be (3), pushed but not landed (4), landed but not installed (5).
+
+**The hook is now the only test, so it is not taken on trust.** It must exist, be executable and, where it is a file of this repository, be the commit's own copy byte for byte (a hook in `.git/hooks` or outside the repository is no run's to change); the skip and replace variables must be unset; origin must have one push URL; and its last verdict in the push's output must be `pre-push: hermetic gate GREEN`, word for word. `git push` exits 1 for a red tier and for a refused transfer alike, and 0 over a hook that tested nothing. The last verdict and not any GREEN: a red tier can print another hook run's GREEN on its way (`check-pre-push.sh` does when it fails).
+
+**A run that changes the directory of the hook in use lands the old way.** With an absolute `core.hooksPath`, as on the operator's machine, git runs the main checkout's copy, so the old hook would judge the new one. With the relative one `setup-clone.sh` writes it runs the integration tree's; refused alike, one rule. The directory and not the one file, for whatever a later hook reads before its tier.
+
+**Where it lives, and why in the skill.** Beside `launch-batch.md`: the fleet skill serves every repository, and the installed copy is a landed one, while a script in `scripts/` would be run from the tree it is landing. It is a file and not a block to copy, since nothing in it is to be filled in. The skill names it only for a repository whose hook runs the whole tier and whose operator allowed push and install; elsewhere, and while a push is held, the old order stands.
+
+**Refused.**
+- *Dropping the hook's run instead.* It is the stricter one, and it also holds every push that is no landing.
+- *Remembering a green commit so that the hook skips it.* A change to the hook, and a stored verdict to trust.
+- *Retrying a transfer with `--no-verify` after a green.* The operator's bypass, not a script's.
+- *Stopping on a red CI.* Printed at the start and beside the last line; three red runs had sat unseen for 3.5 to 10 hours. A fix for a red CI must be able to land.
+- *Reading a time-limit red by script.* On 2026-12-22 the tier went red four times at loads of 100 to 700, on time limits alone. A red now costs the whole serial tier, so the load is printed at both ends and `land-by-push.md` says how to read one; the judgement stays the coordinator's, and the limits themselves are another change.
+
+**Open.** It has never landed a real run: the hermetic check pushes to a bare repository in a temp directory. A killed script can leave its `git push` running, which may still push; `land-by-push.md` says to look before a rerun. Between the last check of the main checkout and the fast-forward lie moments in which a peer can still move it: named after the fact, not prevented (D-005). A run that changes this script is landed by the installed copy, the one before it.
+
+**Tests.** `scripts/check-land-by-push.sh`: 60 cases on throwaway repositories with the real `.githooks/pre-push` over a stub tier, so a reworded verdict line fails here; each asserts where origin's main and local main are and how many tiers and installs ran, not only the words. Its groups run side by side (41 s at a load near 190). Mutation, each guard broken alone in a copy of the script: 64 of 64 killed, each by its own case.
+
+**Review (lite).** Self-review: 2 raised, 2 fixed (a silent hook and a dropped connection read "Nothing was pushed" over a commit origin held; the hook's place was compared by spelling, which a case-insensitive volume defeats). Codex@xhigh code, one pass on the finished diff (200 s): 10 raised, 10 fixed, 4 of them reproduced against the script it read.
+- Reproduced: any `GREEN` in a `pre-push:` line counted as a verdict, so a hook saying "no GREEN verdict" gave DONE with no tier (the line is now matched word for word); two push URLs spend two tiers and one verdict cannot speak for both (refused); an untested push that could not be read back said "NO TIER", exit 1 (now TRANSFER UNKNOWN); DONE over an installer a peer had edited, or with the main checkout switched by the fast-forward (both now stop).
+- By reading: merge overwrites a peer's ignored file; the by-hand command could move a peer's branch and broke on an apostrophe (now one command, quoted, that checks the branch and the commit; the check runs it); the check had no case for a refusal naming GREEN, nor for four early stops; the copy guarantee was worded too widely; the page sent NO TIER to a rerun without asking origin.
+- Its residual, not fixed: the hook's configuration can be changed between the inspection and the push (D-005).
+
+### Where it lives
+- code: `skills/buddy-fleet/land-by-push.sh`
+- tests: `scripts/check-land-by-push.sh`, invoked from `scripts/check.sh`; `internal/cli/discover_help_test.go` (`skillFiles`)
+- skill: fleet "Landing several lanes through one run" step 3; `land-by-push.md` (new)
+- docs: USAGE "One long run closes out several sessions"; `docs/examples/fleet-conventions.md`
+- index: CLAUDE.md "Fleet" line; charter GIVEN 52
+- amends: D-049 (the order of tier, push and fast-forward), D-122 (who runs the tier that counts), D-131 (which pid is declared)

@@ -2274,7 +2274,7 @@ buddy claim herm --desc "RUNNING pinned 9f1e2a44 since 14:07 — in: charlie bra
   --scope .buddy/slot/herm --scope .buddy/slot/main
 # … build ONE tree: rebase every READY commit onto main in the integrator's
 #     worktree; its sha is the pinned sha. Run the tier on exactly that tree;
-#     green: fast-forward main to it …
+#     green: fast-forward main to it (or let the push be the tier, below) …
 buddy release herm --outcome pass --note "landed 7d3a0b1c; charlie bravo in; delta NEXT"
 ```
 
@@ -2322,6 +2322,17 @@ What each piece is, and is not:
   the note says who reruns. Committed more after `--ready`?
   Re-declare; a RUNNING tree is pinned, so the new commit rides the next run.
   `buddy wait clear` leaves.
+- **One tier per landing** (D-295). Where the repository's pre-push hook runs
+  the whole tier, a tier in the integration tree and then a push test one
+  commit twice. `sh ~/.claude/skills/buddy-fleet/land-by-push.sh <integration
+  worktree> <commit>` pushes first, so that the hook's run is the only one,
+  then fast-forwards local main and runs `scripts/install.sh`. It refuses
+  before the tier what it can already see (an unclean tree, a main that is no
+  ancestor, a hook missing, skipped or changed by the run), and stops with its
+  own words when the hook is red, the transfer failed, local main could not
+  move, or the install failed. It is for a repository whose operator allowed
+  that order; elsewhere, and while a push is held, the order above stands.
+  `land-by-push.md` beside it says what to do at each stop.
 - **Nobody is integrating yet** (`wait --on herm` refused: no such claim):
   form it with the integrator's claim above, or ask.
 - Slots are per checkout: sessions in different repositories do not see each

@@ -451,15 +451,16 @@ ledger row entered through the CLI (D-006).
     and `who`); silence means no drop the reflog records. Do not propose the ancestor test
     (every busy session fails it) or a notice on `beat` (it forks no git).
 
-52. **One long run closes out several sessions on existing primitives (D-049).** One integrator
+52. **One long run closes out several sessions on existing primitives (D-049, D-295).** One integrator
     holds `.buddy/slot/<run>` and `.buddy/slot/main` from forming to landing. Riders declare
     `wait --on <run> --ready <commit>` (the rider's word, resolved to a commit, never checked for
-    ancestry, because the integrator rebases). `who <run>` lists READY and not-ready riders with
-    ages and notes. `release --outcome pass|fail|aborted [--note]` rides every waiter's LANDED, and
-    a rider is told when a release carried no outcome or the claim was orphaned. Membership is the
-    integrator's `--desc`. Do not propose a batch table, a hold timer, OVERDUE, auto-eject, or
-    "first GO wins"; all were cut. The skill must teach
-    every verb and flag in the usage table, or exempt it with a reason (a hermetic test).
+    ancestry: the integrator rebases). `who <run>` lists READY and not-ready riders.
+    `release --outcome pass|fail|aborted [--note]` rides every waiter's LANDED; one with none, or
+    an orphaned claim, is said. Where allowed, the push precedes local main, its pre-push tier
+    the run's only one (`land-by-push.sh`).
+    Do not propose a batch table, a hold timer, OVERDUE, auto-eject, or "first GO wins"; all cut.
+    The skill must teach every verb and flag in the usage table, or exempt it (a hermetic
+    test).
 
 53. **`scripts/install.sh` is the one upgrade path (D-050); edits settings only under `--wire-hooks` (D-135, D-182, D-183), appending missing lines, and `--set`, a typed size (D-271); git config only on `--global-commit-gate` (D-246); reports hook copies, installs none, refreshes a stale wired one on `--refresh-hooks` (D-120, D-117, D-232); stamps chat posture (D-124); names entries, not loads (D-184), a PATH `buddy` not built here (D-217), a beat that can skip or lag (D-258).** Do not propose: other settings edits, hook wiring, binary `cp`. (full text: part `install`)
 

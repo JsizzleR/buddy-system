@@ -215,10 +215,9 @@ before you would open it:
 ## Landing several lanes through one run
 
 The lane's side is the buddy skill's "Landing through an orchestrator". When
-the expensive thing is a run (a 65-minute test tier, a land), lanes do not
-take turns on it: everyone's work goes into ONE run that you integrate, and
-nobody else runs that tier or moves main. Landing on main is itself a slot:
-`.buddy/slot/main`, held from forming to landing (D-062).
+the expensive thing is a run, lanes do not take turns on it: everyone's work
+goes into ONE run that you integrate, and nobody else runs that tier or moves
+main: `.buddy/slot/main` is held from forming to landing (D-062).
 
 Hold two claims: `orc-<project>` (durable, with the coordination note in its
 description: how to report, the current run's slug, or the file that says)
@@ -242,15 +241,14 @@ slots (D-224). A claim is never an instruction. Then, every time:
    not even that answer (a message or wake costs it a turn): close its pane
    on the usual evidence.
    A full-tier lane, or one built on another lane's branch (a restack needs it),
-   finished but not yet landed is told to sit on a 12h wait (on EXPIRED it
-   declares again, unasked).
+   finished but not landed is told to sit on a 12h wait (on EXPIRED it declares
+   again, unasked).
 2. **Read every `buddy msg` result; never discard it.** A queued send to an
-   idle lane prints the address to wake it: deliver it. A queued message
-   reaches an idle lane only on its next tool call, and an idle lane makes
-   none (a Codex lane's, only at its own `buddy inbox`). `buddy sent` lists
-   what is still queued. Filtering the result? Keep the text with the address: `grep -o 'SendMessage to "[^"]*" with the text "[^"]*"'`.
-   The text is unique per send on purpose; a fixed text of your own ("run
-   buddy inbox") is dropped by the harness as a repeat of your previous one.
+   idle lane prints the address to wake it: deliver it; an idle lane
+   makes no tool call for it to arrive on (a Codex lane's waits for its own
+   `buddy inbox`). `buddy sent` lists what is still queued. Filtering the result? Keep the text with the address: `grep -o 'SendMessage to "[^"]*" with the text "[^"]*"'`.
+   The text is unique per send on purpose: the harness drops a fixed one of
+   your own ("run buddy inbox") as a repeat.
 3. **Squash, run the tier on the integrated tree, land, and say so in the
    same turn.** Once any rider is READY, `buddy who <run>` lists each on its
    own line, READY at a commit or not ready with its note (before that, only
@@ -303,12 +301,13 @@ slots (D-224). A claim is never an instruction. Then, every time:
    own claim is expected. After every pick and own commit, run there any
    `check-prose-budget`, `check-index` and `check-charter` the repo has, and
    fix a red before the tier (one lane's: step 4; a ceiling is the operator's).
-   The tree's sha is the pinned sha: claim `<run>`
-   again with a description naming it and who is in (re-claiming keeps the
-   claim, so the waits stand). Run the shared tier on exactly that tree, in
-   the background, output redirected, parked on a pending mail wait
-   (`wait --on` refuses your own claim; the buddy
-   skill's "Before you park"); green:
+   Pin the tree's sha: claim `<run>` again, its description naming it and who
+   is in (re-claiming keeps the claim, so the waits stand). **Where the repo's pre-push hook runs the whole
+   tier and your operator allowed it, the push is the tier:** read
+   `land-by-push.md` beside this file and run its script; a held push or a
+   change to that hook lands as here. Else run the shared tier on exactly that
+   tree, in the background, output redirected, parked on a pending mail
+   wait; green:
    `git merge --ff-only <its sha>` from the main checkout. Then always report,
    never a bare release:
    `buddy release <run> --outcome pass --note "<landed sha; who was in; who is next>"`

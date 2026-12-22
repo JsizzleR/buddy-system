@@ -181,6 +181,8 @@ var skillFiles = []string{
 	"../../skills/buddy-fleet/codex-lanes.md",
 	"../../skills/buddy-fleet/fleet-of-fleets.md",
 	"../../skills/buddy-fleet/handoff.md",
+	"../../skills/buddy-fleet/land-by-push.md",
+	"../../skills/buddy-fleet/land-by-push.sh",
 	"../../skills/buddy-fleet/launch-batch.md",
 	"../../skills/buddy-fleet/model-pick.md",
 	"../../skills/buddy-fleet/not-code.md",
@@ -449,13 +451,18 @@ func TestSkillNamesOnlyWhatHelpAnswers(t *testing.T) {
 		// smallest (codex-lanes.md) names 13. The core's review.md teaches
 		// the review tiers and the receipt, which no buddy verb does: its
 		// names are still checked (a wrong one is an error above), and the
-		// floor, which only proves the parser read the file, is zero.
+		// floor, which only proves the parser read the file, is zero. The
+		// landing script and its page (D-295) are git's side of a landing:
+		// the script names no verb and the page two.
 		floor := 20
 		if i >= 3 {
 			floor = 5
 		}
-		if skillFiles[i] == "../../skills/buddy/review.md" {
+		switch skillFiles[i] {
+		case "../../skills/buddy/review.md", "../../skills/buddy-fleet/land-by-push.sh":
 			floor = 0
+		case "../../skills/buddy-fleet/land-by-push.md":
+			floor = 2
 		}
 		if checked < floor {
 			t.Fatalf("checked only %d names in %s; the parser no longer reads it", checked, skillFiles[i])
@@ -500,7 +507,9 @@ func TestSkillSplitPointsAtTheFleetSkill(t *testing.T) {
 	// SKILL.md with when to read it ("read `restack.md` beside this file"),
 	// and every file such a pointer names exists: a renamed file would leave
 	// the pointer naming nothing, and a file nothing names is never opened
-	// (D-171; the core's since #151).
+	// (D-171; the core's since #151). A script (D-295) is run by the page of
+	// its own name, not read, so that page must name it: SKILL.md pointing at
+	// the script would send a coordinator past what the page says to check.
 	pointer := regexp.MustCompile("`([A-Za-z0-9._-]+\\.md)` beside this file")
 	for _, sk := range []struct {
 		name, dir string
@@ -517,7 +526,14 @@ func TestSkillSplitPointsAtTheFleetSkill(t *testing.T) {
 			}
 		}
 		for _, f := range skillFiles[3:] {
-			if dir, base := filepath.Split(f); dir == sk.dir && !named[base] {
+			dir, base := filepath.Split(f)
+			if page, ok := strings.CutSuffix(base, ".sh"); ok && dir == sk.dir {
+				if body, err := os.ReadFile(dir + page + ".md"); err != nil || !strings.Contains(string(body), sk.dir[len("../../"):]+base) {
+					t.Errorf("%s ships beside the %s and %s.md beside it does not say to run %s (err %v)", f, sk.name, page, sk.dir[len("../../"):]+base, err)
+				}
+				continue
+			}
+			if dir == sk.dir && !named[base] {
 				t.Errorf("%s ships beside the %s and its SKILL.md has no \"`%s` beside this file\" pointer saying when to read it", f, sk.name, base)
 			}
 		}
