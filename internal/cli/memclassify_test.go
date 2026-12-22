@@ -133,6 +133,85 @@ func TestMemClassifyBooksWhatRuns(t *testing.T) {
 	}
 }
 
+// `codex exec` is a pass behind Codex's own options too (#226): each option, in
+// each form 0.179.0 reads, with the bare form as the control. A light row
+// differs from a booked one in the one thing that stops the pass.
+func TestMemClassifyCodexOptions(t *testing.T) {
+	t.Parallel()
+	check := func(pass bool, cmd string) {
+		t.Helper()
+		gb, n := 0.0, 0
+		if pass {
+			gb, n = 0.5, 1
+		}
+		if c, w := classifyMem(cmd); c.total() != gb || w.codex != n {
+			t.Errorf("%q books %v GB and counts %d passes, want %v and %d", cmd, c.total(), w.codex, gb, n)
+		}
+	}
+	check(true, "codex exec p")
+	check(true, "codex e p")
+	valued := []string{"-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env", "--env", "-m",
+		"--model", "--local-provider", "-p", "--profile", "-s", "--sandbox", "-C", "--cd", "--add-dir", "-a", "--ask-for-approval"}
+	for _, o := range append([]string{"-i", "--image"}, valued...) {
+		check(true, "codex "+o+"=v exec p")
+		check(true, "codex "+o+"=\"$V\" exec p")
+		check(false, "codex "+o+" exec")            // the value
+		check(false, "codex "+o+"=v")               // no subcommand
+		check(false, "codex "+o+"=v exe p")         // another word
+		check(false, "codex "+o+" --search exec p") // no value: an error in Codex
+		check(false, "codex "+o+" -- exec p")
+		check(true, "codex "+o+" - --search exec p")
+		if !strings.HasPrefix(o, "--") {
+			check(true, "codex "+o+"v exec p")
+			check(true, "codex "+o+"k=v exec p")
+			check(true, "codex "+o+"\"k=$V\" exec p")
+			check(true, "codex "+o+"v\"$V\" exec p")
+			check(false, "codex "+o+"\"$V\" exec exec p") // V empty: exec is the value
+		}
+	}
+	for _, o := range valued {
+		check(true, "codex "+o+" v exec p")
+		check(true, "codex "+o+" \"$V\" e p")
+		check(true, "codex "+o+" exec exec p")
+		check(false, "codex "+o+" v p exec")
+	}
+	for _, o := range []string{"-i", "--image"} { // takes every word up to an option
+		check(false, "codex "+o+" a.png exec p")
+		check(false, "codex "+o+" a.png \"$B\" exec p")
+		check(true, "codex "+o+" a.png b.png --search exec p")
+		check(true, "codex "+o+" a.png \"$B\" --search exec p")
+		check(true, "codex "+o+" a.png --model=\"$M\" exec p")
+	}
+	for _, o := range []string{"--strict-config", "--cloud", "--oss", "--approve-for-me", "--not-so-yolo", "--yolo", "--worktree", "--search",
+		"--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "--no-alt-screen", "--no-daemon"} {
+		check(true, "codex "+o+" exec p")
+		check(false, "codex "+o)
+		check(false, "codex "+o+"=v exec p") // an error in Codex: it takes no value
+	}
+	// Called bare: classifyMem recovers a panic, which books nothing too.
+	for _, text := range []string{"", "-m", "-i", "-i a.png exec p"} {
+		var words []shellWord
+		for _, w := range strings.Fields(text) {
+			words = append(words, shellWord{text: w, known: true})
+		}
+		if codexExec(words) {
+			t.Errorf("codexExec(%q) reads a pass", text)
+		}
+	}
+	check(true, "timeout 60 codex -m x -c 'k=\"v\"' --search -C \"$PWD\" exec p")
+	check(true, "codex '--model='\"$M\" exec p")
+	check(true, "codex \"--model=$M\" exec p")
+	check(true, "codex -c\"model=\\\"$M\\\"\" exec p")
+	check(true, "codex \"--model\"=\"$M\" exec p")
+	for _, cmd := range []string{"codex", "codex -m", "codex -m x", "codex --help", "codex --help exec", "codex -h exec",
+		"codex -m x --version exec", "codex -V exec", "codex -- exec p", "codex -m x -- exec p", "codex 'fix it' exec", "codex - exec",
+		"codex -m x review", "codex resume exec", "codex --nosuch exec p", "codex --nosuch=v exec p", "codex -z exec p", "codex -zv exec p",
+		"codex $OPTS exec p", "codex \"$PROMPT\"", "codex -m x \"$PROMPT\" exec", "codex --$O exec p", "codex --search\"$O\" exec p", "codex -m --cd=\"$D\" exec p",
+		"codex \"$O\"--model=v exec p", "codex \"\"$O exec p", "codex --model\"$O=\" exec exec p", "codex --nosuch=\"$V\" exec p"} {
+		check(false, cmd)
+	}
+}
+
 // The self-gated form: the commands chained after `buddy mem admit` by && are
 // not booked again, and nothing else is exempt. Each exempt row is a booked
 // row without its admit.

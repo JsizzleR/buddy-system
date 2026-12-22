@@ -19696,7 +19696,7 @@ D-058 found the lane's exec path named by its version, so only argv[0] said clau
 - A second judge of one `tool_use_id` does not compare the process again (Codex code pass); no harness was seen to replay an id in another.
 - An overridden pass (`BUDDY_MEM_OK`) leaves the kept row to fade. An older binary's write in between drops the place, and the refusal does not know it.
 - Spellings the walk misreads (Codex re-verify, round 2). A `--hold` that arrives through `"--wait=$@"` or `bash -c 'exec "$@"' _ buddy mem admit codex --hold` is not seen, so a pass chained behind it can share its booking with a second one. Two process substitutions inside two `$(...)` of one word are booked as the larger. `env echo "$HOME/bin/buddy" mem admit codex --hold; go test ./x` prints an admit and is refused as one.
-- `codex -m x exec p` books nothing: only `exec` as the first word is read (as before; the panel).
+- `codex -m x exec p` books nothing: only `exec` as the first word is read (as before; the panel). *Closed by D-290.*
 - The first wait, for the admit itself, is as long as it was.
 
 **Checks.** The slot's tests (`TestMem*`), each guard's refusal a row that differs in one thing from an admitted control. Mutants in private copies after passing controls: two of the first battery survived (which place is tried first; a lone Go run taking a place) and got a rule and a row; the 53 of the later batteries were all killed.
@@ -19876,6 +19876,47 @@ The interrupted receipt was re-judged, not run again: its flow had finished, and
 - skill: none
 - index: CLAUDE.md "Admission, qualification" line
 - amends: D-283 (its Do 4: an approval by `exec` is measured and sent)
+
+## D-290 — A Codex pass is booked behind Codex's own options too: `codex -m <model> exec` was neither judged nor counted, because only the first word after `codex` was read (fixes #226; amends D-238, D-285)
+
+2026-12-22 (UTC) · lane codex-opts (Opus 5.6 at high, run r1222a, class code, tier full) under orc-28, on the operator's word in orc-28's pane at about 05:09Z, "2-5 yes", to a list whose fourth item asked to file and fix four small problems, this one named among them.
+
+**The gap.** The slot booked `codex exec p` (0.5 GB) only when `exec` or `e` was the first word after `codex`. Any option before it hid the pass: not judged, and the next heavy start was judged as if it were not there.
+
+**Measured** on codex-cli 0.179.0, by `codex <words> features --help`: which help prints says whether the subcommand was read, and nothing is launched.
+- Read after: every option its `--help` lists, `-m x`, `-m=x`, `-mx`, `--model x` and `--model=x` alike; the hidden `--yolo` and `--not-so-yolo`; and a prompt (`codex hi features`).
+- Not read after: `-i a.png` or `--image a.png b.png`, which take every word up to the next option, the subcommand's name included (`--image=a.png` and `-ia.png` do not); an option whose value is missing (`-m features`; `-m --search features` is an error); `--`.
+- `-h` and `-V` print and exit. An unknown option is an error, the older `--full-auto` among them.
+
+**What.** `codexExec` walks the words before the subcommand by that table: a listed option is passed over with its value, and the first operand decides, `exec` or `e`. What is unsure answers no, so that a light call does not become a refusal:
+- An option not listed ends the walk. 0.179.0 exits on one, so nothing runs; the cost is that a pass behind an option a LATER Codex adds books nothing until the list has it.
+- So does a word that cannot be read (`codex $OPTS exec p`), except as an option's separate value (`-m "$M"`), or with a `=` or some of a short option's value written out before the expansion (`--model="$M"`, `-c"model=$M"`). The second needs an unreadable word's literal text up to its first expansion, a new field of the shared `shellWord` (`lead`), which nothing in the claims gate reads.
+
+What a seen pass costs, and what a refusal of it says, is unchanged; it also counts as the one pass that may take a kept place (D-285).
+
+**Rejected** (both by the Codex design pass). An unknown option read as a flag, so that a later version's flags need no edit: `codex --modle=x exec p` exits on the typo and was booked. `-m"$M"` read as an option with its value: with M empty, `exec` is the model.
+
+**Recorded open.**
+- `codex "a prompt" exec p` is a pass to 0.179.0 and books nothing: #226 asks that an operand which spells `exec` stay free, and the first operand ends the walk.
+- `env CODEX_HOME="$HOME/.x" codex exec p` books nothing, nor does any other kind behind such an `env`: the wrapper walk stops at an assignment it cannot read (as before; Codex design pass).
+- `codex -m $M exec p`, unquoted, is read as a pass, the likely thing; with M empty the model is `exec`, no pass runs and 0.5 GB is booked. So for the bare value of any option that takes one (the panel, the Codex code pass); `-m {x,--}`, which the shell makes two words, is read as one (the same pass).
+- Behind a wrapper the walk does not know (`gtimeout`, `eval`, `npx`), a `bash -c` operand that holds an expansion, or a command kept in an array, a pass books nothing, as any other kind (as before; the panel).
+- An attached short value whose only literal text follows the expansion (`-C"$HOME/proj"`) reads as `-m"$M"` does: nothing is booked (the cross-check).
+- Two contrived spellings (Codex re-verify): `-m "-$M"` with M empty is the value `-`, and is read as an option, so the pass behind it books nothing; `set -- x --; codex -mv"$@" exec p` is read as one word before `exec`, so a call that is no pass books 0.5 GB.
+- Whether `exec` accepts each option before it was not measured, only that the subcommand is read: a call Codex then refuses is booked.
+- `codex exec --help` books 0.5 GB, and `codex review` nothing (as before).
+
+**Checks.** `TestMemClassifyCodexOptions`: each option in each form, with bare `codex exec p` as the control. 60 mutants in private copies after a passing control, all killed: each rule of the walk and of the literal text, and each listed option dropped.
+
+**Review (full).** Codex@xhigh design: 3 raised, 2 fixed, 1 answered. Panel, three lenses on Opus: 16 raised, 12 fixed, 4 answered; it found `-c"model=$M"` missed, `-m --search exec p` booked, and five mutants no row killed. Codex@xhigh code: 7 raised, 5 fixed, 2 answered. Cross-check: Opus 5.6 at max effort in a fresh context, in place of the tier's Fable, which was out of usage (the operator, in the orchestrator's pane at 05:45Z: "yes keep doing that until fable is available tomorrow"): 5 raised, 4 fixed, 1 answered; it found the hidden `--not-so-yolo` in the binary. Codex@xhigh re-verify, round 1: 3 raised, 1 fixed, 2 answered (open, above). Round 2, the ceiling: 1 raised, 1 fixed (a sentence of this entry).
+
+### Where it lives
+- code: `internal/cli/memclassify.go` (`codexExec`, `codexValued`, `codexFlags`), `internal/cli/patch.go` (`shellWord.lead`, `literalLead`)
+- tests: `internal/cli/memclassify_test.go` (`TestMemClassifyCodexOptions`)
+- docs: USAGE "The memory slot"
+- skill: none (no verb, flag or kind changes)
+- index: CLAUDE.md "Memory slot" line
+- amends: D-238 (its classification of a Codex pass), D-285 (closes its open item on `codex -m x exec p`)
 
 ## D-291 — buddy-adapter runs Claude Code 2.1.354: its six built-ins are known, a worker runs with telemetry and Code Mode off, and a build that ships in claude.app is retained whole (fixes #225; amends D-071, D-078, D-079, D-080, D-081, D-235)
 

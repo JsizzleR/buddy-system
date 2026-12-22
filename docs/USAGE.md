@@ -2110,6 +2110,10 @@ commit message or a `buddy msg` books nothing. A whole-package or `-race` Go
 test, build, vet or install books 3 to 6 GB, `scripts/check.sh` 8, another
 `check-*.sh` 3, a `podman machine start` 4, a lane start (`herdr agent start`,
 `claude --bg` or `--resume`) 1, a `codex exec` or `codex-review.sh` 0.5.
+Codex's own options may stand before `exec` (`codex -m x --search exec`), as
+codex-cli 0.179.0 lists them, an option's separate value readable or not (`-m "$M"`);
+behind an option buddy does not know, or a word it cannot read as an option or a
+value (`codex $OPTS exec`), the pass books nothing (D-290).
 Sequential parts take the max, a pipeline or `&` adds up, a loop of lane starts
 counts its items. The call is refused when free memory, less what is booked,
 less its own cost would sit under the floor, or kernel pressure is warn or

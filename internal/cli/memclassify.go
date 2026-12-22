@@ -862,7 +862,7 @@ func (w *memWalker) named(name string, rest []shellWord, s *syntax.Stmt, depth i
 	case "claude":
 		return w.claudeCost(rest)
 	case "codex":
-		if arg(0) == "exec" || arg(0) == "e" {
+		if codexExec(rest) {
 			return w.kindCost("codex", false)
 		}
 	case "podman":
@@ -883,6 +883,68 @@ func (w *memWalker) named(name string, rest []shellWord, s *syntax.Stmt, depth i
 		return w.kindCost(k, false)
 	}
 	return memCost{}
+}
+
+// codexValued and codexFlags are Codex's own options, those a subcommand may
+// follow, as `codex --help` of codex-cli 0.179.0 lists them (`--yolo` and
+// `--not-so-yolo`, which it hides, were tried). An option of a later version belongs here: until it is, a
+// pass behind it books nothing.
+var (
+	codexValued = set("-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env",
+		"--env", "-m", "--model", "--local-provider", "-p", "--profile", "-s", "--sandbox", "-C", "--cd",
+		"--add-dir", "-a", "--ask-for-approval", "-i", "--image")
+	codexFlags = set("--strict-config", "--cloud", "--oss", "--approve-for-me", "--not-so-yolo", "--yolo",
+		"--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "--worktree",
+		"--search", "--no-alt-screen", "--no-daemon")
+)
+
+// codexExec: these words after `codex` run `codex exec`. Only `exec` as the
+// FIRST word was read, so `codex -m x exec p` booked nothing (#226). What each
+// option takes was measured on 0.179.0 with a harmless subcommand and --help.
+//
+// What is unsure answers no, so that a light call is not refused: `--` (`exec`
+// is then the prompt), -h and -V (they print and exit), an option not listed
+// (0.179.0 exits on it; read as a flag, a typo was booked: Codex design pass),
+// one whose value is missing (`-m --search exec` is an error: the panel), and a
+// word that cannot be read (`codex $OPTS exec p`). An unreadable word is still
+// an option with its value where a `=` or some of the value is written out
+// before the expansion (`--model="$M"`, `-c"model=$M"`); `-m"$M"` is not, since with M empty `exec`
+// is the model (Codex design pass). An unquoted `-m $M exec p` is read as a
+// pass, the likely thing, though with M empty it is none (D-290, open).
+func codexExec(words []shellWord) bool {
+	option := func(wd shellWord) bool {
+		return wd.known && wd.text != "-" && strings.HasPrefix(wd.text, "-") || !wd.known && strings.HasPrefix(wd.lead, "-")
+	}
+	for len(words) > 0 {
+		wd := words[0]
+		if !option(wd) {
+			return wd.known && (wd.text == "exec" || wd.text == "e")
+		}
+		words = words[1:]
+		name, _, attached := strings.Cut(wd.text+wd.lead, "=")
+		if !strings.HasPrefix(name, "--") && len(name) > 2 {
+			name, attached = name[:2], true // `-mx`, `-cmodel=x`
+		}
+		if !attached && !wd.known {
+			return false
+		}
+		switch {
+		case codexFlags[name] && !attached:
+		case !codexValued[name]:
+			return false
+		case attached:
+		case len(words) == 0 || option(words[0]):
+			return false // no value
+		case name == "-i" || name == "--image":
+			// It takes every word up to the next option, `exec` too.
+			for len(words) > 0 && !option(words[0]) {
+				words = words[1:]
+			}
+		default:
+			words = words[1:] // the value, readable or not: `-m "$M"`
+		}
+	}
+	return false
 }
 
 // scriptKind names the scripts the slot books by name: a test tier, a

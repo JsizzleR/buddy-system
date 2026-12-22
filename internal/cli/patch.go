@@ -497,6 +497,11 @@ type shellWord struct {
 	// scan reaches it; after a data program it decides nothing
 	// (`env touch x{1..500}`, Codex code review).
 	overBudget bool
+	// lead: an UNREADABLE word's literal text up to its first expansion
+	// (`--model=` of `--model="$M"`), for the memory slot's reading of codex's options
+	// (codexExec). Kept out of text, which findActions and others read
+	// without asking known (Codex design pass, #226).
+	lead string
 }
 
 func decodeWord(word *syntax.Word) shellWord {
@@ -514,7 +519,38 @@ func decodeWord(word *syntax.Word) shellWord {
 		}
 	}
 	sw.text, sw.known = shellLiteral(word.Parts, false)
+	if !sw.known {
+		sw.lead = literalLead(word.Parts)
+	}
 	return sw
+}
+
+// literalLead is a word's literal text up to its first expansion.
+func literalLead(parts []syntax.WordPart) string {
+	lead, _ := literalUpTo(parts)
+	return lead
+}
+
+func literalUpTo(parts []syntax.WordPart) (string, bool) {
+	var b strings.Builder
+	for _, part := range parts {
+		text, whole := "", true
+		switch p := part.(type) {
+		case *syntax.Lit:
+			text = p.Value
+		case *syntax.SglQuoted:
+			text = p.Value
+		case *syntax.DblQuoted:
+			text, whole = literalUpTo(p.Parts)
+		default:
+			whole = false
+		}
+		b.WriteString(text)
+		if !whole {
+			return b.String(), false
+		}
+	}
+	return b.String(), true
 }
 
 // words decodes a command's arguments, brace-expanding each unquoted word the
