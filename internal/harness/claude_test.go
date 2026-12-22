@@ -1187,6 +1187,47 @@ func TestClaudeWorkerEnvironment(t *testing.T) {
 	}
 }
 
+// An inherited switch that skips or wraps the gate hook refuses before any
+// native process, on start and resume. The empty rows are the positive control:
+// the same launch, the variable set but empty, starts.
+func TestClaudeInheritedHookSwitchesRefuse(t *testing.T) {
+	for _, name := range []string{"CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SHELL_PREFIX"} {
+		for _, value := range []string{"", "1", "0"} {
+			for _, mode := range []string{"start", "resume"} {
+				t.Run(name+"="+value+"/"+mode, func(t *testing.T) {
+					b, launch, ctx := claudeFixture(t)
+					t.Setenv(name, value)
+					var err error
+					marker := filepath.Join(t.TempDir(), "executions")
+					countingClaude(t, b, marker)
+					if mode == "resume" {
+						fake := strings.ReplaceAll(mustRead(t, b.(*claudeBackend).executable), "--session-id", "--resume")
+						if err := os.WriteFile(b.(*claudeBackend).executable, []byte(fake), 0700); err != nil {
+							t.Fatal(err)
+						}
+						_, err = b.Resume(ctx, launch, launch.NativeSessionID, testAuthorization(t))
+					} else {
+						_, err = b.Start(ctx, launch, testAuthorization(t))
+					}
+					// "0" turns the first two off; to the prefix it is a program.
+					if value == "" || value == "0" && name != "CLAUDE_CODE_SHELL_PREFIX" {
+						if err != nil || executions(t, marker) == 0 {
+							t.Fatalf("positive control: %v, %d executions", err, executions(t, marker))
+						}
+						return
+					}
+					if err == nil || !strings.Contains(err.Error(), "refuses inherited "+name) {
+						t.Fatalf("got %v", err)
+					}
+					if n := executions(t, marker); n != 0 {
+						t.Fatalf("%d native executions before the refusal", n)
+					}
+				})
+			}
+		}
+	}
+}
+
 // The launch compares with the RECORD's list, not the code's known one: under
 // a two-name record the two start and today's six refuse.
 func TestClaudeLaunchComparesTheRecordsList(t *testing.T) {

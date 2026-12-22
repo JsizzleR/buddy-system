@@ -3214,6 +3214,9 @@ the flags: ultrareview, the advisor, channels and some MCP features among others
 and Remote Control where your organization requires Trusted Devices. A
 signed-in 2.1.354 without the second variable loads a `telemetry` built-in that no
 suite ran beside, and refuses. Your own sessions are not touched.
+A start or resume refuses when the adapter inherits `CLAUDE_CODE_SAFE_MODE` or
+`CLAUDE_CODE_SIMPLE` turned on, or any `CLAUDE_CODE_SHELL_PREFIX`: each can skip or
+wrap the gate hook. Unset it for the adapter.
 The legacy `no_mods` assertion now refuses instead of granting admission.
 
 Each profile belongs to its record's exact build and is a startup compatibility snapshot.

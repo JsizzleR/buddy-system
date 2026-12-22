@@ -205,6 +205,15 @@ func (c *claudeBackend) launch(ctx context.Context, launch Launch, resumeID stri
 			return "", fmt.Errorf("Claude launch refuses inherited %s: Buddy hooks could be skipped", name)
 		}
 	}
+	// Documented (env-vars.md): this wraps every shell command Claude Code
+	// spawns, hook commands included. A wrapper that drops the hook's output,
+	// or never runs it, loses the gate's deny, and nothing after a launch looks:
+	// get_settings still lists the exact gate command. Any value refuses, "0"
+	// too, which would be a wrapper by that name. No suite can catch it: they
+	// all start from a cleaned environment (#225's panel).
+	if os.Getenv("CLAUDE_CODE_SHELL_PREFIX") != "" {
+		return "", errors.New("Claude launch refuses inherited CLAUDE_CODE_SHELL_PREFIX: it wraps the Buddy gate hook, whose denial could be lost")
+	}
 	// Plan/manual are the only native launch modes here. No auto, acceptEdits, bypass,
 	// permission-rule updates or caller-provided arbitrary CLI arguments.
 	mode := ""
