@@ -342,12 +342,16 @@ if [ "$run_hermetic" = 1 ]; then
   # and the one that passed 656 s under -timeout 25m. D-239 gives the memory
   # slot no CPU dimension, so nothing keeps that load away. 30m is 2.2 times
   # the slowest run measured. testguard's watchdog (D-053) is unchanged: its
-  # wall is twice -test.timeout, so 60 minutes here. The plain leg keeps the
-  # default: ./internal/cli took 136 to 149 s on the same five CI runs, a
-  # quarter of it, and no run has been measured near it. The live leg's one
+  # wall is twice -test.timeout, so 60 minutes here. The plain leg names it
+  # too: it kept the default while ./internal/cli took 136 to 149 s on those
+  # CI runs, but on the operator's machine it took 399 s in a tier alone
+  # (2026-12-17) and 401 to 542 s beside other lanes (2026-12-22), and three
+  # lanes' plain runs that day died at 10 minutes with no test failing. The
+  # scan above still holds race legs only: a plain leg that loses its flag
+  # goes red only on a run past 10 minutes. The live leg's one
   # package, ./internal/buddylist, took 12 to 15 s under -race on those runs
   # (without the live tag); it names the same 30m so there is one number to read.
-  go test ./... -count=1
+  go test -timeout 30m ./... -count=1
   go test -race -timeout 30m ./... -count=1
 
   # The rest of the per-feature done-checks (done_check, above the docs
