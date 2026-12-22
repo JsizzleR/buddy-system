@@ -68,7 +68,8 @@ in one message. You then hold its paths, so nobody else takes them while its
 work sits uncommitted.
 
 **Or extend it** (D-270), when what is left is short and will not grow: the
-last review round's fold and its READY. Unasked; when, past 85% of its size, it sends
+last review round's fold and its READY. Unasked, by default (D-286); when, past
+85% of its size, it sends
 `<item> NEARING SIZE <prompt>/<size>: left: <list>; to finish: ~<N>k` and works on
 (D-274; SKILL.md step 10 says when extending is the cheaper call); or when it sends
 `<item> ASK EXTEND <size>: left: <list>` in place of its hand-on.
@@ -76,8 +77,10 @@ Answer an ASK EXTEND in the turn it arrives, yes or no, and wake it: it rests on
 4-minute mail wait, then hands on. A NEARING SIZE needs an answer only to extend.
 Never after PAST SIZE+DONE: it holds no claim then, and a successor is next.
 
-    buddy extend <lane> --at <size> --for "<what is left>" && buddy msg <lane> "EXTENDED to <size>: <what is left>"
+    buddy extend <lane> --at <size> --for "<what is left>"
 
+It queues the lane's `EXTENDED to <size>` message itself: deliver the wake
+address its result prints, and send your own only where that says telling FAILED.
 `<lane>` is its label or session id: an item it has parked with you is YOUR
 claim, and would extend you. The list done, it reports as ever (READY, DONE);
 at the new size with any left, or refused, it hands on as above.

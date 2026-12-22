@@ -1043,8 +1043,9 @@ ledger row entered through the CLI (D-006).
     colour, filter or refusal. A lane's own declared size is not stored: recorded open. D-224's
     `claim` of a new item past it says busy's line and refuses nothing; a lane's handoff is D-254's.
     **`buddy extend` (D-270) records the `orc-<project>` holder's grant of a larger size** to one
-    incarnation, its own included (`handoff_grants`, schema 21), at most `BUDDY_HANDOFF_MAX`,
-    judged again by each READER; unset: no grants. busy's line then waits for it, not the claim's. The gate never reads it. Do not propose a grant by message, or checking "nearly done".
+    incarnation, its own too, at most `BUDDY_HANDOFF_MAX`, judged again by each
+    READER; unset: none. It queues a notice, never the grant (D-286). busy's line waits for it, not
+    the claim's; the gate never reads it. Propose no grant by message, nor checking "nearly done".
 
 115. **The skill splits by reader; the operator's conventions are not shipped (D-114).** The
     core `skills/buddy/SKILL.md` (every session: claims, refusals, waits, messages, landing as

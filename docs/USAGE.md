@@ -1679,8 +1679,10 @@ The annotations after the id are what an orchestrator picks on:
   not a size, nothing is granted. `--for`, 1 to 512 bytes, is recorded and
   never checked. The grant is a row in the ledger, tied to the session's
   incarnation, so `/clear` or an exit ends it; the newest one stands, and one at
-  or under the declared size withdraws it. It tells the session nothing: send
-  it a message.
+  or under the declared size withdraws it. The same call queues the session's
+  message, `EXTENDED to 400k …` (D-286), and its result line names the message
+  id and, for a resting session, the wake, as `buddy msg` does; a coordinator
+  extending itself is sent none. The message is not the grant: the row is.
 
   The line above then waits for the granted size and says whose grant it is:
   `… at or past the 400k you hand off at (extended by orc-1; BUDDY_HANDOFF_AT

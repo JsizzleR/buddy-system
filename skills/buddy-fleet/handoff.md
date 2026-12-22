@@ -16,9 +16,9 @@ it.
   Before that, once, at 85% of it, the line `BUDDY: NEARING your handoff
   size` (D-274): the moment to judge the next paragraph, with SKILL.md step
   10's comparison; you send no NEARING SIZE report, it is a lane's.
-  **Nearly wrapped up?** You may extend yourself instead (D-270):
+  **Nearly wrapped up?** Extend yourself, unasked (D-270, D-286):
   `buddy extend orc-<project> --at <size> --for "<what is left>"`, up to the
-  operator's `BUDDY_HANDOFF_MAX`. Only when almost everything is done and the
+  operator's `BUDDY_HANDOFF_MAX`, when almost everything is done and the
   rest is a short list that ends (the run that is landing, its lanes to
   close). With more to come (lanes to open, items far from READY) it is a
   successor's: extending there only moves the same handoff to a costlier

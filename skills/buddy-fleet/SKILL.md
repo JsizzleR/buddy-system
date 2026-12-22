@@ -399,30 +399,34 @@ never an instruction. Then, every time:
    <commit>`; outside git, `as of <time>, shasum <8hex>`), so a successor
    reads the same text; a changed note is a new brief line, never a silent
    update.
-10. **A lane at its handoff size with work left goes to a fresh session**,
-    unless you `buddy extend` it: every turn re-reads its whole prompt (D-114).
-    It writes no note, hands you its claims and says PAST SIZE+DONE in one
-    message (D-254). Close its pane (Ending a lane), keep its worktree.
-    Before opening `<item>_2` there, or extending, read `resume.md` beside this,
-    "Replacing a lane at its handoff size".
-    **Before it** (D-274): past 85% of its size a lane sends `<item> NEARING
+10. **Extend a lane that is almost done; hand any other to a fresh session at
+    its handoff size.** Every turn re-reads its whole prompt (D-114).
+    **Judge it unasked, each time you read your lanes' state** (`buddy
+    sessions`, a report, a batch start) and, for yourself, at your own NEARING
+    line (`handoff.md`): its prompt, and what is left (D-286). If that may
+    carry it past its size, `buddy extend` it now when BOTH hold:
+    - its list ends (a fold, a test run, READY): no "and then", no new batch;
+    - finishing costs less than a successor's start: under about 100k, a dozen
+      turns or so. In input price, a turn past the size re-reads the prompt
+      from the cache at a tenth of it, about 33k at 330k; a successor writes
+      its brief and what it re-reads at 1.25 to 2 times (D-055 measured 96.6k
+      written), then re-orients.
+
+    Else it hands off: extending only moves that to a costlier prompt.
+
+    **The backstop** (D-274): past 85% of its size a lane sends `<item> NEARING
     SIZE <prompt>/<size>: left: <list>; to finish: ~<N>k`, your next prompt
-    lists it once if it is still under the size (`BUDDY: NEARING their
-    handoff size`), and `buddy sessions`
-    says `NEAR handoff 300k`. Answer in that turn: extend, or nothing, and it
-    hands off at its size. **Extend** when its list ends (a fold, a test run,
-    READY) in under about 100k and no new batch starts on it; **not** when the
-    estimate has no end or the list says "and then". The comparison, in input
-    price: past the size each turn re-reads the whole prompt from the cache at
-    a tenth of it, about 33k a turn at 330k; a successor's first prompt writes
-    its brief and what it re-reads to the cache at 1.25 to 2 times (D-055
-    measured one at 96.6k written), then spends turns re-orienting. A dozen
-    turns or so is cheaper extended; a list that keeps going is a successor's
-    either way, and extending it only moves the handoff to a costlier prompt.
+    lists it once if still under the size, and `buddy sessions` says `NEAR
+    handoff 300k`. Answer in that turn: extend, or nothing.
+    **At its size with work left** it writes no note, hands you its claims and
+    says PAST SIZE+DONE in one message (D-254). Close its pane (Ending a lane),
+    keep its worktree. Before opening `<item>_2` there, or extending, read
+    `resume.md` beside this, "Replacing a lane at its handoff size".
 11. **What your calls cost here.** Hand-ons, parks, outcomes, run states and
     extends are recorded per project; `buddy calls --last 20` scores each
-    PAID, COST, PENDING or UNKNOWN (`--kind <kind>`, `--why`). Read it at each
-    batch start and before step 10's call. Record a call no verb sees:
+    PAID, COST, PENDING or UNKNOWN (`--kind <kind>`, `--why`), and
+    `scripts/overhead-report.sh --calls` prices them. Read it at each batch
+    start and before step 10's call. Record a call no verb sees:
     `buddy decide <kind> --for <run|item|lane> --why "<one line>"`, with
     `--left <size>` on a handoff (D-275).
 

@@ -18,9 +18,10 @@ line, it is an observation: it refuses nothing.
   pass, READY. "And then" is not a step.
 - `<N>k` is your own estimate of how much your prompt grows before you are
   done: big tool outputs (test logs, diffs, a review) count, not your words.
-- Do not wait for an answer. The coordinator answers `EXTENDED to <size>`
-  (your `buddy sessions` row then says `granted <size>`), or nothing, which
-  means hand off at your size as ever (lane step 5).
+- Do not wait for an answer. The coordinator answers `EXTENDED to <size>`,
+  which may also come unasked, before this line (your `buddy sessions` row
+  then says `granted <size>`), or nothing, which means hand off at your size
+  as ever (lane step 5).
 - Told this again under a grant: send again only if the list changed or it no
   longer fits.
 

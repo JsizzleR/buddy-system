@@ -19663,3 +19663,36 @@ D-058 found the lane's exec path named by its version, so only argv[0] said clau
 - skill: none
 - USAGE: the roster's percentage, under `buddy sessions`
 - amends: D-015 ("The denominator is declared by the operator … or no percentage prints") and D-018 (the same denominator); D-058's "its executable's base name was the version" no longer holds from 2.1.354 at the latest
+
+## D-286 — Extending an almost-done lane, or itself, is the coordinator's default at every read of its lanes, and `buddy extend` tells the lane in the same call (issue #222; amends D-270, D-274)
+
+2026-12-22 (UTC) · lane extend-default (Opus 5.6 at high, class code, tier lite) under s-30ded36f, run r1221a, base cbadedb.
+
+**The operator's word**, in s-30ded36f's pane, 2026-12-22 about 01:35Z: "that should be standard in buddy system orchestrator to extend itself or the lanes as needed if almost done and its more efficient".
+
+**The failure** (#222). D-270 made the grant and D-274 the report before the size, and both skills told the coordinator how to ANSWER. Three lanes stood at 213k to 249k with a fold or a last test run left; the coordinator read those sizes, planned to wait for each NEARING SIZE, and extended them only when the operator said so. The step said when to agree and never when to look.
+
+**The rule.**
+- **When to look:** each time the coordinator reads its lanes' state (the roster, a report, a batch start), and for itself at its own NEARING line. Unasked. NEARING SIZE and ASK EXTEND stay as the backstop.
+- **Two conditions, both:** what is left is a list that ends, and finishing costs less than a successor's start (D-274's comparison, unchanged). Only where what is left may carry the session past its size: a lane that will finish under it needs no grant. Else it hands off at its size.
+- The operator's `BUDDY_HANDOFF_MAX` is untouched, and the judgement is still checked by nothing (D-270).
+
+**The notice.** `buddy extend` queues `EXTENDED to <size> …, to finish: <list>` to the granted session after the row commits, where the coordinator had to send a second call. Its result line carries what that `msg` would have: the message id, the wake of a resting lane (and its stderr copy), the owed-mail clause. A grant at or under the size declared in the granter's process says GRANTED only, since it withdraws an earlier one, unless the lane declares a smaller size: its own roster row decides. A coordinator extending itself is sent nothing. A notice that cannot be written is said on the line, and the grant stands; so is one whose sender's ids disagree (msg's refusal), and none goes to a session that ended or registered anew since the grant. The row is still the grant and the message still is not (invariant 4): the text tells the lane to look for `granted` on its own roster row. Nothing new is injected by a hook: the message is delivered as any peer's is.
+
+**Not done.** A flag to grant silently: nobody needs one. A line that names extendable lanes from their sizes: the ledger knows a prompt and not what is left, so it would be a guess (D-055).
+
+**Checking it.** `buddy calls` scores each extend and hand-on (D-275), and `overhead-report.sh --calls` (D-280) prices them; step 11 names both. The saving is not measured here.
+
+**Recorded open.** Between the check of the incarnation and the insert a session can still end or register anew (microseconds): the message then waits on its id as any peer's does. `release --to`'s notice, which this one copies, does not refuse a sender whose ids disagree, and signs it `operator`; not changed here.
+
+**Tests.** `TestExtendTellsTheLane` (a working lane, a resting one with its wake on both streams, a withdrawing grant, the coordinator itself, the sender recorded, an unregistered one named); `TestExtendTellsOnlyTheGrantedIncarnation`; `TestExtendSignsNoNoticeForAnAmbiguousSender`; `TestExtendStandsWhenTheNoticeFails`; `TestExtendRefuses` (a refusal queues nothing, beside a call that queues one). Mutants in a private rsync'd copy after a passing control: 17 of 17 killed, one respelled once (it had not built).
+
+**Review** (lite). Self-review: 2 raised, 2 fixed (the charter named no D-286; a lane that finishes under its size needs no grant, so the step says "may carry it past"). Codex@xhigh code, one pass: 6 raised, 6 fixed. A sender whose ids disagree was signed `operator`; a grant the granter's declaration calls a withdrawal was announced as one to a lane declaring less; a new incarnation was told of the old one's grant; `resume.md` said to send no message even where telling FAILED; step 10 had lost "with work left"; two assertions accepted a cut message and a cut wake.
+
+### Where it lives
+- code: `internal/cli/extend.go` (`tellExtended`)
+- tests: `internal/cli/extend_test.go` (`TestExtendTellsTheLane`, `TestExtendStandsWhenTheNoticeFails`)
+- skills: fleet step 10 and step 11, `handoff.md`, `resume.md` "Or extend it"; core `nearing.md`
+- docs: USAGE, the handoff paragraphs
+- index: CLAUDE.md "Handoff size" line; charter GIVEN 114
+- amends: D-270 (a grant told its session nothing; "may" is now the default), D-274 (the report is the backstop, not the trigger)

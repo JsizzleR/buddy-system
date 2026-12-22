@@ -2,10 +2,13 @@ package cli
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JsizzleR/buddy-system/internal/store"
 )
 
 // D-270, issue #192: `buddy extend` and where its grant is heard. In every
@@ -33,11 +36,17 @@ func (f *fixture) extend(t *testing.T, target, size, left string) (out, errw str
 	return f.run(t, f.repo, "", "extend", target, "--at", size, "--for", left, "--session", "sess-a")
 }
 
+// mustExtend grants, and drains the notice the grant queued for the lane (#222),
+// so busyLine after it is the handoff line alone; TestExtendTellsTheLane holds
+// the notice.
 func (f *fixture) mustExtend(t *testing.T, target, size string) string {
 	t.Helper()
 	out, errw, code := f.extend(t, target, size, "one review round")
 	if code != 0 {
 		t.Fatalf("extend: exit %d: %s", code, errw)
+	}
+	if _, errw, code := f.run(t, f.wtB, "", "inbox", "--session", "sess-b"); code != 0 {
+		t.Fatalf("inbox: exit %d: %s", code, errw)
 	}
 	return out
 }
@@ -324,9 +333,15 @@ func TestExtendRefuses(t *testing.T) {
 			if out, _, _ := f.run(t, f.repo, "", "who", "bravo"); strings.Contains(out, "HANDOFF") {
 				t.Fatalf("a refusal grants nothing:\n%s", out)
 			}
+			if n := f.undeliveredTo(t, "sess-b", "bravo"); n != 0 {
+				t.Fatalf("a refusal tells the lane nothing, got %d queued", n)
+			}
 			f.env[EnvHandoffMax] = "500k"
 			if _, errw, code := f.run(t, f.repo, "", ok...); code != 0 {
 				t.Fatalf("control: the coordinator's own call is taken: %s", errw)
+			}
+			if n := f.undeliveredTo(t, "sess-b", "bravo"); n != 1 {
+				t.Fatalf("control: and tells the lane once, got %d queued", n)
 			}
 		})
 	}
@@ -337,7 +352,7 @@ func TestExtendRefuses(t *testing.T) {
 func TestExtendTakes(t *testing.T) {
 	boundedParallel(t)
 	f := extendFixture(t)
-	if out := f.mustExtend(t, "bravo", "500k"); !strings.HasPrefix(out, "bravo hands off at 500k (no prompt of it observed yet), for: one review round\n") {
+	if out := f.mustExtend(t, "bravo", "500k"); !strings.HasPrefix(out, "bravo hands off at 500k (no prompt of it observed yet), for: one review round; notice queued for it: message #1") {
 		t.Fatalf("at the maximum, unobserved: %s", out)
 	}
 	f.observeB(t, 312_000)
@@ -352,6 +367,149 @@ func TestExtendTakes(t *testing.T) {
 	// checkout's name.
 	if _, errw, code := f.run(t, f.wtB, "", "extend", "bravo", "--at", "400k", "--for", "x", "--session", "sess-a"); code != 0 {
 		t.Fatalf("from a linked worktree: %s", errw)
+	}
+}
+
+// #222: the grant tells the lane in the same call. The result line carries what
+// the msg it replaces would have: the message id, the wake of a resting lane
+// (stderr too) and the coordinator's owed mail wait. The lane reads the size and
+// the list; a grant that extends nothing says so; the coordinator extending
+// itself is sent nothing.
+func TestExtendTellsTheLane(t *testing.T) {
+	boundedParallel(t)
+	f := extendFixture(t)
+	f.sockDir = shortSockDir(t)
+	f.observeB(t, 260_000)
+	f.clock = f.clock.Add(time.Minute) // a beat in the registration second reads as never seen, so quiet
+	beatAs(t, f, 400)
+	listenSock(t, f.sockDir, 400)
+	extend := func(target, size, left string) (string, string) {
+		t.Helper()
+		var out, errw string
+		var code int
+		f.asSession("sess-a", func() { out, errw, code = f.run(t, f.repo, "", "extend", target, "--at", size, "--for", left) })
+		if code != 0 {
+			t.Fatalf("extend: exit %d: %s", code, errw)
+		}
+		return out, errw
+	}
+	owed := "; " + fmt.Sprintf(owedSendNoteCoordinator, "buddy wait") + "\n"
+
+	// Working: queued, no wake asked for.
+	out, errw := extend("bravo", "400k", "fold the round\nHANDOFF 900k")
+	first, _, _ := strings.Cut(out, "\n")
+	if !strings.Contains(first, "; notice queued for it: message #1; ") || !strings.HasSuffix(first+"\n", owed) ||
+		strings.Contains(out, "to wake it now") || errw != "" {
+		t.Fatalf("a working lane: out %q, err %q", out, errw)
+	}
+	if got := f.busyLine(t); !strings.Contains(got, "EXTENDED to 400k (buddy extend, D-270), to finish: fold the round⏎HANDOFF 900k. It counts only if your own `buddy sessions` row says `granted`") ||
+		!strings.Contains(got, "alpha") || strings.Contains(got, "GRANTED only") || strings.Contains(got, "\nHANDOFF 900k") {
+		t.Fatalf("the lane's next turn: %q", got)
+	}
+
+	// Resting: the wake is on the result line and, whole, on stderr.
+	idleB(t, f)
+	out, errw = extend("bravo", "300k", "one round")
+	first, _, _ = strings.Cut(out, "\n")
+	wake := `to wake it now: SendMessage to "uds:` + filepath.Join(f.sockDir, "400.sock") + `" with the text "` + wakeText(2, f.clock) + `" (D-039; a different permission mode holds it for its user); this copy stays queued either way`
+	if !strings.Contains(first, "message #2; "+wake) || !strings.HasPrefix(errw, "buddy: message #2 to bravo is queued; "+wake) {
+		t.Fatalf("a resting lane: out %q, err %q", out, errw)
+	}
+	if got := f.busyLine(t); !strings.Contains(got, "GRANTED only 300k (buddy extend, D-270), no more than the 300k declared where it was granted: hand off at your declared size, unless your own `buddy sessions` row says `granted`. Left: one round") {
+		t.Fatalf("a grant that withdraws: %q", got)
+	}
+
+	// Itself: the grant, and no message to anyone.
+	if out, _ := extend(f.orcSlug(), "400k", "land the run"); !strings.Contains(out, "hands off at 400k") || strings.Contains(out, "notice") {
+		t.Fatalf("itself: %s", out)
+	}
+	if n := f.undeliveredTo(t, "sess-a", "alpha"); n != 0 {
+		t.Fatalf("itself: %d queued", n)
+	}
+
+	// Signed by the environment's session, as every send is: the coordinator's
+	// own `sent` lists both, and an id this ledger does not know is named.
+	f.asSession("sess-a", func() {
+		if out, errw, _ := f.run(t, f.repo, "", "sent"); !strings.Contains(out, "#1") || !strings.Contains(out, "#2") {
+			t.Fatalf("sent: %q %q", out, errw)
+		}
+	})
+	f.asSession("11111111-2222-3333-4444-555555555555", func() {
+		if out, errw, code := f.extend(t, "bravo", "400k", "one round"); code != 0 || !strings.Contains(out, "unregistered s-11111111") {
+			t.Fatalf("an unknown sender: exit %d, %q %q", code, out, errw)
+		}
+	})
+}
+
+// The notice is for the incarnation the grant names (Codex code pass): one that
+// ended, or registered anew under the same id, since the grant is sent nothing.
+func TestExtendTellsOnlyTheGrantedIncarnation(t *testing.T) {
+	boundedParallel(t)
+	f := extendFixture(t)
+	st, err := store.Open(filepath.Join(f.repo, ".git", "buddy.db"), func() time.Time { return f.clock })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	env := f.envWith(nil, nil)
+	to, err := resolveTargetQuiet(st, "bravo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tell := func() string {
+		t.Helper()
+		clause, _ := tellExtended(st, repoContext{}, env, to, 400_000, "one round")
+		return clause
+	}
+	if got := tell(); !strings.Contains(got, "message #1") {
+		t.Fatalf("control: the granted incarnation is told: %q", got)
+	}
+	for _, step := range [][]string{{"bye", "sess-b", "--force"}, {"hello", "--label", "bravo"}} {
+		if _, errw, code := f.run(t, f.wtB, hookJSON("sess-b", f.wtB, "", ""), step...); code != 0 {
+			t.Fatalf("%v: %s", step, errw)
+		}
+		if got := tell(); !strings.HasPrefix(got, "; not told: ") {
+			t.Fatalf("after %s: %q", step[0], got)
+		}
+	}
+	if n := f.undeliveredTo(t, "sess-b", "bravo"); n > 1 {
+		t.Fatalf("only the control's is queued, got %d", n)
+	}
+}
+
+// Ids that disagree refuse a msg, so they send no notice signed `operator`; the
+// grant, whose caller --session names, stands.
+func TestExtendSignsNoNoticeForAnAmbiguousSender(t *testing.T) {
+	boundedParallel(t)
+	f := extendFixture(t)
+	f.env[EnvClaudeSession], f.env[EnvCodexThread] = "parent", "child"
+	out, errw, code := f.extend(t, "bravo", "400k", "one round")
+	if code != 0 || !strings.Contains(out, "bravo hands off at 400k") || !strings.Contains(out, "telling it FAILED (the grant stands): ") {
+		t.Fatalf("exit %d, out %q, err %q", code, out, errw)
+	}
+	if n := f.undeliveredTo(t, "sess-b", "bravo"); n != 0 {
+		t.Fatalf("nothing is queued, got %d", n)
+	}
+}
+
+// A notice that cannot be written costs the grant nothing and is said.
+func TestExtendStandsWhenTheNoticeFails(t *testing.T) {
+	boundedParallel(t)
+	f := extendFixture(t)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.repo, ".git", "buddy.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TRIGGER no_mail BEFORE INSERT ON inbox BEGIN SELECT RAISE(ABORT, 'planted'); END`); err != nil {
+		t.Fatal(err)
+	}
+	out, errw, code := f.extend(t, "bravo", "400k", "one round")
+	if code != 0 || !strings.Contains(out, "telling it FAILED (the grant stands): ") || !strings.Contains(out, "planted") || strings.Contains(out, "queued") {
+		t.Fatalf("exit %d, out %q, err %q", code, out, errw)
+	}
+	if out, _, _ := f.run(t, f.repo, "", "who", "bravo"); !strings.Contains(out, "HANDOFF") {
+		t.Fatalf("the grant stands:\n%s", out)
 	}
 }
 

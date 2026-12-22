@@ -27,6 +27,12 @@ import (
 // because a message is never control (invariant 4); and advice, because the
 // size is an observation (invariant 10): nothing here or in the gate refuses a
 // tool call, and at the granted size the session does what D-254 says.
+//
+// IT TELLS THE LANE (#222, D-286). The grant alone was heard by nobody until
+// the lane's next look at the roster, so each extension took a second call,
+// `buddy msg`, and one forgotten left a lane handing off under a grant. The
+// notice is the hand-on's (release --to): queued after the row commits, its
+// failure said and never the grant's, the row still the only thing that counts.
 
 // extendForMax bounds --for, in bytes: one line of a report.
 const extendForMax = 512
@@ -99,12 +105,73 @@ func cmdExtend(args []string, env Env) error {
 	if g.Prompt > 0 {
 		seen = "last observed at " + tokens(g.Prompt)
 	}
-	fmt.Fprintf(env.Stdout, "%s hands off at %s (%s)%s, for: %s\n", fence.Line(to.String(), 128), tokens(size), seen,
+	line := fmt.Sprintf("%s hands off at %s (%s)%s, for: %s", fence.Line(to.String(), 128), tokens(size), seen,
 		grantCounts(env, size), fence.Line(note, extendForMax))
+	wake := ""
+	if to.ID != me.SessionID { // a coordinator extending itself has just read it
+		var clause string
+		clause, wake = tellExtended(st, rc, env, to, size, note)
+		line += clause
+	}
+	fmt.Fprintln(env.Stdout, line)
+	if wake != "" {
+		writeWakeCopy(env, "buddy: %s\n", wake)
+	}
 	// The grant is heard only where the session's OWN hooks declare both
 	// variables, which this process cannot see; its `buddy who` can.
-	fmt.Fprintln(env.Stdout, "nothing tells it: send it a message; its own `buddy who` then shows a HANDOFF row, and says whether its hooks count it")
+	fmt.Fprintln(env.Stdout, "its own `buddy who` shows a HANDOFF row, and says whether its hooks count it")
 	return nil
+}
+
+// tellExtended queues the granted session's notice and returns the result
+// line's clause for it, led by "; ", and the wake's stderr copy ("" for none).
+// Every clause `msg` appends that asks the sender to act is here, because this
+// call replaces that msg: the wake (D-041) and the owed mail wait (D-247).
+func tellExtended(st *store.Store, rc repoContext, env Env, to store.Target, size int64, note string) (clause, wake string) {
+	body := fmt.Sprintf("EXTENDED to %s (buddy extend, D-270), to finish: %s. It counts only if your own `buddy sessions` row says `granted`; if not, hand off at your size.", tokens(size), note)
+	if at := declaredWindow(env.getenv(EnvHandoffAt)); at != 0 && size <= at {
+		// The newest grant stands, so this one withdraws any before it, by the
+		// GRANTER's declaration: the lane may declare a smaller size, under
+		// which it extends (Codex code pass), so its own row decides here too.
+		body = fmt.Sprintf("GRANTED only %s (buddy extend, D-270), no more than the %s declared where it was granted: hand off at your declared size, unless your own `buddy sessions` row says `granted`. Left: %s", tokens(size), tokens(at), note)
+	}
+	failed := func(why string) (string, string) {
+		return "; telling it FAILED (the grant stands): " + fence.Line(why, 256) + " — `buddy msg` it yourself", ""
+	}
+	// msg's own refusal: ids that disagree would sign this `operator`, and a
+	// --session names the caller, not the sender (Codex code pass).
+	if _, _, err := environmentSession(env); err != nil {
+		return failed(err.Error())
+	}
+	sender, unregistered := senderFor(st, env, "")
+	sid, known := senderSession(st, env)
+	rcpt := observe(st, env, to.ID) // before the insert, as msg reads it
+	// A message goes to the session id, a grant to one incarnation: a `/clear`
+	// or an exit since the grant leaves nobody it is true for.
+	if rcpt.ok && (!rcpt.si.Live() || rcpt.si.Incarnation != to.Incarnation) {
+		return "; not told: it ended or registered anew just after the grant, which ended with that incarnation", ""
+	}
+	id, err := st.Send(to, sender, body, store.SendOpts{SenderSession: sid, SenderKnown: known})
+	if err != nil {
+		return failed(err.Error())
+	}
+	// "queued", never "told": delivery is the recipient's act (D-032).
+	clause = fmt.Sprintf("; notice queued for it: message #%d", id)
+	if unregistered != "" {
+		clause += "; " + unregisteredClause(env, unregistered)
+	}
+	rcpt.idleAfterSend(st)
+	w, isWake := wakeClause(st, env, rcpt, nowOf(env), id)
+	if w != "" {
+		clause += "; " + w
+	}
+	if owed := owedAtSend(st, rc, env); owed != "" {
+		clause += "; " + owed
+	}
+	if isWake {
+		wake = fmt.Sprintf("message #%d to %s is queued; %s", id, fence.Line(to.String(), 128), w)
+	}
+	return clause, wake
 }
 
 // grantCounts is what a granted size comes to under this process's own
