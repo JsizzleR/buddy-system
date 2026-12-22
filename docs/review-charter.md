@@ -878,9 +878,10 @@ ledger row entered through the CLI (D-006).
     use the held function.
 
 102. **The coordination claim is `orc-<project>` (D-101).** `<project>` is the main checkout's
-    directory name. A bare `orchestrator` slug, worn by every repo's coordinator, made the
-    chat alert (D-009) tell each about the others' mentions. Only D-263's Stop line and D-270's `extend` read the name. Do not propose a reserved prefix,
-    a default in code, or scoping the alert to a session's derived room.
+    directory name; a second one's adds `-<n>` (one rule, `store.CoordRoleOf`, D-294;
+    NEARING lists to the first only). A bare `orchestrator` made the chat alert (D-009) tell each
+    repo's about the others' mentions. Do not propose a reserved prefix, a default in code, or
+    scoping the alert to a session's derived room.
 
 103. **A vanished hook cwd is discovered from its deepest existing ancestor (D-102).** The
     verdict is what an empty directory at that path gets. Only an absolute cwd whose `Lstat` is
@@ -1042,7 +1043,7 @@ ledger row entered through the CLI (D-006).
     of the process reading; unset or unparseable, nothing. A word only (invariant 10): no sort,
     colour, filter or refusal. A lane's own declared size is not stored: recorded open. D-224's
     `claim` of a new item past it says busy's line and refuses nothing; a lane's handoff is D-254's.
-    **`buddy extend` (D-270) records the `orc-<project>` holder's grant of a larger size** to one
+    **`buddy extend` (D-270) records a coordinator's grant of a larger size** to one
     incarnation, its own too, at most `BUDDY_HANDOFF_MAX`, judged again by each
     READER; unset: none. It queues a notice, never the grant (D-286). busy's line waits for it, not
     the claim's; the gate never reads it. Propose no grant by message, nor checking "nearly done".

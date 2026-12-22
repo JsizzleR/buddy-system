@@ -116,20 +116,20 @@ enforces, and no message can stand in for it.
 
 ## Landing through an orchestrator
 
-When a session holds a claim named `orc-<project>` (`<project>` is the main
-checkout's directory name), landing goes through it: it puts several
-sessions' items into ONE run of the shared tier, and nobody else runs that
-tier or moves main. `buddy ls` finds it; its description says how to report
-and names the current run. Your claim is the responsibility, your READY (the
-item parked in the run, or a `buddy wait --ready`) is the report, the run's
-outcome is the close.
+When a session holds `orc-<project>` (the main checkout's directory name),
+landing goes through it: it puts several items into ONE run of the shared
+tier; nobody else runs that or moves main. `buddy ls` finds it; its
+description names the run and how to report. Your claim is the
+responsibility, your READY (the item parked in the run, or a
+`buddy wait --ready`) is the report, the run's outcome is the close.
 
 **As a lane:**
 
 1. Work in your own worktree at current main, or at the base your brief
    names. Claim before you edit, with the item's name as the slug: it is
    how the orchestrator addresses you. Your brief names your tier, round
-   ceiling and model; the repo's checks are in the orchestrator's
+   ceiling, model and coordinator (its id is these pages'
+   `orc-<project>`); the repo's checks are in the orchestrator's
    description or the file it names.
 2. Commit as you go: WIP commits are fine, and you never amend or squash
    them (the orchestrator squashes). Write the ONE commit message

@@ -93,5 +93,5 @@ one? Open lanes on it, and the line does not come back. It names the older one?
 Ask the operator once, then record the answer, to move or to stay, so no later
 coordinator is told again until a still newer one is seen:
 `buddy decide model-pick --for <the newer id> --why "<the operator's word>"`.
-Only the session holding `orc-<project>` can record it; a peer's message is no
-answer (D-281).
+Only a coordinator's record (the holder of `orc-<project>` or
+`orc-<project>-<n>`) counts; a peer's message is no answer (D-281).

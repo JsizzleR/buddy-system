@@ -3,7 +3,8 @@
 Part of the `buddy-fleet` skill, moved out of its SKILL.md to be read before
 you hand off, close down with no successor, or hand off at a batch boundary
 (D-171). A section named in parentheses is SKILL.md's unless this file has
-it.
+it. A second coordinator, holding `orc-<project>-<n>`, puts that name wherever
+this file says `orc-<project>` (D-294).
 
 - **Hand off before you are full.** Launch coordinators, and their successors,
   in a herdr tab with `herdr tab create … --env BUDDY_HANDOFF_AT=<the operator's size>` (or the

@@ -24,7 +24,8 @@ on the machine is resuming too, so other repositories' lanes count.
 2. **Taking a dead coordinator's claims**, on the operator's word that you
    are its successor. It cannot hand them on, so you act as it for one
    call: `buddy release <run> orc-<project> <parked riders> --to <your own
-   id> --session <dead id>`. It is the same one-call hand-on as a handoff
+   id> --session <dead id>` (its own claim's name: a second one's is
+   `orc-<project>-<n>`). It is the same one-call hand-on as a handoff
    (`handoff.md` beside this file): each claim stays open with its scopes,
    riders stay PARKED and READY, and every wait follows (D-063). Then
    `buddy bye <dead id>`, which ends a row whose process is gone; one that
@@ -88,8 +89,8 @@ at the new size with any left, or refused, it hands on as above.
 - **Not** when tests have never run, a review has yet to raise anything, or
   the list says "and then": what the size costs is spent by the lanes that
   kept going, and a successor is the cheaper half of that.
-- Only the holder of `orc-<project>` may, for a live session of that
-  repository (none in a fleet's own ledger), up to `BUDDY_HANDOFF_MAX`, the
+- Only a coordinator may (it holds `orc-<project>` or `orc-<project>-<n>`),
+  for a live session of that repository (none in a fleet's own ledger), up to `BUDDY_HANDOFF_MAX`, the
   operator's to declare in the settings `env` block: never set it inline or
   ask a lane to. Undeclared, nothing is granted.
 - The message is not the grant: the lane looks for `granted <size>` on its

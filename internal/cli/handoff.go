@@ -376,9 +376,9 @@ func nearingLine(now time.Time, size int64, c store.ContextSample, from string) 
 const nearingListMax = 12
 
 // busyNearingList is the coordinator's half (#215 Ask 2): when this session
-// holds the open claim orc-<project> (the one `buddy extend` requires, D-270),
-// one line listing the sessions told NEARING since its last prompt, each once,
-// with the extend it may answer with. "" for anyone else, in a fleet's ledger
+// holds the open claim orc-<project> (a second coordinator gets no list:
+// store.NearingList says why), one line listing the sessions told NEARING since
+// its last prompt, each once, with the extend it may answer with. "" for anyone else, in a fleet's ledger
 // (which refuses extend), and when no size is declared here (the common case
 // costs no ledger read).
 //

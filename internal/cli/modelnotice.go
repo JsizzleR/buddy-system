@@ -32,9 +32,10 @@ import (
 // ANY lane on the newer model ends it, not the newest lane by start time: a
 // resumed old lane gets a new start time and would have brought the line back.
 //
-// WHEN. As the coordinator claims (or re-claims) orc-<project> or a run: the
-// moments it is about to open lanes. Both, because a successor is HANDED
-// orc-<project> and may never claim it fresh. Once per coordinator session and
+// WHEN. As a coordinator claims (or re-claims) orc-<project> (a second one's is
+// orc-<project>-<n>, store.CoordRoleOf) or a run: the moments it is about to
+// open lanes. Both, because a successor is HANDED orc-<project> and may never
+// claim it fresh. Once per coordinator session and
 // model id: a `model-pick` row, auto, is written as it is told. `buddy decide
 // model-pick --for <that id>` by the coordinator answers it for every
 // coordinator after, whichever way the operator decided, until a still newer
@@ -182,7 +183,7 @@ func modelNotice(st *store.Store, pre *callsPre, env Env) {
 		return
 	}
 	held, err := st.CallClaimsHeld(me.Session, me.Incarnation, pre.slugs[:1])
-	if err != nil || len(held) == 0 || held[0].Slug != pre.coordSlug && !held[0].Run {
+	if err != nil || len(held) == 0 || store.CoordRoleOf(held[0].Slug, pre.coordSlug) == store.CoordNone && !held[0].Run {
 		return
 	}
 	seen, err := st.ModelsSeen()

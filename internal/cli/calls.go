@@ -254,7 +254,8 @@ func releaseCallRows(st *store.Store, pre *callsPre) ([]store.CallRow, error) {
 }
 
 // claimCallRows records a run claim's new state word, and prints the
-// coordinator's two count lines when the claim taken is orc-<project>.
+// coordinator's two count lines when the claim taken makes it one
+// (store.CoordRoleOf).
 func claimCallRows(st *store.Store, pre *callsPre, env Env) ([]store.CallRow, error) {
 	slug := pre.slugs[0]
 	held, err := st.CallClaimsHeld(pre.me.Session, pre.me.Incarnation, []string{slug})
@@ -266,7 +267,7 @@ func claimCallRows(st *store.Store, pre *callsPre, env Env) ([]store.CallRow, er
 	if len(pre.claims) > 0 && pre.claims[0].ClaimID == after.ClaimID {
 		before = &pre.claims[0]
 	}
-	if before == nil && slug == pre.coordSlug {
+	if before == nil && store.CoordRoleOf(slug, pre.coordSlug) != store.CoordNone {
 		callsSummary(st, env)
 	}
 	if before != nil && before.Item && before.InRun != "" && after.InRun == "" {
@@ -546,7 +547,7 @@ func cmdDecide(args []string, env Env) error {
 		answers = r.By.Coord == 1
 		resolved = "a model: the newer-model line is answered here until a newer one is seen"
 		if !answers {
-			resolved = "a model, but the newer-model line is answered only by the session holding " + fence.Line(coordSlug, 128)
+			resolved = "a model, but the newer-model line is answered only by the session holding " + fence.Line(coordSlug, 128) + " or " + fence.Line(coordSlug+"-<n>", 128)
 		}
 	}
 	if answers {
@@ -650,7 +651,7 @@ func loadScored(st *store.Store, env Env) ([]scoredCall, error) {
 	return scoreCalls(rows, grants, live, declaredWindow(env.getenv(EnvHandoffMax))), nil
 }
 
-// callsSummary is the coordinator's two lines when it takes orc-<project>
+// callsSummary is a coordinator's two lines when it takes its claim
 // (#216 proposal 4; no SessionStart line, since a session's role is unknown
 // when it starts and every lane would pay for one coordinator's bytes,
 // D-010). An error prints nothing: an observation.

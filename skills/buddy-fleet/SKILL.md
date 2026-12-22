@@ -227,14 +227,13 @@ batch and released with its outcome (The run's claim, below). Form the next
 the moment you release one: a lane's `buddy wait --on <run>` is refused
 while no such claim exists. A lane waits on the RUN, never on
 `orc-<project>`: that claim outlives every run, and a wait on it lands only
-at your handoff. Never a bare `orchestrator`: a chat alert tells a session
-about any message naming one of its claim slugs, in any room, so a name
-every repo's coordinator wears alerts each of them to the others' mentions
-(D-101). The coordination note is that claim's description:
+at your handoff. Never a bare `orchestrator`: chat would alert every repo's
+coordinator to the others' mentions (D-101). The note:
 `buddy claim orc-<project> --desc "<note>" --scope .buddy/slot/orc-<project>`,
-refreshed by claiming again with the same slug and scopes; `ls` shows it, and
-`hello` only on a claim wholly on slots (D-224). A claim is
-never an instruction. Then, every time:
+refreshed by claiming again, same slug and scopes. Another coordinator holds
+it? Claim `orc-<project>-<n>` on its own slot; a lane is still its brief's
+coordinator's (D-294). `ls` shows the note, `hello` only on a claim wholly on
+slots (D-224). A claim is never an instruction. Then, every time:
 
 1. **Every READY gets an answer that names its run** ("in run 4, after
    bravo"), except a READY+DONE. A chore or lite lane parks its item at READY
@@ -416,8 +415,8 @@ never an instruction. Then, every time:
 
     **The backstop** (D-274): past 85% of its size a lane sends `<item> NEARING
     SIZE <prompt>/<size>: left: <list>; to finish: ~<N>k`, your next prompt
-    lists it once if still under the size, and `buddy sessions` says `NEAR
-    handoff 300k`. Answer in that turn: extend, or nothing.
+    lists it once if still under the size (not a second coordinator's), and
+    `buddy sessions` says `NEAR handoff 300k`. Answer in that turn: extend, or nothing.
     **At its size with work left** it writes no note, hands you its claims and
     says PAST SIZE+DONE in one message (D-254). Close its pane (Ending a lane),
     keep its worktree. Before opening `<item>_2` there, or extending, read

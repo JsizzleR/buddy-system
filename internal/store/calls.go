@@ -130,7 +130,7 @@ const (
 // and its last observed sizes. Every number -1 and Coord -1 when not read.
 type CallFacts struct {
 	Session, Incarnation string
-	Coord                int // 1 held open orc-<project>, 0 did not, -1 not read
+	Coord                int // 1 a coordinator (CoordRoleOf: orc-<project>, or a second's), 0 not, -1 not read
 	Prompt, Peak, Dips   int64
 	Model                string // "" unless 1-64 of [A-Za-z0-9._-]
 }
@@ -140,8 +140,8 @@ func unobservedFacts(sessionID, incarnation string) CallFacts {
 	return CallFacts{Session: sessionID, Incarnation: incarnation, Coord: -1, Prompt: -1, Peak: -1, Dips: -1}
 }
 
-// CallFactsOf reads one incarnation's role (does it hold the open claim
-// coordSlug) and its context observation. It never fails: what it cannot read
+// CallFactsOf reads one incarnation's role (is it a coordinator,
+// coordRole) and its context observation. It never fails: what it cannot read
 // stays -1, because the caller is a verb that must not.
 func (s *Store) CallFactsOf(sessionID, incarnation, coordSlug string) CallFacts {
 	f := unobservedFacts(sessionID, incarnation)
@@ -149,11 +149,9 @@ func (s *Store) CallFactsOf(sessionID, incarnation, coordSlug string) CallFacts 
 		return f
 	}
 	if coordSlug != "" {
-		var n int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM claims WHERE slug=? AND state='open' AND session_id=? AND incarnation=?`,
-			coordSlug, sessionID, incarnation).Scan(&n); err == nil {
+		if role, err := coordRole(s.db, sessionID, incarnation, coordSlug); err == nil {
 			f.Coord = 0
-			if n > 0 {
+			if role != CoordNone {
 				f.Coord = 1
 			}
 		}

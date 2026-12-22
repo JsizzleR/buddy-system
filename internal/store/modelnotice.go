@@ -52,8 +52,8 @@ func (s *Store) ModelsSeen() ([]ModelSighting, error) {
 //   - the sessions that HOLD the open item claims, as last observed (a parked
 //     one's holder is the coordinator; its lane is a `ready` row above).
 //
-// A session the record ever saw as coordinator, or that holds coordSlug now, is
-// no lane in either.
+// A session the record ever saw as a coordinator, or that is one now by an open
+// claim (CoordRoleOf: the first, or a second), is no lane in either.
 func (s *Store) LaneModels(coordSlug string) ([]string, error) {
 	coords := map[string]bool{}
 	seen := map[string]bool{}
@@ -64,10 +64,16 @@ func (s *Store) LaneModels(coordSlug string) ([]string, error) {
 			out = append(out, model)
 		}
 	}
-	if err := s.eachPair(func(a, _ string) { coords[a] = true },
-		`SELECT session_id, '' FROM coord_calls WHERE coord=1
-		UNION SELECT other_session, '' FROM coord_calls WHERE other_coord=1
-		UNION SELECT session_id, '' FROM claims WHERE slug=? AND state='open'`, coordSlug); err != nil {
+	// One statement, so one snapshot: read apart, a coordinator that hands its
+	// claim on between the two is in neither (Codex code pass). The record's
+	// rows carry coordSlug itself, the first coordinator's name.
+	if err := s.eachPair(func(session, slug string) {
+		if CoordRoleOf(slug, coordSlug) != CoordNone {
+			coords[session] = true
+		}
+	}, `SELECT session_id, ?1 FROM coord_calls WHERE coord=1
+		UNION SELECT other_session, ?1 FROM coord_calls WHERE other_coord=1
+		UNION SELECT session_id, slug FROM claims WHERE state='open'`, coordSlug); err != nil {
 		return nil, err
 	}
 	if err := s.eachPair(add, `SELECT DISTINCT session_id, model FROM coord_calls
@@ -120,7 +126,7 @@ type ModelPick struct {
 	Subject string
 	Session string
 	Told    bool // auto: Session knows of the model. Else someone's decide
-	Coord   bool // the recorder held orc-<project>
+	Coord   bool // the recorder was a coordinator (CallFacts.Coord)
 }
 
 // TellModel records that session by knows of model, unless a row already says

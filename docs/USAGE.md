@@ -1673,9 +1673,10 @@ The annotations after the id are what an orchestrator picks on:
   buddy extend <lane> --at 400k --for "fold the last review round, then READY"
   ```
 
-  The caller must hold the open claim `orc-<project>` (the main checkout's
-  directory name); the target is any one live session of the repository, the
-  coordinator itself included. The size must be at most `BUDDY_HANDOFF_MAX`,
+  The caller must be a coordinator: it holds the open claim `orc-<project>` (the
+  main checkout's directory name) or, beside another coordinator,
+  `orc-<project>-<n>` (D-294). The target is any one live session of the
+  repository, the coordinator itself included. The size must be at most `BUDDY_HANDOFF_MAX`,
   declared beside `BUDDY_HANDOFF_AT` (`"BUDDY_HANDOFF_MAX": "500k"`); unset or
   not a size, nothing is granted. `--for`, 1 to 512 bytes, is recorded and
   never checked. The grant is a row in the ledger, tied to the session's
@@ -1707,7 +1708,9 @@ The annotations after the id are what an orchestrator picks on:
   re-arms it, unless the grant found the session already past that point. It
   is said again only after the prompt falls under 85% of the declared size,
   and not on the way back down from the size line. The session holding
-  `orc-<project>` (a repository's ledger, a size declared) is then told once
+  `orc-<project>` itself (a repository's ledger, a size declared; a second
+  coordinator, `orc-<project>-<n>`, has only its lanes' own messages) is then
+  told once
   per session: ``BUDDY: NEARING their handoff size (each told past 85% of it):
   bravo (262k, turn 3m ago) — answer each in this turn: `buddy extend
   <label> --at <size> --for "<what is left>"` (up to 500k) …``, at most 12 a
@@ -2330,7 +2333,11 @@ The long run above, with the roles fixed for a whole shift (D-062). One
 session holds a claim named `orc-<project>` for as long as it coordinates; it
 forms a run claim per batch, exactly as the integrator above does, and forms
 the next as soon as it releases one. Every other session's item lands through
-that run. `<project>` is the main checkout's directory name (D-101). The
+that run. `<project>` is the main checkout's directory name (D-101). A second
+coordinator in the same project claims `orc-<project>-<n>` on
+`.buddy/slot/orc-<project>-<n>`: `buddy extend`, the coordination record and the
+newer-model line count either as a coordinator (D-294). A lane's own is still the
+one its brief names; the claim gives nobody authority over a lane. The
 skill's "Landing through an orchestrator" is the session-facing recipe, both
 sides. What the operator sees, and where each fact lives:
 
@@ -2367,7 +2374,7 @@ the verb's output and exit are unchanged):
 
 - `buddy release <item> --to <session>`: a `hand-on`, with the caller's last
   observed prompt, its peak and its handoff size, and whether caller and
-  recipient hold `orc-<project>`.
+  recipient were coordinators (`orc-<project>`, or `orc-<project>-<n>`).
 - `buddy release <item> ... --in-run <run>`: a `ready`, with the run (a
   rider moved into another run too); `--unpark`, a re-claim, or a hand-on to
   a fixer that takes a rider out of its run: an `unpark`, and its ready no
@@ -2429,8 +2436,9 @@ time, each beside its alternative where this ledger observed one. Not observed
 prints `unknown`. Numbers, ids and dates only; it reads a private copy of the
 ledger (`BUDDY_LEDGER` names another) and grants nothing.
 
-**A newer model than the lanes run on** (D-281). When the coordinator claims or
-refreshes `orc-<project>` or a run, one `model:` line per family says that a model newer
+**A newer model than the lanes run on** (D-281). When a coordinator claims or
+refreshes its coordination claim or a run, one `model:` line per family says
+that a model newer
 than any this project's lanes ran on, of the same family, has been seen in this
 ledger, and on which session (a `--dry-run` says nothing). It comes once per coordinator session and model
 id, never to a lane, and it switches nothing: the lane default is written in
@@ -2444,7 +2452,8 @@ buddy decide model-pick --for <the newer id> --why "operator: stay"
 ```
 
 A lane is a session that handed on or parked an item, or holds one, and never
-held `orc-<project>`. Family and version are read from the id (lowercase words,
+coordinated (`orc-<project>` or `orc-<project>-<n>`). Family and version are
+read from the id (lowercase words,
 then one to three numbers of one or two digits, then an optional 8-digit date, which is not compared); an id
 of another shape says nothing. An answer holds in the ledger it was given in.
 

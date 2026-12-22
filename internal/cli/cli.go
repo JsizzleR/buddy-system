@@ -522,7 +522,7 @@ agent verbs   claim <slug> --desc <text> --scope <path> [--scope ...]   take a b
               else the worktree — and that only when it names the one live session there is
 operator      pause <target> [--note <text>]             deny the target's next mutating tool
               resume <target>                            clear pause
-              extend <target> --at <size> --for <text>   the coordinator's: let a nearly
+              extend <target> --at <size> --for <text>   a coordinator's: let a nearly
                                 done session (or itself) hand off at a larger size, up
                                 to the declared BUDDY_HANDOFF_MAX
               msg <target> [--from <tag>] [--dry-run] <text...>   signed with YOUR
@@ -631,7 +631,7 @@ const (
 		"       sessions silent >24h; --dry-run reports what a real run would orphan and delete, and writes nothing)"
 	usagePause     = "usage: buddy pause <session|label|slug|all> [--note <text>]"
 	usageResume    = "usage: buddy resume <session|label|slug|all>"
-	usageExtend    = "usage: buddy extend <session|label|slug> --at <size> --for <what is left> [--session <id>]   (the holder of orc-<project> only, for a session or itself: it hands off at <size>, 400k say, up to BUDDY_HANDOFF_MAX, instead of BUDDY_HANDOFF_AT)"
+	usageExtend    = "usage: buddy extend <session|label|slug> --at <size> --for <what is left> [--session <id>]   (a coordinator only, the holder of orc-<project> or orc-<project>-<n>, for a session or itself: it hands off at <size>, 400k say, up to BUDDY_HANDOFF_MAX, instead of BUDDY_HANDOFF_AT)"
 	usageMsg       = "usage: buddy msg <session|label|slug|all> [--from <tag>] [--lead | --measured <what, over what; at most 128 rendered bytes> | --relay <source; at most 64>] [--supersedes <id>] [--dry-run] [--] <text...>   (flags before the text; after --, flag spellings are text)"
 	usageSent      = "usage: buddy sent [<message-id>]   (what became of messages you sent: recorded delivery, queued, expired)"
 	usageInbox     = "usage: buddy inbox [--session <id>] [<message-id>]   (no id: drain my messages; an id: re-print that one message addressed to me, delivered or not, marking nothing)"

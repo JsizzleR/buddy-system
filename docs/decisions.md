@@ -20028,3 +20028,29 @@ What a seen pass costs, and what a refusal of it says, is unchanged; it also cou
 - skill: none
 - index: CLAUDE.md "Codex, adapter" line; charter GIVEN 72
 - amends: D-291 (its open item on the legacy `env` map is closed)
+
+## D-294 — A project's second coordinator is a coordinator: `orc-<project>-<n>` counts beside `orc-<project>` for `buddy extend`, the call record and the newer-model line; the NEARING list stays the first one's (amends D-101, D-270, D-274, D-275, D-281)
+
+2026-12-22 (UTC) · lane second-orc (Opus 5.6), class code, tier lite, base 086e2b1. The operator, in the orchestrator's pane at about 17:30Z: "i saw some bug where an orc like orc-joe-1112 couldnt order a lane around because it wasnt orc-joe, so it had to claim orc joe, looks like a bug", then "open a lane and fix that before we do any push".
+
+**The failure.** A project may run two coordinators at once. The open claim `orc-<project>` has one holder, so the second claims a suffixed name on a slot of its own. On a real ledger on 2026-12-22, with both live, the second ran `buddy extend` for its own lane and was refused ("you do not hold the claim"), after telling the lane it was extended. `extend`, the call record (D-275) and the newer-model line (D-281) each compared the exact name; the owed-mail line (D-263) and the record's item test took any `orc-` name.
+
+**The rule.** `store.CoordRoleOf`, the one place: an OPEN claim named `orc-<project>` makes its holder the first coordinator, `orc-<project>-<suffix>` a second one. The suffix is not empty; the name is compared under `store.Fold` (the first one's byte for byte: `ORC-<project>` can be another session's, and counts as a second), in Go and never by LIKE, where a project's `_` or `%` is a wildcard. A released, orphaned or handed-on claim, another incarnation's, a label, `orc-<project>x` and `orc-<other>` make none. It says who coordinates HERE, never whose a lane is: a lane takes its word from the coordinator its brief names, and the claim gives nobody authority over it. No schema change, and nothing the gate refuses or allows.
+
+- **`buddy extend`** takes either, a second one also where nobody holds the first name. Its refusal names both forms.
+- **The record** has a second coordinator as one: its hand-ons are not scored as a lane's, a lane's hand-on to it is followed to the next worker, taking the claim prints the two count lines, and its `buddy decide model-pick` answers the newer-model line.
+- **The newer-model line** is told to a second coordinator too, and neither one's model counts as a lane's.
+- **The NEARING list keeps the exact name.** A lane is listed once, and no row says who opened it. Listed to both, the first prompt of either uses the line up, and the lane's own coordinator may never see it. Refused: listing to a second without moving the mark, because it would come back on each of its prompts until the first one's next, and for good where nobody holds the first name (D-096's repeated line, 442 of them on one fleet). Refused too: guessing the owner from messages, since a lane need not have sent one. The list is a backstop; the lane's NEARING SIZE message goes to the coordinator its brief names.
+- **Left as they were.** `idlewait.go`'s slot prefix asks another question, over a home and a fleet ledger at once whose names differ, and errs to keeping a line. `ClassifyCallClaim` says what is no ITEM, which any `orc-` name is not.
+
+**Amends.** D-101: the claim's name, for a second coordinator. D-270: who may grant. D-274: its list is the first coordinator's, now one of two. D-275 and D-281: who counts as the coordinator.
+
+**Recorded open.** Rows written before this keep a second coordinator's role as 0, so its old hand-ons still score as a lane's, and once its claim is closed its model may count as one. An item handed to a second coordinator that closes it itself reads PENDING while it lives, not UNKNOWN: so it always read for the first one (`handOn` looks for a hand-on, not a close). The first coordinator is still listed the second's lanes, and a second coordinator that nears its own size. A lane that names its item `orc-<project>-<word>` reads as a coordinator (cooperative, invariant 6).
+
+**Tests.** `internal/store/coordinator_test.go`: the names, each near miss a character off; either coordinator granting; five ways to be none, each from one that just granted; the list neither given to a second nor used up by it. `internal/cli/coordinator_test.go`: the same through `extend`, `busy`, `release`, `claim` and `decide`.
+
+### Where it lives
+- code: `internal/store/coordinator.go`, read by `GrantHandoff`, `NearingList`, `CallFactsOf`, `LaneModels`, `claimCallRows`, `modelNotice`
+- docs: USAGE, the handoff paragraphs, "Landing through an orchestrator" and the coordination record
+- skill: core "Landing through an orchestrator"; fleet "Landing several lanes through one run" and step 10, `resume.md`, `model-pick.md`
+- index: CLAUDE.md "Coordination state" line; charter GIVENs 102 and 114

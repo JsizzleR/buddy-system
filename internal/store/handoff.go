@@ -114,6 +114,15 @@ type NearingLane struct {
 // 2). A session that is not the coordinator gets nothing and moves nothing:
 // the list is for whoever may answer it with `buddy extend` (D-270's rule).
 //
+// THE FIRST COORDINATOR ALONE, though a second (orc-<project>-<n>) may extend
+// too (D-294). A lane is listed once, and no row says which coordinator opened
+// it: were both listed to, the first prompt of either would use the line up,
+// and half the time the wrong one's. Refused: listing to a second without
+// moving the mark. Until the first one's next prompt, and for good where
+// nobody holds orc-<project>, it would come back on every prompt of the
+// second, D-096's 442 lines again. The line is the backstop: the lane's own
+// NEARING SIZE message goes to the coordinator its brief names, either one.
+//
 // THE LANE'S OWN JUDGEMENT, NOT THE READER'S. The -3 was claimed by the
 // lane's busy against the size ITS process declared, and a grant it had, so
 // the list needs no size here, and a lane launched with its own size is listed
@@ -137,11 +146,8 @@ func (s *Store) NearingList(sessionID, incarnation, coordSlug string, limit int)
 	var out []NearingLane
 	err := s.tx(func(tx *sql.Tx) error {
 		out = nil
-		var held int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM claims c JOIN sessions s
-			ON s.session_id=c.session_id AND s.incarnation=c.incarnation AND s.ended IS NULL
-			WHERE c.slug=? AND c.state='open' AND c.session_id=? AND c.incarnation=?`,
-			coordSlug, sessionID, incarnation).Scan(&held); err != nil || held == 0 {
+		role, err := liveCoordRole(tx, sessionID, incarnation, coordSlug)
+		if err != nil || role != CoordFirst {
 			return err
 		}
 		rows, err := tx.Query(`SELECT x.session_id, COALESCE(s.label,''), x.prompt, x.turn_ms
@@ -265,10 +271,10 @@ func (e ErrGrantRefused) Error() string { return e.Why }
 // GrantHandoff records that to's current incarnation may hand off at
 // g.Size (#192). Only g's Size, Max and Note are read.
 //
-// WHO: a live session, at the incarnation the caller resolved, holding the open
-// claim coordSlug (`orc-<project>`, D-101). It may name ITSELF (the operator,
-// 2026-12-10: a coordinator too, nearly wrapped up); a session without that
-// claim can grant to nobody, itself included. Whether the work IS nearly done
+// WHO: a live session, at the incarnation the caller resolved, a coordinator by
+// an OPEN claim (`orc-<project>` or `orc-<project>-<n>`, liveCoordRole). It may
+// name ITSELF (the operator, 2026-12-10: a coordinator too, nearly wrapped up);
+// a session with neither claim can grant to nobody, itself included. Whether the work IS nearly done
 // is judgement, the skill's, and not checked here. Cooperative like every
 // claim: the ledger trusts the machine user (invariant 6).
 //
@@ -293,15 +299,12 @@ func (s *Store) GrantHandoff(sessionID, incarnation, coordSlug string, to Target
 		return Target{}, HandoffGrant{}, ErrGrantRefused{Why: "a grant names one session, never all of them"}
 	}
 	err := s.tx(func(tx *sql.Tx) error {
-		var held int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM claims c JOIN sessions s
-			ON s.session_id=c.session_id AND s.incarnation=c.incarnation AND s.ended IS NULL
-			WHERE c.slug=? AND c.state='open' AND c.session_id=? AND c.incarnation=?`,
-			coordSlug, sessionID, incarnation).Scan(&held); err != nil {
+		role, err := liveCoordRole(tx, sessionID, incarnation, coordSlug)
+		if err != nil {
 			return err
 		}
-		if held == 0 {
-			return ErrGrantRefused{Why: fmt.Sprintf("only the coordinator extends a session's handoff size, and you do not hold the claim %q", coordSlug)}
+		if role == CoordNone {
+			return ErrGrantRefused{Why: fmt.Sprintf("only a coordinator extends a session's handoff size, and you do not hold the claim %q, nor %q, a second coordinator's", coordSlug, coordSlug+"-<n>")}
 		}
 		now, err := reresolve(tx, to)
 		if err != nil {
