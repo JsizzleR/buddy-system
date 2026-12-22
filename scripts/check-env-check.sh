@@ -152,11 +152,23 @@ echo "/dev/disk3s5 1000 500 $(cat "$SC/df_avail") $(cat "$SC/df_used")% $m"' ;;
 f=$SC/mdutil; [ -n "${STUB_CACHEVOL:-}" ] && [ "$2" = "$STUB_CACHEVOL" ] && f=$SC/mdutil_cache
 case $(cat "$f") in on) printf "%s:\n\tIndexing enabled. \n" "$2" ;; off) printf "%s:\n\tIndexing and searching disabled.\n" "$2" ;; *) printf "%s:\n\tError: unknown indexing state.\n" "$2" ;; esac' ;;
 		ps) stub "$d" ps '[ -e "$SC/ps_empty" ] && exit 1
-echo " 1000  0.1 /usr/libexec/other"
-[ -s "$SC/fseventsd" ] && echo " $(cat "$SC/fseventsd") /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd"
-i=0; while [ "$i" -lt "$(cat "$SC/claude_n" 2>/dev/null || echo 0)" ]; do echo " 250000  1.0 /Users/u/.local/bin/claude"; i=$((i + 1)); done
-echo " 3000  0.0 /usr/local/bin/claude-helper"
-echo " 2000  0.0 /sbin/launchd"' ;;
+# One process table, printed as whichever of the two samples is asked for: the
+# arguments (pid=,args=) or the names (rss=,pcpu=,pid=,comm=). The rows a
+# scenario adds are lines of pid|argv[0]|arguments|name in ps_rows, the name
+# given only where it is not argv[0] (Linux).
+case "$*" in *args=*)
+	case "$*" in *pid=,args=*) ;; *) echo "stub ps: the arguments need their pid" >&2; exit 1 ;; esac
+	[ ! -e "$SC/ps_noargs" ] || exit 1
+	i=0; while [ "$i" -lt "$(cat "$SC/claude_n" 2>/dev/null || echo 0)" ]; do echo " $((5000 + i)) /Users/u/.local/bin/claude --resume"; i=$((i + 1)); done
+	[ ! -s "$SC/ps_rows" ] || awk -F"|" "{ print \" \" \$1, \$2 (\$3 == \"\" ? \"\" : \" \" \$3) }" "$SC/ps_rows"
+	exit 0 ;;
+esac
+echo " 1000  0.1   11 /usr/libexec/other"
+[ ! -s "$SC/ps_rows" ] || awk -F"|" "{ print \" 250000  1.0\", \$1, (\$4 == \"\" ? \$2 : \$4) }" "$SC/ps_rows"
+[ -s "$SC/fseventsd" ] && echo " $(cat "$SC/fseventsd")   12 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd"
+i=0; while [ "$i" -lt "$(cat "$SC/claude_n" 2>/dev/null || echo 0)" ]; do echo " 250000  1.0 $((5000 + i)) /Users/u/.local/bin/claude"; i=$((i + 1)); done
+echo " 3000  0.0   13 /usr/local/bin/claude-helper"
+echo " 2000  0.0    1 /sbin/launchd"' ;;
 		sysctl) stub "$d" sysctl '[ "$*" = "-n hw.memsize" ] || { echo "stub sysctl: $* is not the one read" >&2; exit 1; }
 [ -s "$SC/memsize" ] || { echo "sysctl: unknown oid" >&2; exit 1; }
 cat "$SC/memsize"' ;;
@@ -922,6 +934,40 @@ scenario "$SC_M" memsize=17179869184 claude_n=2
 run "$BIN_A" "$SC_M" --checkout "$CO"
 row ram-sessions | grep -q '^\[WARN\] *ram-sessions *16 GB RAM over 12 sessions (.* the 2 Claude Code process(es) running now, .*) is 1365 MB a session' || fail "QA-10: 2 running sessions still divide by the 12-session fleet:
 $(row ram-sessions)"
+# A --bg lane retitles itself `claude bg-spare` and is a session; its pty host
+# and the shared daemon are not (#223). The names are those measured on Claude
+# Code 2.1.354 (#206); the daemon's argv[0] is one a session has too, so only
+# its arguments tell it. Counted: 2 lanes and 4 other sessions, the positive
+# controls, one quoting the daemon's command in its prompt and one whose prompt
+# begins almost like it. Not counted: 3 pty hosts and 4 daemons, some under a
+# home with a space, some with a short name as Linux may give (not measured
+# there). The last-word count this replaced says 9.
+cat > "$SC_M/ps_rows" <<'EOF'
+21250|/Users/u/.local/bin/claude|daemon run --origin transient
+21251|/Users/u v/.local/bin/claude|daemon run --origin transient
+21252|/home/u/.local/bin/claude|daemon run|claude
+21253|/home/u v/.local/bin/claude|daemon run --origin transient|claude
+21272|claude bg-pty-host|--bg-pty-host /tmp/x.sock
+21273|claude bg-pty-host|--bg-pty-host /tmp/y.sock|claude bg-pty-h
+21274|claude bg-pty-host|--bg-pty-host /tmp/z.sock|claude
+21283|claude bg-spare|--bg-spare /tmp/x.claim.sock
+21284|/Users/u/.local/bin/claude bg-spare|--bg-spare /tmp/y.claim.sock
+21290|claude|
+21291|/Users/u/.local/bin/claude|--resume
+21292|claude|-p why does claude daemon run --origin transient exit
+21293|claude|daemon runner troubleshooting
+EOF
+scenario "$SC_M" claude_n=0
+run "$BIN_A" "$SC_M" --checkout "$CO"
+row ram-sessions | grep -q ' the 6 Claude Code process(es) running now' || fail "QA-10: 2 --bg lanes and 4 other sessions are 6, no daemon and no pty host among them (#223):
+$(row ram-sessions)"
+# With no arguments the names alone decide: the 4 daemons and the pty host
+# named `claude` count too, the 2 pty hosts with a name of their own do not.
+: > "$SC_M/ps_noargs"
+run "$BIN_A" "$SC_M" --checkout "$CO"
+row ram-sessions | grep -q ' the 11 Claude Code process(es) running now' || fail "QA-10: with no arguments sample the names alone count 11, no pty host by its own name (#223):
+$(row ram-sessions)"
+rm -f "$SC_M/ps_rows" "$SC_M/ps_noargs"; scenario "$SC_M" claude_n=2
 # A process table ps could not read is a count nobody took: never "0 running".
 : > "$SC_M/ps_empty"
 run "$BIN_A" "$SC_M" --checkout "$CO"
@@ -1399,4 +1445,4 @@ printf 'x=$(python3 - <<%sPY%s\n' "'" "'" > "$WORK/heredoc-ctl"
 [ -n "$(heredoc "$WORK/heredoc-ctl")" ] || fail "QA-9: the heredoc detector missed its planted control"
 [ -z "$(heredoc "$ROOT/scripts/env-check.sh")" ] || fail "QA-9: env-check.sh holds a heredoc (a temporary file under macOS sh): $(heredoc "$ROOT/scripts/env-check.sh")"
 
-echo "check-env-check: GREEN (QA-1 good machine 22 PASS + stubs reached, QA-1b a different buddy on PATH WARN naming both + a link to the installed one PASS, QA-2 indexed subfolder CANNOT-ASSESS + .noindex PASS + CPU WARN, QA-3 bad machine 2 FAIL 19 WARN exit 1 + fix shapes, QA-4 PATH advice + python3 WARN + settings rows CANNOT-ASSESS without it, QA-5 non-macOS CANNOT-ASSESS never PASS, QA-7 failed reads CANNOT-ASSESS + comment/env-only trim not scheduled + go held to the installed toolchain, QA-6 --list runs nothing + --help + refusals, QA-8 the Codex row: none without ~/.codex, NOT WIRED, wired via diagnose with onFailure PASS, without it WARN N of M with the re-trust fix, its onFailure unread CANNOT-ASSESS (no gate hook found, NaN, no python3, no gate-hook.py), findings, refusal, unreadable, config.toml hooks, QA-9 sandbox WARN with and without the wait-check clause + summaries and code-mode PASS/WARN/CANNOT-ASSESS by env and settings + codex-skill-copy PASS/WARN/CANNOT-ASSESS, through gate-hook.py's decode (NaN, depth) + glob in CODEX_HOME + unset HOME + unresolvable symlink + newline in a path + no heredoc, QA-10 ram-sessions at its 2048 MB boundary over max(12, running) + CANNOT-ASSESS without a RAM size, user-mcp WARN only on a user-scope command, PASS on remote and local scope, CANNOT-ASSESS unread, QA-11 gate-onfailure WARN counted N of M + no gate WARN, gate-matcher against MATCHER (a short one WARN naming the name, *, regex CANNOT-ASSESS, a MATCHER grown in a copy), claude/git/codex newer and older WARN by number never FAIL, no version or no table row CANNOT-ASSESS, a moved table row; every run: no write (names + contents), no mutating call, claude and codex asked --version only, QA-12 login-profile-cd only where Codex is, files read never run, rc 0 and the count line each: a cd in ~/.profile at each start of a command (after && or if or elif, before a redirection, ;then, NAME=, \\cd, chdir, else, while, for d do), in /etc/profile, bash's first dot-file and .bash_login, BASH_ENV, zsh's .zshenv, .zlogin, /etc/zprofile, /etc/zsh/zlogin and ZDOTDIR's, dash's and ksh's .profile, with SHELL absent or unset under dash WARN, no cd, a comment, a quoted or subshell cd, bash's later dot-file, HOME's .zprofile beside ZDOTDIR, a clean BASH_ENV or .zprofile PASS, an unknown shell, an unreadable file, a FIFO, a .zwc, a ZDOTDIR or BASH_ENV set in a scanned file, an expanding or relative BASH_ENV, ksh with no .profile, an unsearchable, relative or empty HOME CANNOT-ASSESS; planted mutation, launch and overwrite controls)"
+echo "check-env-check: GREEN (QA-1 good machine 22 PASS + stubs reached, QA-1b a different buddy on PATH WARN naming both + a link to the installed one PASS, QA-2 indexed subfolder CANNOT-ASSESS + .noindex PASS + CPU WARN, QA-3 bad machine 2 FAIL 19 WARN exit 1 + fix shapes, QA-4 PATH advice + python3 WARN + settings rows CANNOT-ASSESS without it, QA-5 non-macOS CANNOT-ASSESS never PASS, QA-7 failed reads CANNOT-ASSESS + comment/env-only trim not scheduled + go held to the installed toolchain, QA-6 --list runs nothing + --help + refusals, QA-8 the Codex row: none without ~/.codex, NOT WIRED, wired via diagnose with onFailure PASS, without it WARN N of M with the re-trust fix, its onFailure unread CANNOT-ASSESS (no gate hook found, NaN, no python3, no gate-hook.py), findings, refusal, unreadable, config.toml hooks, QA-9 sandbox WARN with and without the wait-check clause + summaries and code-mode PASS/WARN/CANNOT-ASSESS by env and settings + codex-skill-copy PASS/WARN/CANNOT-ASSESS, through gate-hook.py's decode (NaN, depth) + glob in CODEX_HOME + unset HOME + unresolvable symlink + newline in a path + no heredoc, QA-10 ram-sessions at its 2048 MB boundary over max(12, running), a retitled --bg lane counted, its daemon and pty host not + CANNOT-ASSESS without a RAM size, user-mcp WARN only on a user-scope command, PASS on remote and local scope, CANNOT-ASSESS unread, QA-11 gate-onfailure WARN counted N of M + no gate WARN, gate-matcher against MATCHER (a short one WARN naming the name, *, regex CANNOT-ASSESS, a MATCHER grown in a copy), claude/git/codex newer and older WARN by number never FAIL, no version or no table row CANNOT-ASSESS, a moved table row; every run: no write (names + contents), no mutating call, claude and codex asked --version only, QA-12 login-profile-cd only where Codex is, files read never run, rc 0 and the count line each: a cd in ~/.profile at each start of a command (after && or if or elif, before a redirection, ;then, NAME=, \\cd, chdir, else, while, for d do), in /etc/profile, bash's first dot-file and .bash_login, BASH_ENV, zsh's .zshenv, .zlogin, /etc/zprofile, /etc/zsh/zlogin and ZDOTDIR's, dash's and ksh's .profile, with SHELL absent or unset under dash WARN, no cd, a comment, a quoted or subshell cd, bash's later dot-file, HOME's .zprofile beside ZDOTDIR, a clean BASH_ENV or .zprofile PASS, an unknown shell, an unreadable file, a FIFO, a .zwc, a ZDOTDIR or BASH_ENV set in a scanned file, an expanding or relative BASH_ENV, ksh with no .profile, an unsearchable, relative or empty HOME CANNOT-ASSESS; planted mutation, launch and overwrite controls)"

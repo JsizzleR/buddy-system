@@ -338,8 +338,8 @@ esac
 
 # fseventsd: resident set and CPU, from one ps sample, which ram-sessions
 # below reads too.
-PSOUT=$(ps -axo rss=,pcpu=,comm= 2>/dev/null || true)
-set -- $(printf '%s\n' "$PSOUT" | awk '$3 ~ /(^|\/)fseventsd$/ { print $1, $2; exit }')
+PSOUT=$(ps -axwwo rss=,pcpu=,pid=,comm= 2>/dev/null || true)
+set -- $(printf '%s\n' "$PSOUT" | awk '$4 ~ /(^|\/)fseventsd$/ { print $1, $2; exit }')
 if [ $# -ne 2 ]; then
 	verdict CANNOT-ASSESS fseventsd "no fseventsd in the process table (not macOS, or ps unreadable)"
 	fix "nothing to apply"
@@ -367,15 +367,35 @@ fi
 # session, a judgement printed with the numbers, as disk-free does. The
 # session count is the larger of a 12-session fleet (the largest these checks
 # were measured under) and the Claude Code processes running NOW, in every
-# repository: a process named `claude` in the ps sample above, an
-# observation that misses a session run under another name (node, for an
-# npm install). With no ps sample the 12 is a floor: it can still WARN, never
-# PASS (Codex code pass). `sysctl -n hw.memsize` is a read; off macOS there is
-# none.
+# repository: a process named `claude` in the ps sample above, or
+# `claude bg-spare`, the name a `claude --bg` lane gives itself (#223); its
+# pty host (`claude bg-pty-host`) is no session. Nor is the shared daemon,
+# whose name can be a session's own: `daemon run` as its first arguments tells
+# it, so a second sample gives the arguments, joined by pid and read only
+# after the name, because a prompt can quote that command. Without that sample
+# the daemon counts as one more. An observation: it misses a session run under
+# another name (node, for an npm install) and one whose prompt BEGINS
+# `daemon run -` (ps joins the arguments, so the two read alike), and a spare
+# the daemon holds ready would count as the lane it is named like. With no ps sample the 12 is a
+# floor: it can still WARN, never PASS (Codex code pass). `sysctl -n
+# hw.memsize` is a read; off macOS there is none.
 memb=""
 have sysctl && memb=$(sysctl -n hw.memsize 2>/dev/null || true)
 case $memb in *[!0-9]*) memb="" ;; esac
-nlive=$(printf '%s\n' "$PSOUT" | awk '$NF ~ /(^|\/)claude$/ { n++ } END { print n + 0 }')
+PSARGS=$(ps -axwwo pid=,args= 2>/dev/null || true)
+nlive=$(printf '%s\n==names==\n%s\n' "$PSARGS" "$PSOUT" | awk '
+	$0 == "==names==" { names = 1; next }
+	!names { pid = $1; sub(/^ *[0-9]+ /, ""); args[pid] = $0; next }
+	{
+		pid = $3; sub(/^ *[^ ]+ +[^ ]+ +[0-9]+ /, ""); sub(/ +$/, "")
+		if ($0 !~ /(^|\/)claude( bg-spare)?$/) next
+		# The arguments start after the FIRST claude: its path may hold a space,
+		# and Linux names the process by its base name alone.
+		a = args[pid]
+		if (match(a, /(^|\/)claude( |$)/)) a = substr(a, RSTART + RLENGTH)
+		if (a !~ /^(daemon run( -|$)|bg-pty-host( |$))/) n++
+	}
+	END { print n + 0 }')
 # An unreadable process table is a count nobody took, never "0 running".
 livetxt="the $nlive Claude Code process(es) running now, every repository's"
 [ -n "$PSOUT" ] || livetxt="the Claude Code processes running now, uncounted: ps gave nothing"
@@ -392,7 +412,7 @@ else
 		fix "run fewer sessions at once across all repositories, and admit each lane only once the last one holds its claim and a memory check admits it (the fleet skill's Opening lanes; no sudo; reversible)"
 	elif [ -z "$PSOUT" ]; then
 		verdict CANNOT-ASSESS ram-sessions "$rwhy, a floor: the sessions running now were not counted, so no PASS"
-		fix "ps -axo comm= by hand, as the user, and count the Claude Code sessions across every repository"
+		fix "ps -axwwo args= by hand, as the user, and count the Claude Code sessions across every repository (claude and claude bg-spare, not claude daemon run or claude bg-pty-host)"
 	else
 		verdict PASS ram-sessions "$rwhy"
 	fi
