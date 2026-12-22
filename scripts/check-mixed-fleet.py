@@ -414,6 +414,29 @@ def told(route, result, ok):
     return result["output"].removeprefix("Script error:\n")
 
 
+def compact_item(item, item_id):
+    """Codex's contextCompaction item, exactly: its type and id, and since
+    0.179.0 (measured; D-289) the times it started and completed, each optional,
+    an integer or null. Any other key, or a time of another kind, is refused."""
+    times = {k: v for k, v in item.items() if k in ("startedAtMs", "completedAtMs")}
+    return (all(v is None or type(v) is int for v in times.values()) and
+            {k: v for k, v in item.items() if k not in times} == {"type": "contextCompaction", "id": item_id})
+
+
+def compact_item_self_test():
+    item = {"type": "contextCompaction", "id": "i"}
+    for extra in ({}, {"startedAtMs": 1, "completedAtMs": None}, {"startedAtMs": 1, "completedAtMs": 2}, {"startedAtMs": 1}):
+        if not compact_item(dict(item, **extra), "i"):
+            raise AssertionError("positive control refused: compaction item %r" % extra)
+    damaged = [dict(item, **extra) for extra in (
+        {"id": "j"}, {"type": "agentMessage"}, {"status": "completed"}, {"status": None}, {"summary": None}, {"startedAtMs": "1"},
+        {"completedAtMs": 1.5}, {"completedAtMs": True}, {"startedAtMs": {}}, {"StartedAtMs": 1})] + [{"type": "contextCompaction"}, {"id": "i"}]
+    for bad in damaged:
+        if compact_item(bad, "i"):
+            raise AssertionError("damaged compaction item accepted: %r" % bad)
+    print(f"compaction item checker: positive controls and {len(damaged)} damaged items passed")
+
+
 def synthetic_route(rows, route):
     """Synthetic request rows as a run of `route` leaves them: its offer, one
     call sent by it in the first, answered in its shape in each later one.
@@ -1232,6 +1255,7 @@ def self_test():
         contract_self_test(receipt)
         routed = route_wiring_self_test(receipt, validate, ("coordinator", "codex_worker"))
         route_self_test()
+        compact_item_self_test()
         mutations = {
             "empty_receipt": lambda value: value.clear(),
             "no_messages": lambda value: value.update(messages=[]),

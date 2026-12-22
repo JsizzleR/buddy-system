@@ -72,7 +72,7 @@ def validate_case(r):
         native = native_items("started")
         return (len(native) == 1 and native[0]["params"]["threadId"] == pair()[0] == obs["native_session_id"] and
             native[0]["params"]["turnId"] == turn() and bool(turn()) and bool(obs["item_id"]) and
-            native[0]["params"]["item"] == {"type": "contextCompaction", "id": obs["item_id"]} and
+            base.compact_item(native[0]["params"]["item"], obs["item_id"]) and
             obs["kind"] == "compaction_started" and not obs.get("result_status") and not obs.get("result_ref") and
             r["compaction"]["started"] in journal() and r["compaction"]["started"] in events())
     e.check("native_item_started", started)
@@ -98,8 +98,11 @@ def validate_case(r):
             completed[0] == r["fault"]["dropped_item"] and results[0]["params"]["threadId"] == pair()[0] and
             results[0]["params"]["turn"]["status"] == "completed" and
             completed[0]["params"]["threadId"] == pair()[0] and completed[0]["params"]["turnId"] == turn() and
-            completed[0]["params"]["item"] == native_items("started")[0]["params"]["item"] and
-            frames("dropped_frame") == [completed[0], results[0]])
+            base.compact_item(completed[0]["params"]["item"], native_items("started")[0]["params"]["item"]["id"]) and
+            frames("dropped_frame") == [completed[0], results[0]] and
+            # Each kept copy itself: Python reads true as 1 and 2.0 as 2.
+            all(base.compact_item(v["params"]["item"], native_items("started")[0]["params"]["item"]["id"])
+                for v in (r["fault"]["dropped_item"], frames("dropped_frame")[0])))
     e.check("exact_fault_observed", fault)
     e.check("fault_not_provider_failure", lambda: not json.loads(e.path(ROLE + "-provider.json").read_text())["errors"] and
         all(v["error_type"] == "connection_closed" for v in r["fault"].get("provider_errors", [])) and
@@ -240,7 +243,7 @@ def synthetic_case(root, mode):
     start = ev("start")
     journal = [start, wake, started]
     wire = [frame("fixture_frame", request), frame("native_frame", reply),
-            frame("native_frame", {"method": "item/started", "params": {"threadId": sid, "turnId": turn, "item": item}})]
+            frame("native_frame", {"method": "item/started", "params": {"threadId": sid, "turnId": turn, "item": dict(item, startedAtMs=1, completedAtMs=None)}})]
     fault = {"provider_barrier": True, "response_released_at_fault": False, "provider_errors": [{"error_type": "connection_closed"}]}
     if mode == "cancel":
         interrupt, result, idle = ev("interrupt"), native("result", turn, result_status="interrupted", result_ref="r-int"), native("idle", turn)
@@ -249,7 +252,7 @@ def synthetic_case(root, mode):
                  frame("native_frame", {"method": "turn/completed", "params": {"threadId": sid, "turn": {"id": turn, "status": "interrupted"}}})]
         fault.update(wrong_interrupt={"error": "no such turn"}, interrupt=interrupt, result=result, idle=idle)
     elif mode == "lost_completion":
-        completed = {"method": "item/completed", "params": {"threadId": sid, "turnId": turn, "item": item}}
+        completed = {"method": "item/completed", "params": {"threadId": sid, "turnId": turn, "item": dict(item, startedAtMs=1, completedAtMs=2)}}
         done = {"method": "turn/completed", "params": {"threadId": sid, "turn": {"id": turn, "status": "completed"}}}
         wire += [frame("native_frame", completed), frame("native_frame", done),
                  frame("dropped_frame", completed), frame("dropped_frame", done)]
@@ -330,6 +333,8 @@ def synthetic_self_test():
                       "no_wake_or_approval_replay"),
                      (wire, lambda rows: rows.append({"type": "adapter_frame", "frame": {"id": 33, "method": "thread/read"}}),
                       "reconcile_withdrawn_without_native_query"),
+                     (wire, lambda rows: next(v for v in rows if method("native_frame", "item/started")(v))["frame"]["params"]["item"].update(
+                         status="inProgress"), "native_item_started"),
                      (journal, lambda rows: rows[0]["identity"].update(incarnation="stale"), "same_captured_identity"),
                      (journal, lambda rows: rows.append(dict(copy.deepcopy(rows[0]), native_event={"kind": "compaction_completed"})),
                       "observation_not_completion")]
@@ -342,6 +347,41 @@ def synthetic_self_test():
                 out["rejected_mutations"] += base.hash_binding_self_test(r["cases"][mode], validate_case, evidence_paths, scratch)
             out["rejected_mutations"] += base.route_wiring_self_test(r["cases"][mode], validate_case, (ROLE,))
             out["rejected_mutations"] += base.fresh_denial_self_test(r["cases"][mode], validate_case)
+        # The dropped completion must be the started item's own, as one item: the
+        # frame is damaged wherever it is kept, so no copy gives it away.
+        case = r["cases"]["lost_completion"]
+        path = Path(case["root"]) / wire
+        original = path.read_text()
+        for change in ({"id": "item-other"}, {"status": "completed"}):
+            bad = copy.deepcopy(case)
+            bad["fault"]["dropped_item"]["params"]["item"].update(change)
+            rows = [json.loads(line) for line in original.splitlines()]
+            for row in rows:
+                if row["frame"].get("method") == "item/completed":
+                    row["frame"] = bad["fault"]["dropped_item"]
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            bad["evidence_sha256"][wire] = hashlib.sha256(path.read_bytes()).hexdigest()
+            failed = [k for k, v in validate_case(bad)["checks"].items() if not v]
+            path.write_text(original)
+            if failed != ["exact_fault_observed"]:
+                raise AssertionError("a completion of another item failed " + str(failed))
+            out["rejected_mutations"] += 1
+        # One copy alone, its time of another kind that Python calls equal.
+        for where in ("receipt", "native_frame", "dropped_frame"):
+            bad = copy.deepcopy(case)
+            rows = [json.loads(line) for line in original.splitlines()]
+            held = (bad["fault"]["dropped_item"] if where == "receipt" else next(
+                v["frame"] for v in rows if method(where, "item/completed")(v)))
+            held["params"]["item"].update({"startedAtMs": True} if where == "receipt" else {"completedAtMs": 2.0})
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            bad["evidence_sha256"][wire] = hashlib.sha256(path.read_bytes()).hexdigest()
+            failed = [k for k, v in validate_case(bad)["checks"].items() if not v]
+            path.write_text(original)
+            if failed != ["exact_fault_observed"]:
+                raise AssertionError("a copied time of another kind failed " + str(failed))
+            out["rejected_mutations"] += 1
+        if not validate_case(case)["passed"]:
+            raise AssertionError("synthetic case did not restore")
         out["evidence"] = "synthetic: tests the checker, qualifies no native harness"
         return out
 

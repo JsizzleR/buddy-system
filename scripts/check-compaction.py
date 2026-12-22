@@ -69,7 +69,7 @@ def validate(r):
             obs = compaction(phase)
             return (len(native) == 1 and native[0]["params"]["threadId"] == pair()[0] and
                     native[0]["params"]["turnId"] == obs["turn_id"] and
-                    native[0]["params"]["item"] == {"type": "contextCompaction", "id": obs["item_id"]} and
+                    base.compact_item(native[0]["params"]["item"], obs["item_id"]) and
                     obs["kind"] == "compaction_" + phase and obs["native_session_id"] == pair()[0] and
                     bool(obs["item_id"]) and bool(obs["turn_id"]) and not obs.get("result_status") and not obs.get("result_ref") and
                     r["compaction"][phase] in journal() and r["compaction"][phase] in events())
@@ -208,8 +208,8 @@ def synthetic(root):
              ev("approve", approval_response={"id": "req-2", "turn_id": t2}, approval_delivery={"state": "submitted"}),
              native("result", t2, result_status="completed", result_ref="r-2"), native("idle", t2)]
     wire = [frame("fixture_frame", request), frame("native_frame", reply),
-            frame("native_frame", {"method": "item/started", "params": {"threadId": sid, "turnId": turn, "item": item}}),
-            frame("native_frame", {"method": "item/completed", "params": {"threadId": sid, "turnId": turn, "item": item}}),
+            frame("native_frame", {"method": "item/started", "params": {"threadId": sid, "turnId": turn, "item": dict(item, startedAtMs=1, completedAtMs=None)}}),
+            frame("native_frame", {"method": "item/completed", "params": {"threadId": sid, "turnId": turn, "item": dict(item, startedAtMs=1, completedAtMs=2)}}),
             frame("adapter_frame", {"id": 30, "method": "thread/resume", "params": {"threadId": sid}}),
             frame("adapter_frame", {"id": 31, "method": "turn/start", "params": {"threadId": sid}}),
             frame("adapter_frame", {"id": "req-2", "result": {"decision": "accept"}})]
@@ -256,6 +256,8 @@ def synthetic_self_test():
         wire, journal = STATE + "native-observations.jsonl", STATE + "identity.json.events"
         plans = [(wire, lambda rows: rows.append(copy.deepcopy(rows[0])), "native_compact_request_reply"),
                  (wire, lambda rows: rows.insert(3, copy.deepcopy(rows[2])), "native_item_started"),
+                 (wire, lambda rows: rows[2]["frame"]["params"]["item"].update(status="completed"), "native_item_started"),
+                 (wire, lambda rows: rows[3]["frame"]["params"]["item"].update(completedAtMs="2"), "native_item_completed"),
                  (wire, lambda rows: rows.append({"type": "adapter_frame", "frame": {"id": 32, "method": "turn/steer"}}),
                   "no_wake_or_approval_replay"),
                  (wire, lambda rows: rows.append({"type": "adapter_frame", "frame": {"id": 33, "method": "thread/turns/list"}}),
