@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -114,7 +115,10 @@ func Diagnose(kind string, launch *Launch, evidence *DiagnosticEvidence) Harness
 	r.Hooks.ConfigSHA256 = hex.EncodeToString(hash[:])
 	r.Hooks.Configuration = Observation{State: "present", Detail: "file presence and hash only; effective native configuration unknown"}
 	if kind == "claude" {
-		if launch.GateCommand == "" || claudeSettingsCompatibility(data, launch.GateCommand) != nil {
+		// The launch's own two questions of the file: its grammar, and whether
+		// onFailure, if it carries one, is measured on the declared version (#228).
+		blocks, err := claudeSettingsGate(data, launch.GateCommand)
+		if launch.GateCommand == "" || err != nil || blocks && !slices.Contains(claudeOnFailureVersions, launch.HarnessVersion) {
 			r.Hooks.Configuration = Observation{State: "unsupported", Detail: "settings do not match the bounded adapter gate contract"}
 		} else {
 			r.Hooks.Configuration = Observation{State: "configured", Detail: "supplied settings match the gate contract; effective settings and Mods were not queried"}

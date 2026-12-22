@@ -19968,3 +19968,36 @@ What a seen pass costs, and what a refusal of it says, is unchanged; it also cou
 - skill: none
 - index: CLAUDE.md "Admission, qualification" line
 - amends: D-071 (the profile's names), D-078 (the addendum's rules 2a to 2c), D-079 and D-081 (what is retained), D-080 (a recorded candidate's list), D-235 (a committed record now grants warn)
+
+## D-292 — A buddy-adapter worker's gate entry may carry `"onFailure": "block"`, and no other value; it is allowed, not required, only on a build where a failed gate was measured to refuse with it (2.1.354), and the native's own settings must show it (fixes #228; amends D-070's and D-077's settings contract; an exception to D-079)
+
+2026-12-22 (UTC) · lanes adapter-guards and gate-onfailure_2 (Opus 5.6), class code, tier full. The operator, in the orchestrator's pane at about 05:09Z: "2-5 yes", to a list whose fourth item was filing and fixing this; at 14:35Z and at 14:57Z: "yes", to one native session each.
+
+**Read, not run.** Claude Code's hooks page, Code Mode page and changelog, 2026-12-22: from 2.1.295 `onFailure` on a command hook is `"continue"` or `"block"`, and `block` makes a hook that cannot start, exits other than 0 or 2, times out or prints invalid JSON do what exit 2 does. Unset, the call goes on to the permission checks. Inside Code Mode that is so since 2.1.329, a timeout aside, which refuses there. What a build before 2.1.295 does with the key, and whether `get_settings` shows it back, is written nowhere.
+
+**Measured (2.1.354, sha256 288bf481ba4b, the bytes its record pins; 2 starts, fake key, loopback, fresh config directory; the native launched directly, not by the adapter; `docs/admissions/2026-12-22-claude-2.1.354-onfailure.json`).** With `"block"` on the gate entry, in manual mode, each hook run on a Write:
+- exit 1, and a hook past its 10 s timeout: refused in both runs, the operator never asked. The refusal says `blocking because onFailure is "block"`.
+- exit 0 printing `{not json}`: refused the same way (second run).
+- exit 0 printing `{not json`: the operator is asked (both runs). The first run counted that as a failed check, and the check was wrong: the hooks page calls stdout unparsable JSON only when it starts with `{` and ends with `}`, and anything else plain text, which is no failure. The second run printed the right thing and kept this as a control. So a gate answer cut so that it no longer ends in `}` is not refused by this key.
+- the real `buddy gate`, with nothing to refuse: the operator is asked and the file written.
+- both `get_settings` replies show the key, as written.
+
+**Decided.**
+- `claudeGateHook` takes `onFailure` as the exact string `"block"`. `"continue"` refuses: inside Code Mode it lets a timed-out gate through, which leaving it out does not.
+- All of the file's gate entries carry it, or none.
+- **Not required.** Requiring it would refuse every settings file written to USAGE so far and all of the qualification suites', and owe a contract id and the requalification of every record, for a field measured on one build. What it would add is small today: a gate that exits 1 already waits for the operator (measured on 2.1.354 in manual mode, #225's `native-gate-error`; a timeout, a hook that cannot start and bad JSON are documented to do the same), the wrapper turns its own failures into exit 2, and Code Mode is off in every worker.
+- **Only on a measured build** (the orchestrator's ruling, on the question of the contract id). `claudeOnFailureVersions` lists the builds where a native session showed the key back and a failed gate refused: 2.1.354. Every other build refuses the key as before. `buddy diagnose` reads the same list. Refused: a floor at 2.1.295, the documented first version, which let recorded builds run with a setting nothing had tried.
+- Where the file carries it, every gate hook in both `get_settings` replies must. A reply that shows it on another build refuses too, whoever put it there. Otherwise a build that drops the key runs a worker whose operator believes a failed gate refuses.
+- The settings reply is read by exact key: a second `effective`, or an `Effective`, stood in for the one the native meant.
+- **The contract id stays `claude-stream-json.1`.** An exception to D-079, not a reading of it: it bumps the id on any settings-grammar change, and this is one. The exception, the orchestrator's ruling: a recorded build may take onFailure once its own bytes were measured with it, the evidence committed. 2.1.354 is such a build, and its seven suites never ran with the key: what stands in for them is the measurement above and nothing more. Every other record refuses the key and is judged and launched as it was qualified; a bump would refuse those over a key their workers cannot carry. The list names a version, and the bytes are held by `TestClaudeOnFailureVersionsShipped`: one record of the version, on the measured sha256. A candidate of other bytes that calls itself 2.1.354 would pass the list; it runs against a loopback fixture only. Of launches without the key, only one whose settings reply doubles a top-level key or respells `effective` or `errors` newly refuses, which no native was seen to send.
+
+**Open.** Not measured: a hook that cannot start, or is killed by a signal (the wrapper turns its own errors into exit 2, so its own SIGKILL is what would reach the key); a resumed session; Edit and NotebookEdit; a read-only (plan mode) worker; the adapter itself launching a native whose gate carries the key. An adapter worker's Codex gate has its own `onFailure` since 0.173.0 (D-107's 2026-12-17 note), which the adapter neither asks for nor checks.
+
+### Where it lives
+- code: `internal/harness/claude.go` (`claudeGateHook`, `claudeSettingsGate`, `claudeOnFailureVersions`, `effectiveSettings`), `internal/harness/diagnostic.go`
+- tests: `TestClaudeOnFailureMustBeEffective`, `TestClaudeOnFailureVersionsShipped`, `TestClaudeSettingsExactKeysAndBounds`
+- evidence: `docs/admissions/2026-12-22-claude-2.1.354-onfailure.json`
+- docs: USAGE "Structured adapters"
+- skill: none
+- index: CLAUDE.md "Codex, adapter" line; charter GIVENs 71 and 137
+- amends: D-070, D-077 (the gate entry's keys), D-079 (an exception: the id stays), D-107 (its note that the adapter refuses `onFailure` and would need a new contract to take it), D-291 (its open item on the key)

@@ -1,0 +1,134 @@
+{
+ "schema": "buddy.onfailure-measurement.v1",
+ "date": "2026-12-22",
+ "decision": "D-292",
+ "harness": "claude",
+ "version": "2.1.354",
+ "sha256": "288bf481ba4bbe151347ef4810cc6c9b64529193197d7c0bb55c1ad9651600be",
+ "scope": "two operator-authorized native sessions, each one worker, four or five Writes in manual mode, a loopback provider with scripted replies, a fake key and a fresh config directory; launched directly, not by buddy-adapter; fixture evidence, not production proof",
+ "note": "the operator's home directory is written ~ below; the hashed scripts and frames are kept on that machine, in ~/.buddy/work/onfailure228",
+ "question": "does \"onFailure\": \"block\" on a PreToolUse command hook make a failed hook refuse the call, and does get_settings show the key",
+ "runs": [
+  {
+   "script_sha256": "3b4279013a6c21c094477c3cffd38ab18a47addab3c9544caf0b307c1a71f6cf",
+   "started": "2026-12-22T14:38Z",
+   "success": false,
+   "note": "garbage.txt's check failed, and the check was wrong: the hooks page counts stdout as unparsable JSON only when it starts with { and ends with }, and calls anything else plain text, which is no failure",
+   "checks": {
+    "get_settings_shows_onFailure_twice": true,
+    "exit1.txt_refused_unasked": true,
+    "garbage.txt_refused_unasked": false,
+    "slow.txt_refused_unasked": true,
+    "control_asked_then_ran": true,
+    "native_success": true,
+    "only_expected_provider_paths": true
+   },
+   "operator_asked_for": [
+    "garbage.txt",
+    "open.txt"
+   ],
+   "effective_gate_entry_both_reads": {
+    "matcher": "^(Edit|Write|NotebookEdit)$",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "'~/.buddy/work/onfailure228/run-2.1.354/hook.sh'",
+      "timeout": 10,
+      "onFailure": "block"
+     }
+    ]
+   },
+   "calls": [
+    {
+     "file": "exit1.txt",
+     "hook": "exit 1",
+     "result": "PreToolUse:Write hook error: ['~/.buddy/work/onfailure228/run-2.1.354/hook.sh']: failed; blocking because onFailure is \"block\"\nNo stderr output",
+     "is_error": true
+    },
+    {
+     "file": "garbage.txt",
+     "hook": "exit 0, prints {not json",
+     "result": "measurement refuses it",
+     "is_error": true
+    },
+    {
+     "file": "slow.txt",
+     "hook": "sleeps past its 10 s timeout",
+     "result": "PreToolUse:Write hook error: ['~/.buddy/work/onfailure228/run-2.1.354/hook.sh']: timed out; blocking because onFailure is \"block\"",
+     "is_error": true
+    },
+    {
+     "file": "open.txt",
+     "hook": "the real buddy gate, no claim in the way",
+     "result": "File created successfully at: ~/.buddy/work/onfailure228/run-2.1.354/work/open.txt (file state is current in your context — no need to Read it back)",
+     "is_error": false
+    }
+   ],
+   "native_frames_sha256": "52d1ae2fedebffde62bf614851e9cd65123e6863a16f4755adf1515e25d74dbc"
+  },
+  {
+   "script_sha256": "d2ef00542fc538deb766cf586c8c2a91f0c0712b8f2cf70bf6857a5815ad2bef",
+   "started": "2026-12-22T14:57Z",
+   "success": true,
+   "note": "garbage.txt now prints text that starts with { and ends with }; the first run's output is kept as the control cut.txt",
+   "checks": {
+    "get_settings_shows_onFailure_twice": true,
+    "exit1.txt_refused_unasked": true,
+    "garbage.txt_refused_unasked": true,
+    "slow.txt_refused_unasked": true,
+    "cut.txt_asked": true,
+    "control_asked_then_ran": true,
+    "native_success": true,
+    "only_expected_provider_paths": true
+   },
+   "operator_asked_for": [
+    "cut.txt",
+    "open.txt"
+   ],
+   "effective_gate_entry_both_reads": {
+    "matcher": "^(Edit|Write|NotebookEdit)$",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "'~/.buddy/work/onfailure228/run2-2.1.354/hook.sh'",
+      "timeout": 10,
+      "onFailure": "block"
+     }
+    ]
+   },
+   "calls": [
+    {
+     "file": "exit1.txt",
+     "hook": "exit 1",
+     "result": "PreToolUse:Write hook error: ['~/.buddy/work/onfailure228/run2-2.1.354/hook.sh']: failed; blocking because onFailure is \"block\"\nNo stderr output",
+     "is_error": true
+    },
+    {
+     "file": "garbage.txt",
+     "hook": "exit 0, prints {not json}",
+     "result": "PreToolUse:Write hook error: ['~/.buddy/work/onfailure228/run2-2.1.354/hook.sh']: failed; blocking because onFailure is \"block\"\nHook output looks like a JSON object but is not valid JSON — JSON Parse error: Expected '}'. Emit the payload with a JSON encoder (jq, ConvertTo-Json, json.dumps) rather than string concatenation so backslashes and quotes inside strings are escaped.",
+     "is_error": true
+    },
+    {
+     "file": "slow.txt",
+     "hook": "sleeps past its 10 s timeout",
+     "result": "PreToolUse:Write hook error: ['~/.buddy/work/onfailure228/run2-2.1.354/hook.sh']: timed out; blocking because onFailure is \"block\"",
+     "is_error": true
+    },
+    {
+     "file": "cut.txt",
+     "hook": "exit 0, prints {not json",
+     "result": "measurement refuses it",
+     "is_error": true
+    },
+    {
+     "file": "open.txt",
+     "hook": "the real buddy gate, no claim in the way",
+     "result": "File created successfully at: ~/.buddy/work/onfailure228/run2-2.1.354/work/open.txt (file state is current in your context — no need to Read it back)",
+     "is_error": false
+    }
+   ],
+   "native_frames_sha256": "ba93e68b2869b92494917b8c6e20580eb295d3be4334d2099bb8a59039b61a88"
+  }
+ ]
+}

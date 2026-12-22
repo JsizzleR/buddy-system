@@ -120,6 +120,19 @@ func TestDiagnoseClaudeConfigurationDoesNotRunHooks(t *testing.T) {
 	if r = Diagnose("claude", &l, nil); r.Hooks.Configuration.State != "unsupported" {
 		t.Fatalf("incomplete coverage: %+v", r)
 	}
+	// onFailure in the file, by the declared version (#228): a launch on a build
+	// it was not measured on refuses it, so it is not "configured" there.
+	measuredOnFailure(t, "2.1.354")
+	blocking := strings.Replace(string(raw), `"type":"command"`, `"type":"command","onFailure":"block"`, 1)
+	if err := os.WriteFile(l.HookConfig, []byte(blocking), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for version, want := range map[string]string{"2.1.312": "unsupported", "2.1.354": "configured"} {
+		l.HarnessVersion = version
+		if r = Diagnose("claude", &l, nil); r.Hooks.Configuration.State != want {
+			t.Fatalf("onFailure under %s: %+v", version, r.Hooks.Configuration)
+		}
+	}
 }
 
 func TestDiagnoseClaudeExactVersionsRemainHistorical(t *testing.T) {

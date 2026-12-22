@@ -1,14 +1,22 @@
 package harness
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
 
 const settingsGate = "/tmp/buddy-adapter hook --receipt /tmp/receipt --buddy /tmp/buddy"
+
+// claudeSettingsCompatibility is claudeSettingsGate for a test of admission alone.
+func claudeSettingsCompatibility(data []byte, expectedCommand string) error {
+	_, err := claudeSettingsGate(data, expectedCommand)
+	return err
+}
 
 // settingsWith renders one PreToolUse group around the exact gate hook. The
 // group and hook members are raw JSON text so a test can write what Go's
@@ -104,6 +112,16 @@ func TestClaudeSettingsExactKeysAndBounds(t *testing.T) {
 		{"duplicate plugin", `{"enabledPlugins":{"a@m":false,"a@m":true},` + settingsWith("", "")[1:], false},
 		{"case-variant top-level key", `{"Hooks":{}}`, false},
 		{"case-variant type", settingsWith("", `"Type":"command","command":"`+settingsGate+`"`), false},
+		{"onFailure block", settingsWith("", gateHook+`,"onFailure":"block"`), true},
+		{"onFailure continue", settingsWith("", gateHook+`,"onFailure":"continue"`), false},
+		{"onFailure other case", settingsWith("", gateHook+`,"onFailure":"Block"`), false},
+		{"onFailure null", settingsWith("", gateHook+`,"onFailure":null`), false},
+		{"onFailure true", settingsWith("", gateHook+`,"onFailure":true`), false},
+		{"onFailure empty", settingsWith("", gateHook+`,"onFailure":""`), false},
+		{"case-variant onFailure", settingsWith("", gateHook+`,"onfailure":"block"`), false},
+		{"duplicate onFailure", settingsWith("", gateHook+`,"onFailure":"continue","onFailure":"block"`), false},
+		{"onFailure on every entry", settingsWith("", gateHook+`,"onFailure":"block"},{`+gateHook+`,"onFailure":"block"`), true},
+		{"onFailure on one entry of two", settingsWith("", gateHook+`,"onFailure":"block"},{`+gateHook), false},
 		{"unknown hook key", settingsWith("", gateHook+`,"statusMessage":"x"`), false},
 		{"unknown group key", settingsWith(`"matcher":".*","once":true`, ""), false},
 		{"missing type", settingsWith("", `"command":"`+settingsGate+`"`), false},
@@ -180,6 +198,157 @@ func TestClaudeEffectiveSettingsUseStrictAdmission(t *testing.T) {
 			wantRefusal(t, err, test.want)
 		})
 	}
+}
+
+// #228: a launch file whose gate carries onFailure starts only where the
+// native's own settings show it back, at both reads, on a measured build. The controls are the same launch with the key echoed, and with no
+// key at all.
+func TestClaudeOnFailureMustBeEffective(t *testing.T) {
+	const version = "2.1.354"
+	measuredOnFailure(t, version)
+	gateHook := `"type":"command","command":"` + settingsGate + `"`
+	blocking := settingsWith("", gateHook+`,"onFailure":"block"`)
+	for _, test := range []struct {
+		name, version, supplied string
+		// The raw get_settings response bodies, first read then second;
+		// FILE is the launch file.
+		first, second, want string
+	}{
+		{"echoed", version, blocking, `{"effective":FILE}`, `{"effective":FILE}`, ""},
+		{"absent", version, settingsWith("", ""), `{"effective":FILE}`, `{"effective":FILE}`, ""},
+		{"absent on an unmeasured build", "2.1.312", settingsWith("", ""), `{"effective":FILE}`, `{"effective":FILE}`, ""},
+		{"stricter than the file", version, settingsWith("", ""), `{"effective":` + blocking + `}`, `{"effective":` + blocking + `}`, ""},
+		{"put there on an unmeasured build", "2.1.312", settingsWith("", ""), `{"effective":` + blocking + `}`, `{"effective":` + blocking + `}`, "not measured on this build"},
+		{"on one effective entry of two", version, blocking, `{"effective":` + settingsWith("", gateHook+`,"onFailure":"block"},{`+gateHook) + `}`, `{"effective":FILE}`, "disagree on onFailure"},
+		{"dropped at the first read", version, blocking, `{"effective":` + settingsWith("", "") + `}`, `{"effective":FILE}`, "do not show the gate's onFailure"},
+		{"dropped at the second read", version, blocking, `{"effective":FILE}`, `{"effective":` + settingsWith("", "") + `}`, "do not show the gate's onFailure"},
+		{"unmeasured build", "2.1.312", blocking, `{"effective":FILE}`, `{"effective":FILE}`, "onFailure is not measured on 2.1.312"},
+		// Go's struct decoding took the last spelling, so each of these stood
+		// in for the effective object the native meant.
+		{"other spelling, first read", version, blocking, `{"effective":` + settingsWith("", "") + `,"Effective":FILE}`, `{"effective":FILE}`, "missing or malformed"},
+		{"other spelling, second read", version, blocking, `{"effective":FILE}`, `{"effective":` + settingsWith("", "") + `,"Effective":FILE}`, "missing or malformed"},
+		{"duplicate key", version, blocking, `{"effective":` + settingsWith("", "") + `,"effective":FILE}`, `{"effective":FILE}`, "missing or malformed"},
+		{"errors in another spelling", version, blocking, `{"effective":FILE,"errors":["x"],"Errors":[]}`, `{"effective":FILE}`, "missing or malformed"},
+	} {
+		for _, mode := range []string{"start", "resume"} {
+			t.Run(test.name+"/"+mode, func(t *testing.T) {
+				b, launch, ctx := claudeFixture(t)
+				exe := b.(*claudeBackend).executable
+				launch.HarnessVersion, launch.Hooks.Mods = test.version, "builtin-only-"+test.version
+				if err := os.WriteFile(launch.HookConfig, []byte(test.supplied), 0600); err != nil {
+					t.Fatal(err)
+				}
+				marker := filepath.Join(t.TempDir(), "executions")
+				needle := "  if m['request']['subtype']=='get_settings':\n   body={'effective':json.load(open(sys.argv[sys.argv.index('--settings')+1]))}\n"
+				if !strings.Contains(claudeFake, needle) {
+					t.Fatal("the fake's get_settings answer was respelled")
+				}
+				raw := "  if m['request']['subtype']=='get_settings':\n   reads=globals().get('reads',0)+1; body=[" + pyQuote(test.first) + "," + pyQuote(test.second) + "][reads-1].replace('FILE',open(sys.argv[sys.argv.index('--settings')+1]).read())\n" +
+					"   sys.stdout.write('{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":'+json.dumps(m['request_id'])+',\"response\":'+body+'}}\\n'); sys.stdout.flush(); continue\n"
+				fake := strings.Replace(claudeFake, needle, raw, 1)
+				fake = strings.ReplaceAll(fake, claudeContractVersion, test.version)
+				fake = strings.Replace(fake, "import json,sys\n", "import json,sys\nopen("+strconvQuote(marker)+",'a').write('run\\n')\n", 1)
+				if mode == "resume" {
+					fake = strings.ReplaceAll(fake, "--session-id", "--resume")
+				}
+				if err := os.WriteFile(exe, []byte(fake), 0700); err != nil {
+					t.Fatal(err)
+				}
+				r := testRecord(t, "claude", test.version, exe, TierStart, TierResume)
+				r.Claude = &ClaudeAdmission{ModProfile: launch.Hooks.Mods, Builtins: claudeKnownBuiltins}
+				withAdmissions(t, r)
+				var err error
+				if mode == "resume" {
+					_, err = b.Resume(ctx, launch, launch.NativeSessionID, testAuthorization(t))
+				} else {
+					_, err = b.Start(ctx, launch, testAuthorization(t))
+				}
+				if test.want == "" {
+					if err != nil || executions(t, marker) == 0 {
+						t.Fatalf("positive control refused, or its runs not counted: %v", err)
+					}
+					return
+				}
+				wantRefusal(t, err, test.want)
+				if n := executions(t, marker); test.name == "unmeasured build" && n != 0 {
+					t.Fatalf("%d native executions before the refusal", n)
+				}
+			})
+		}
+	}
+}
+
+// The shipped list, held to its evidence (D-292): the version is named by one
+// committed measurement whose last run passed every check, and that was made on
+// the bytes the version's only admission record pins. A second record of the
+// version, or a version listed because it is recorded, fails here.
+func TestClaudeOnFailureVersionsShipped(t *testing.T) {
+	if !slices.Equal(claudeOnFailureVersions, []string{"2.1.354"}) {
+		t.Fatalf("the list holds %q", claudeOnFailureVersions)
+	}
+	for _, version := range claudeOnFailureVersions {
+		onFailureEvidence(t, version)
+	}
+}
+
+// onFailureEvidence holds one listed version to its own measurement file.
+func onFailureEvidence(t *testing.T, version string) {
+	t.Helper()
+	files, err := filepath.Glob("../../docs/admissions/*-claude-" + version + "-onfailure.json")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("%s is listed with %d measurements: %v", version, len(files), err)
+	}
+	var evidence struct {
+		Harness, Version, SHA256 string
+		Runs                     []struct {
+			Success bool
+			Checks  map[string]bool
+			Gate    struct {
+				Hooks []struct{ OnFailure string }
+			} `json:"effective_gate_entry_both_reads"`
+		}
+	}
+	if err := json.Unmarshal([]byte(mustRead(t, files[0])), &evidence); err != nil {
+		t.Fatal(err)
+	}
+	if evidence.Harness != "claude" || evidence.Version != version || len(evidence.Runs) == 0 {
+		t.Fatalf("evidence is for %s %s, %d runs", evidence.Harness, evidence.Version, len(evidence.Runs))
+	}
+	last := evidence.Runs[len(evidence.Runs)-1]
+	for _, check := range []string{"get_settings_shows_onFailure_twice", "exit1.txt_refused_unasked", "garbage.txt_refused_unasked", "slow.txt_refused_unasked", "cut.txt_asked", "control_asked_then_ran", "native_success", "only_expected_provider_paths"} {
+		if _, ran := last.Checks[check]; !ran {
+			t.Errorf("the last run has no check %s", check)
+		}
+	}
+	for check, passed := range last.Checks {
+		if !last.Success || !passed {
+			t.Errorf("the last run did not pass %s", check)
+		}
+	}
+	if len(last.Gate.Hooks) != 1 || last.Gate.Hooks[0].OnFailure != "block" {
+		t.Errorf("the settings read back were %+v", last.Gate)
+	}
+	records, err := embeddedAdmissions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := []string{}
+	for _, r := range records {
+		if r.Harness == "claude" && r.Version == evidence.Version {
+			pinned = append(pinned, r.Executable.SHA256)
+		}
+	}
+	if !slices.Equal(pinned, []string{evidence.SHA256}) {
+		t.Fatalf("measured on %s; the records of %s pin %q", evidence.SHA256, evidence.Version, pinned)
+	}
+}
+
+// measuredOnFailure makes versions the measured builds for one test.
+func measuredOnFailure(t *testing.T, versions ...string) {
+	t.Helper()
+	previous := claudeOnFailureVersions
+	claudeOnFailureVersions = versions
+	t.Cleanup(func() { claudeOnFailureVersions = previous })
 }
 
 func pyQuote(s string) string {

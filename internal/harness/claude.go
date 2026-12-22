@@ -196,8 +196,12 @@ func (c *claudeBackend) launch(ctx context.Context, launch Launch, resumeID stri
 	if fi, err := os.Stat(launch.HookConfig); err != nil || !fi.Mode().IsRegular() {
 		return "", errors.New("Claude hook settings must be a readable regular file")
 	}
-	if err := claudeHookCompatibility(launch.HookConfig, launch.GateCommand); err != nil {
+	gateBlocks, err := claudeHookCompatibility(launch.HookConfig, launch.GateCommand)
+	if err != nil {
 		return "", err
+	}
+	if gateBlocks && !slices.Contains(claudeOnFailureVersions, launch.HarnessVersion) {
+		return "", fmt.Errorf("Claude gate onFailure is not measured on %s: take it out of the hook settings", fence.Line(launch.HarnessVersion, 64))
 	}
 	for _, name := range []string{"CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_SIMPLE"} {
 		value := strings.ToLower(os.Getenv(name))
@@ -286,7 +290,7 @@ func (c *claudeBackend) launch(ctx context.Context, launch Launch, resumeID stri
 	c.mu.Unlock()
 	err = c.control(ctx, map[string]any{"subtype": "initialize"})
 	if err == nil {
-		err = c.effectiveSettings(ctx, launch.GateCommand)
+		err = c.effectiveSettings(ctx, launch, gateBlocks)
 	}
 	if err == nil {
 		// This native control reloads the launched child's plugins; it is not
@@ -303,7 +307,7 @@ func (c *claudeBackend) launch(ctx context.Context, launch Launch, resumeID stri
 	if err == nil {
 		// Reload can change session components. Re-observe settings afterward
 		// so an earlier valid snapshot cannot qualify a changed gate.
-		err = c.effectiveSettings(ctx, launch.GateCommand)
+		err = c.effectiveSettings(ctx, launch, gateBlocks)
 	}
 	c.mu.Lock()
 	if err != nil {
@@ -339,24 +343,52 @@ func (c *claudeBackend) launch(ctx context.Context, launch Launch, resumeID stri
 //     documented: a 0 in any one place keeps it off.
 var claudeWorkerEnv = []string{"DISABLE_AUTOUPDATER=1", "DISABLE_TELEMETRY=1", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0"}
 
-func (c *claudeBackend) effectiveSettings(ctx context.Context, command string) error {
+// effectiveSettings holds the native's own view of its settings to the launch
+// file's contract. blocks: the file's gate carries onFailure, so every gate
+// hook the native reports must too. A build that drops the key would run a
+// worker whose operator believes a failed gate refuses.
+func (c *claudeBackend) effectiveSettings(ctx context.Context, launch Launch, blocks bool) error {
 	// --setting-sources excludes user/project settings, not managed policy.
 	data, err := c.controlData(ctx, map[string]any{"subtype": "get_settings"})
 	if err != nil {
 		return err
 	}
-	var observed struct {
-		Effective json.RawMessage `json:"effective"`
-		Errors    json.RawMessage `json:"errors"`
+	// By exact key, as claudeModCompatibility reads its reply: decoding into a
+	// struct let a second "effective" or an "Effective" stand in for the one
+	// the native means (#228's design pass). No native was seen to send either.
+	observed, err := strictJSONObject(data)
+	if err == nil {
+		err = otherSpelling(observed, "effective", "errors")
 	}
-	if json.Unmarshal(data, &observed) != nil || len(observed.Effective) == 0 {
+	if err != nil || len(observed["effective"]) == 0 {
 		return errors.New("Claude effective settings response is missing or malformed")
 	}
-	if len(observed.Errors) != 0 && string(observed.Errors) != "[]" {
+	if raw := observed["errors"]; len(raw) != 0 && string(raw) != "[]" {
 		return errors.New("Claude effective settings contain skipped or unknown configuration errors")
 	}
-	return claudeSettingsCompatibility(observed.Effective, command)
+	effective, err := claudeSettingsGate(observed["effective"], launch.GateCommand)
+	if err == nil && blocks && !effective {
+		err = errors.New("Claude effective settings do not show the gate's onFailure: this build may not honour it")
+	}
+	// Managed policy can put the key there without the file asking.
+	if err == nil && effective && !slices.Contains(claudeOnFailureVersions, launch.HarnessVersion) {
+		err = errors.New("Claude effective settings show an onFailure that is not measured on this build")
+	}
+	return err
 }
+
+// claudeOnFailureVersions are the builds a gate entry may carry onFailure on:
+// those where a native session showed get_settings report it and a failed gate
+// refuse the call (D-292). The documentation gives the key to every build from
+// 2.1.295, and is not enough: a build that drops or ignores it runs a worker
+// whose operator believes a failed gate refuses.
+//
+// 2.1.354 (2026-12-22, docs/admissions/2026-12-22-claude-2.1.354-onfailure.json):
+// a hook that exits 1, prints unparsable JSON or times out refused a Write, the
+// operator not asked, and the key came back at both reads. Measured on the bytes
+// its record pins, whose seven suites never ran with the key: a version joins
+// only by a run like that one, never by its record.
+var claudeOnFailureVersions = []string{"2.1.354"}
 
 // otherSpelling refuses a key encoding/json would read as one of known but that
 // is not it. ToUpper first: the decoder also folds the long s and the Kelvin
@@ -1081,20 +1113,20 @@ func (c *claudeBackend) refuseApproval(id json.RawMessage, key, toolUseID string
 // to the native get_settings response before and after the plugin reload. The
 // exact native builtin profile is checked separately; a permissive installed
 // Mod can override a user's PreToolUse refusal, and bare/safe modes skip it.
-func claudeHookCompatibility(path, expectedCommand string) error {
+func claudeHookCompatibility(path, expectedCommand string) (blocks bool, err error) {
 	if expectedCommand == "" {
-		return errors.New("Claude launch requires the exact captured gate command")
+		return false, errors.New("Claude launch requires the exact captured gate command")
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("read Claude hook settings: %w", err)
+		return false, fmt.Errorf("read Claude hook settings: %w", err)
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, (128<<10)+1))
 	if err != nil {
-		return fmt.Errorf("read Claude hook settings: %w", err)
+		return false, fmt.Errorf("read Claude hook settings: %w", err)
 	}
-	return claudeSettingsCompatibility(data, expectedCommand)
+	return claudeSettingsGate(data, expectedCommand)
 }
 
 // claudeGatedTools are the native write tools the gate must cover. Bash is
@@ -1103,7 +1135,7 @@ var claudeGatedTools = []string{"Edit", "Write", "NotebookEdit"}
 
 // Native Claude cancels a command hook at its configured timeout, and a
 // cancelled hook is neither a deny decision nor exit 2, so the tool call goes
-// ahead. The wrapper must therefore always answer before that timeout: its own
+// ahead (with onFailure it refuses, measured on 2.1.354; the bounds hold either way). The wrapper must therefore always answer before that timeout: its own
 // worst case is HookGateBudget (identity check + gate) plus HookEndpointBudget
 // plus two process starts, about 3.5 s. Ten seconds is the floor, and is what
 // every native qualification fixture configures. The ceiling keeps the value
@@ -1115,21 +1147,35 @@ const (
 	claudeHookTimeoutMaxSeconds = 600
 )
 
-// claudeSettingsCompatibility's refusals name the settings' own keys, hook
+// claudeSettingsGate's refusals name the settings' own keys, hook
 // events and matchers, from the native get_settings reply (effectiveSettings)
 // or the worker's settings files, up to 128 KiB: one, `%s` unquoted, could
 // carry a newline or a bidi override into the receipt's error, and any could
 // carry 128 KiB (D-198, Codex's lite pass). Fenced and bounded at this one
-// boundary, so every refusal below and both callers are covered; an ordinary
+// boundary, so every refusal below and every caller is covered; an ordinary
 // refusal is byte-for-byte what it was.
-func claudeSettingsCompatibility(data []byte, expectedCommand string) error {
-	if err := claudeSettingsCheck(data, expectedCommand); err != nil {
-		return errors.New(fence.Line(err.Error(), nativeErrorCap))
+//
+// blocks: the gate's hooks carry onFailure (#228).
+func claudeSettingsGate(data []byte, expectedCommand string) (blocks bool, err error) {
+	with, without := 0, 0
+	if err := claudeSettingsCheck(data, expectedCommand, func(blocks bool) {
+		if blocks {
+			with++
+		} else {
+			without++
+		}
+	}); err != nil {
+		return false, errors.New(fence.Line(err.Error(), nativeErrorCap))
 	}
-	return nil
+	// One answer per launch: with two, the entry without it still fails open
+	// for the tools it covers.
+	if with > 0 && without > 0 {
+		return false, errors.New("Claude gate hooks disagree on onFailure: every gate entry must carry it or none, in the settings file and in the effective settings")
+	}
+	return with > 0, nil
 }
 
-func claudeSettingsCheck(data []byte, expectedCommand string) error {
+func claudeSettingsCheck(data []byte, expectedCommand string, gate func(blocks bool)) error {
 	if len(data) > 128<<10 {
 		return errors.New("Claude hook settings exceed the bounded adapter contract")
 	}
@@ -1214,9 +1260,11 @@ func claudeSettingsCheck(data []byte, expectedCommand string) error {
 				return err
 			}
 			for _, rawHook := range hooks {
-				if err := claudeGateHook(rawHook, expectedCommand); err != nil {
+				blocks, err := claudeGateHook(rawHook, expectedCommand)
+				if err != nil {
 					return err
 				}
+				gate(blocks)
 				for _, tool := range claudeGatedTools {
 					covered[tool] = true
 				}
@@ -1231,10 +1279,10 @@ func claudeSettingsCheck(data []byte, expectedCommand string) error {
 	return nil
 }
 
-func claudeGateHook(raw json.RawMessage, expectedCommand string) error {
+func claudeGateHook(raw json.RawMessage, expectedCommand string) (blocks bool, err error) {
 	hook, err := strictJSONObject(raw)
 	if err != nil {
-		return fmt.Errorf("Claude gate hook: %w", err)
+		return false, fmt.Errorf("Claude gate hook: %w", err)
 	}
 	command, typed := "", false
 	for key, value := range hook {
@@ -1242,40 +1290,55 @@ func claudeGateHook(raw json.RawMessage, expectedCommand string) error {
 		case "type":
 			kind, ok := jsonString(value)
 			if !ok || kind != "command" {
-				return errors.New("Claude gate requires a synchronous command hook")
+				return false, errors.New("Claude gate requires a synchronous command hook")
 			}
 			typed = true
 		case "command":
 			var ok bool
 			if command, ok = jsonString(value); !ok {
-				return errors.New("Claude gate command must be a string")
+				return false, errors.New("Claude gate command must be a string")
 			}
 		case "async":
 			// Absent or literally false. null, 0 or "false" are not a
 			// qualified spelling of synchronous.
 			if async, ok := jsonBool(value); !ok || async {
-				return errors.New("Claude gate requires a synchronous command hook")
+				return false, errors.New("Claude gate requires a synchronous command hook")
 			}
 		case "timeout":
 			seconds, ok := jsonNumber(value)
 			if !ok || seconds < claudeHookTimeoutMinSeconds || seconds > claudeHookTimeoutMaxSeconds {
-				return fmt.Errorf("Claude gate timeout must be a number of seconds from %d to %d: a native timeout cancels the hook, and a cancelled hook does not deny", claudeHookTimeoutMinSeconds, claudeHookTimeoutMaxSeconds)
+				return false, fmt.Errorf("Claude gate timeout must be a number of seconds from %d to %d: a native timeout cancels the hook, which may let the call through", claudeHookTimeoutMinSeconds, claudeHookTimeoutMaxSeconds)
 			}
+		case "onFailure":
+			// Documented (#228): since 2.1.295 "block" makes a hook
+			// that cannot start, exits other than 0 or 2, times out or prints
+			// invalid JSON refuse the call, as exit 2 does. Unset, the call goes
+			// on to the permission checks, inside Code Mode too since 2.1.329
+			// (a timeout there still refuses). Allowed, never required: every
+			// settings file written before it, the qualification suites'
+			// among them, would refuse, and only one build is measured,
+			// while a gate that exits 1 already waits for the operator
+			// (measured in manual mode on 2.1.354, #225's Mods suite; the
+			// other failures documented) and Code Mode is off (claudeWorkerEnv).
+			if mode, ok := jsonString(value); !ok || mode != "block" {
+				return false, errors.New(`Claude gate onFailure must be "block" or absent`)
+			}
+			blocks = true
 		default:
-			return fmt.Errorf("unsupported Claude gate hook key %q", key)
+			return false, fmt.Errorf("unsupported Claude gate hook key %q", key)
 		}
 	}
 	if !typed {
-		return errors.New("Claude gate requires a synchronous command hook")
+		return false, errors.New("Claude gate requires a synchronous command hook")
 	}
 	if command != expectedCommand {
-		return errors.New("Claude PreToolUse command differs from the captured gate command")
+		return false, errors.New("Claude PreToolUse command differs from the captured gate command")
 	}
 	words, err := claudeHookWords(command)
 	if err != nil || len(words) != 6 || !filepath.IsAbs(words[0]) || filepath.Base(words[0]) != "buddy-adapter" || words[1] != "hook" || words[2] != "--receipt" || !filepath.IsAbs(words[3]) || words[4] != "--buddy" || !filepath.IsAbs(words[5]) {
-		return errors.New("Claude gate must be the exact absolute buddy-adapter hook --receipt <path> --buddy <path> command")
+		return false, errors.New("Claude gate must be the exact absolute buddy-adapter hook --receipt <path> --buddy <path> command")
 	}
-	return nil
+	return blocks, nil
 }
 
 // claudeMatcherCoversGate admits only matchers whose meaning is the same to Go

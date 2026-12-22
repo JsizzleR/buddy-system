@@ -122,7 +122,7 @@ charter does (D-128). The chosen set and why the rest stay in full: D-128.
 
 137. **A native server's error text is fenced where the error is made (D-198).** A Codex RPC
     error reply (`codexRPCError.Error()`), a Claude `control_response` error and a Claude
-    settings refusal (`claudeSettingsCompatibility`, naming the settings' own keys
+    settings refusal (`claudeSettingsGate`, naming the settings' own keys
     and hook events) go through `fence.Line` at 512 bytes, a Claude result's subtype and
     terminal reason at 64 each, before the error becomes a receipt's `error` or
     `native_event.error` on the journal and the stream. `codexRPCError.raw` stays exact.

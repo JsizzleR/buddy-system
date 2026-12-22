@@ -73,7 +73,9 @@ const AdmissionSchema = "buddy.admission.v1"
 // The adapter contracts this code implements. Bump one whenever its argv,
 // native wire subset, settings grammar or gate contract changes: every
 // record qualified under the old id then refuses (contract_mismatch) until a
-// requalification writes a new one. The buddy and adapter hashes a suite ran
+// requalification writes a new one. One named exception: onFailure on the gate
+// entry joined the grammar without a bump, because only a build whose own bytes
+// were measured with it may carry it (D-292). The buddy and adapter hashes a suite ran
 // under are recorded as evidence, not checked: the adapter cannot hash the
 // binary its own records are embedded in.
 const (

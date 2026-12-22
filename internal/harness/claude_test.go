@@ -614,7 +614,7 @@ func TestClaudeHookConfigRefusals(t *testing.T) {
 	hook := func(settings map[string]any) map[string]any {
 		return settings["hooks"].(map[string]any)["PreToolUse"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
 	}
-	if err := claudeHookCompatibility(config(t, nil), command); err != nil {
+	if _, err := claudeHookCompatibility(config(t, nil), command); err != nil {
 		t.Fatalf("positive gate config rejected: %v", err)
 	}
 	for _, test := range []struct {
@@ -638,7 +638,7 @@ func TestClaudeHookConfigRefusals(t *testing.T) {
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if err := claudeHookCompatibility(config(t, test.change), command); err == nil {
+			if _, err := claudeHookCompatibility(config(t, test.change), command); err == nil {
 				t.Fatal("unsafe/incompatible config accepted")
 			}
 		})

@@ -645,15 +645,15 @@ ledger row entered through the CLI (D-006).
     delivery stages (D-070).** `buddy.adapter.v1` exposes bounded ledger
     projections and incarnation-bound peer inbox operations. Schema 15 adds
     message identity and receiving endpoint metadata. Legacy drains
-    cannot consume adapter mail. `buddy-adapter` is a separate control binary
-    for one worker it launches (startup is argv; coordinator requests are inspect,
+    cannot consume adapter mail. `buddy-adapter` separately controls
+    one worker it launches (startup is argv; coordinator requests are inspect,
     reconcile, send and interrupt); native IDs,
     raw JSON approval IDs and result references stay exact. Its journal records intent before wake input,
-    refuses concurrent ownership and never repairs a missing receipt by looking
-    up the current token. Native turn result, body delivery, acknowledgment,
-    completion, validation and landing remain distinct. Only a separate
-    operator input descriptor may answer pending approvals. Codex checks effective gate hash/trust; Claude checks bounded
-    gate settings and the pinned built-in Mod profile (D-071). No install, trust
+    refuses concurrent ownership and never repairs a missing receipt from the
+    current token. Native result, delivery, acknowledgment,
+    completion, validation and landing stay distinct. Only a separate
+    operator descriptor may answer pending approvals. Codex checks effective gate hash/trust; Claude checks bounded
+    gate settings (`onFailure` block optional: D-292) and the pinned built-in Mod profile (D-071). No install, trust
     mutation, existing-session attach or task table. Its hook admits a cwd physically in the worktree, past no nested repository (D-227). Qualification: the plan receipt.
 
 72. **Claude admission uses a pinned native built-in Mod profile (D-071, D-291).** Admitted pairs: the D-079 records; legacy `no_mods` refuses. Do not propose: semver ranges, an automatic upgrade. (full text: `CODEX_CHARTER=adapter`)
@@ -960,7 +960,7 @@ ledger row entered through the CLI (D-006).
     decision", and the call went ahead (measured). No binary: off, silent. Exit 0: stdout passes untouched. Any other
     status: exit 2, which blocks whatever stdout holds, with the fixed line; the crash's
     own text is discarded (invariant 9). A timeout or a shell that cannot start blocks by
-    `onFailure` (Claude Code 2.1.295+; documented, not measured). The reach is the
+    `onFailure` (Claude Code 2.1.295+; timeout measured: D-292). The reach is the
     operator's choice: a dead installed buddy refuses every gated call everywhere, ledger
     or none, so GIVEN 2 holds "while `buddy` runs". `install.sh` reports README's, LEGACY
     or custom, edits settings only under GIVEN 53's `--wire-hooks` (adding README's entry

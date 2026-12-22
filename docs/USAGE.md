@@ -3133,7 +3133,9 @@ synchronous `PreToolUse` matcher naming `Edit`, `Write` and `NotebookEdit`. The
 matcher must be `""`, `*`, `.*`, an exact `|`/`,` list naming all three, or
 the anchored literal alternation `^(Edit|Write|NotebookEdit)$`; any other
 pattern refuses (D-077). Keys are exact, case-sensitive and unique. `async` must be absent or `false`, and `timeout` must be
-10-600 seconds. The settings contract accepts only `hooks`, false `disableAllHooks` and
+10-600 seconds. `onFailure` may be `"block"`, on every gate entry or none, only on a build
+where a failed gate was measured to refuse with it (`claudeOnFailureVersions`,
+2.1.354 alone: D-292) and whose settings reply shows it; else the launch refuses. The settings contract accepts only `hooks`, false `disableAllHooks` and
 `allowManagedHooksOnly`, and an `enabledPlugins` map whose values are false.
 Anything else refuses, native lifecycle handlers included: the controller owns
 lifecycle translation. Claude is launched with empty user/project setting sources and explicit empty MCP config.
