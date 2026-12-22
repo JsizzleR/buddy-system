@@ -6,6 +6,7 @@
 # path, hook text, tool result or session id is ever printed.
 #
 #   sh scripts/overhead-report.sh [--weeks N] [--repo] [--jobs N]
+#   sh scripts/overhead-report.sh --calls
 #   sh scripts/overhead-report.sh --self-test
 #
 # It reads every project under ~/.claude/projects (buddy's cost is the
@@ -106,9 +107,22 @@
 #   - edge weeks are partial; transcripts older than Claude Code keeps
 #     (about 30 days) are gone.
 #
+# --calls (#216, D-280) prints instead what each coordinator call the ledger
+# recorded was followed by, keyed by `buddy calls`'s ids: P1 a lane's
+# hand-on (its successor's first cache write and start-up tokens, beside a
+# floor on what extending would have carried), P2 an extend grant (the turns
+# run past the old size, beside this ledger's median start-up), P3 a closed
+# run (riders' wait, tier runs, running to close, beside the median), P4 a
+# lane item's wall time. overhead-report.py's calls block holds the
+# definitions. The ledger is read as fleet-report.sh reads one, from a
+# private immutable copy; what is not observed prints `unknown`. A ledger
+# it will not read exits 1 with one fixed phrase.
+#
 # KNOBS
 #   CLAUDE_PROJECTS_DIR  where transcripts live (default ~/.claude/projects;
 #                        the done-check points it at a fixture)
+#   BUDDY_LEDGER         --calls' ledger (default: <git common dir>/buddy.db
+#                        of the cwd's checkout), at schema 22
 #
 # A usage error exits 2 with `refused: <reason>` last on stderr and nothing on
 # stdout; an internal error prints only its exception's type.

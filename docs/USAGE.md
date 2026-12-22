@@ -2396,6 +2396,16 @@ grant and row cannot be ordered and are UNKNOWN. The maximum is the READER's.
 Taking `orc-<project>` prints two count lines from it; the fleet skill has a
 successor read `buddy calls --last 20`. A fleet's own ledger keeps no record.
 
+**Priced**: `sh scripts/overhead-report.sh --calls` (D-280) joins the same rows
+to the transcripts of the sessions they name, by `buddy calls`'s ids, in tokens
+and seconds: a lane's hand-on (its successor's first cache write, its start-up
+turns and tokens before its first edit or commit, and a floor on what extending
+would have carried), an extend (turns past the old size and their tokens), a
+closed run (riders' wait, tier runs, RUNNING to close) and each lane item's wall
+time, each beside its alternative where this ledger observed one. Not observed
+prints `unknown`. Numbers, ids and dates only; it reads a private copy of the
+ledger (`BUDDY_LEDGER` names another) and grants nothing.
+
 ## Outside git — a fleet ledger
 
 Outside a git repository buddy is off: every hook verb exits 0 and prints

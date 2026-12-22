@@ -53,11 +53,14 @@ import json
 import os
 import re
 import shlex
+import sqlite3
 import sys
 import tempfile
 import time
+import urllib.parse
 
 USAGE = ("usage: overhead-report.sh [--weeks N] [--repo] [--jobs N]\n"
+         "       overhead-report.sh --calls\n"
          "       overhead-report.sh --self-test")
 
 # ======================================================================
@@ -545,6 +548,27 @@ def tokens(seg):
         return seg.split()
 
 
+def tier_call(cmd):
+    """#216: whether a command runs the repo's tier script (any tier;
+    check-*.sh is not it) as a COMMAND: the script itself, or sh/bash's
+    script, after the usual prefixes and a `{` or `(`. A quoted mention (a
+    `ps | awk '$2=="scripts/check.sh"'` probe, a printf) runs nothing."""
+    for seg in split_segments(cmd):
+        tok = tokens(seg)
+        while tok and tok[0] in ("{", "(", "!"):
+            tok = tok[1:]
+        tok = strip_prefix(tok)
+        while tok and tok[0] in ("{", "("):
+            tok = tok[1:]
+        if tok and tok[0] in ("sh", "bash", "zsh", "dash"):
+            tok = tok[1:]
+            while tok and tok[0].startswith("-"):
+                tok = tok[1:]
+        if tok and (tok[0] == "scripts/check.sh" or tok[0].endswith("/scripts/check.sh")):
+            return True
+    return False
+
+
 def strip_prefix(tok):
     """Drop leading shell control words, env assignments, an `env [opts]`
     prefix and a runner (`timeout 900`, `exec`, `nohup`, `nice -n 5`)."""
@@ -997,6 +1021,7 @@ def parse_file(job):
                         cmd = inp.get("command") if isinstance(inp.get("command"), str) else ""
                         info.update(classify_bash(cmd))
                         info["cbytes"] = blen(cmd)
+                        info["tier"] = tier_call(cmd)  # #216: a tier run, table P3
                     elif name == "Skill":
                         sk = inp.get("skill") or inp.get("command") or ""
                         sk = sk.lstrip("/").split(":")[-1].strip() if isinstance(sk, str) else ""
@@ -1046,6 +1071,8 @@ def parse_file(job):
                             elif iserr and first_kind(s[:1500], DENY_KINDS[:6]):
                                 R["deny_unmatched"] += 1
                             tid = b.get("tool_use_id")
+                            if iserr and pref and isinstance(tid, str) and tid in tools:
+                                tools[tid]["hookdenied"] = True  # #216: any hook's denial, P3
                             if isinstance(tid, str):
                                 ti = tools.get(tid) or {}
                                 ib = ("inbox" in (ti.get("verbs") or ())) or "BUDDY MESSAGES" in s
@@ -2075,6 +2102,432 @@ def render_wakes(X, s, weeks, table):
            "mail_turns_per_lane"], rows)
 
 
+# ---------------------------------------------------------------- calls (#216)
+# `--calls`: what each coordinator call the ledger recorded (D-275's
+# coord_calls rows and D-270's extend grants) was FOLLOWED BY, in tokens and
+# wall time, read from the transcripts of the sessions the call names.
+#
+# WHY HERE AND NOT IN buddy (#216, D-280). `buddy calls` scores a call PAID or
+# COST from counts the ledger holds; the price of a call (a successor's cold
+# start, the turns an extension ran past the old size, the tier a held run
+# saved) is in transcripts, and buddy reads no transcript but the one place it
+# already does (transcript.go, one turn's usage). This report already joins
+# transcripts under a privacy rule, so the price is joined here and keyed by
+# the ids `buddy calls` prints (#<row>, g<grant>), the one way a reader puts
+# a verdict beside its price.
+#
+# DEFINITIONS (added by #216; none moves a number above):
+#   main request       a request of the session's main transcript file (no
+#                      sidechain), its prompt #149's (input + cache read +
+#                      cache write), ordered by line.
+#   first work         the session's first main request holding an Edit,
+#                      Write, NotebookEdit or MultiEdit call or a `git
+#                      commit` (the tail definition's acts).
+#   successor          a lane's hand-on (a hand-on row recorded by a session
+#                      not holding orc-<project>) followed by claim id through
+#                      every coordinator's hand-on of the same claim recorded
+#                      after it by the session it reached, to the first
+#                      session not holding orc-<project>. Unreached: unknown.
+#   start-up           the successor's main requests before its first work,
+#                      and their prompt tokens: what it spent before working.
+#                      No bound on re-reading either way: work (a test, a
+#                      review) can come first, and the first work request
+#                      can still be reading.
+#   extend floor       N x (the lane's prompt at its hand-on) minus the
+#                      tokens of the successor's N requests from its first
+#                      work on: a LOWER bound on what the lane, extended,
+#                      would have carried above the successor for that work,
+#                      since its prompt only grows without compaction (each
+#                      turn at least its hand-on prompt). Signed.
+#   old size           a grant's previous grant to the same incarnation, else
+#                      the size the incarnation's own rows recorded before
+#                      the grant, else unknown. Never a default.
+#   past old           main requests of the granted session dated at or
+#                      after the grant whose prompt is over the old size; a
+#                      later grant's turns are its earlier grant's too.
+#   tier run           a Bash call running scripts/check.sh (any tier) as a
+#                      command (tier_call), that no hook denied, in the
+#                      transcript of a session that recorded any of the run's
+#                      rows, between the run's first row and its close (a
+#                      tier is started before RUNNING is declared over it).
+#   rider wait         a ready parked in the run (not unparked before its
+#                      close): the close's time minus the ready's.
+#   item wall          an item claim: from the first transcript line of the
+#                      first lane session that recorded a row on it or took
+#                      it as a successor, to its last outcome row (else its
+#                      last ready).
+#
+# NOT OBSERVED IS "unknown", never 0 and never arithmetic: a session with no
+# readable transcript here (older than Claude Code keeps, another machine, a
+# Codex session), an unknown old size, a lane prompt the row did not record
+# (-1), a number column holding text (SQLite's INTEGER is not STRICT).
+# Ledger values print as numbers, ids and dates only: no slug, label, note,
+# session id or model leaves this report (the privacy rule above holds for
+# the ledger too).
+#
+# HOW THE LEDGER IS READ: as fleet-report.sh reads one (its header has the
+# why). buddy.db and its -wal or -journal are read into a mode-700 temporary
+# directory and read again, until source and copy agree (three tries); the
+# copy alone is opened read-write once to fold its WAL, then `mode=ro&
+# immutable=1`. Never a buddy verb (one moves last_seen, and a newer binary
+# migrates), never sqlite3 on the source (it creates -shm beside it). A hard
+# link is refused: its WAL is named for the other name, so it reads short.
+CALLS_SCHEMAS = frozenset([22])
+CALL_STATES = frozenset(["pass", "fail", "aborted", "closed"])  # an outcome's or a close's, printed
+UNK = "unknown"
+SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,127}")
+
+
+class LedgerError(Exception):
+    """A ledger this report will not read; its message is a fixed phrase."""
+
+
+def ledger_path(cwd):
+    """BUDDY_LEDGER, else <git common dir>/buddy.db of the nearest checkout
+    at or above cwd, read from `.git` (no git subprocess), or None."""
+    env = os.environ.get("BUDDY_LEDGER")
+    if env:
+        return env
+    d = os.path.abspath(cwd)
+    while True:
+        g = os.path.join(d, ".git")
+        if os.path.isdir(g):
+            return os.path.join(g, "buddy.db")
+        if os.path.isfile(g):
+            try:
+                with open(g, "r", encoding="utf-8") as fh:
+                    line = fh.readline().strip()
+            except OSError:
+                return None
+            if not line.startswith("gitdir:"):
+                return None
+            gd = line[len("gitdir:"):].strip()
+            if not os.path.isabs(gd):
+                gd = os.path.normpath(os.path.join(d, gd))
+            k = gd.rfind("/worktrees/")
+            return os.path.join(gd[:k] if k > 0 else gd, "buddy.db")
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
+def _read_bytes(p):
+    """p's bytes; None when it is gone (a WAL removed by its last close
+    between the listing and the read: the copy is retried, not refused)."""
+    if os.path.islink(p) or (os.path.exists(p) and not os.path.isfile(p)):
+        raise LedgerError("not a regular file")
+    try:
+        with open(p, "rb") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return None
+
+
+def ledger_snapshot(path, d):
+    """Copy path (and its -wal, -journal) into d, folded and immutable; the
+    sqlite3 connection on the copy."""
+    if not os.path.exists(path):
+        raise LedgerError("no ledger")
+    if not os.path.islink(path) and os.stat(path).st_nlink != 1:
+        # its WAL is named for the other name: copied alone, it reads short
+        raise LedgerError("a hard link")
+    for _ in range(3):
+        sufs = [s for s in ("", "-wal", "-journal") if s == "" or os.path.exists(path + s)]
+        blobs = dict((s, _read_bytes(path + s)) for s in sufs)
+        again = [s for s in ("", "-wal", "-journal") if s == "" or os.path.exists(path + s)]
+        if (again == sufs and None not in blobs.values()
+                and all(_read_bytes(path + s) == b for s, b in blobs.items())):
+            break
+    else:
+        raise LedgerError("changing")
+    if not blobs[""]:
+        raise LedgerError("an empty file")
+    copy = os.path.join(d, "l.db")
+    for s, b in blobs.items():
+        with open(copy + s, "wb") as fh:
+            fh.write(b)
+    try:
+        con = sqlite3.connect(copy)
+        con.execute("PRAGMA journal_mode=DELETE").fetchall()
+        con.close()
+    except sqlite3.Error:
+        raise LedgerError("not a SQLite database")
+    for s in ("-wal", "-shm", "-journal"):
+        if os.path.exists(copy + s):
+            os.remove(copy + s)
+    uri = "file:%s?mode=ro&immutable=1" % urllib.parse.quote(copy)
+    con = sqlite3.connect(uri, uri=True)
+    try:
+        ver = con.execute("PRAGMA user_version").fetchone()[0]
+    except sqlite3.Error:
+        raise LedgerError("not a SQLite database")
+    if ver not in CALLS_SCHEMAS:
+        raise LedgerError("a schema this report was not written against")
+    have = set(r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'"))
+    if not {"coord_calls", "handoff_grants"} <= have:
+        raise LedgerError("no coordination record")
+    return con
+
+
+def session_file(root, sid):
+    """The main transcript of session sid under root, or None. A main file
+    is <root>/<project>/<sid>.jsonl; the newest wins if two projects hold it."""
+    if not SESSION_ID.fullmatch(sid or ""):
+        return None
+    best = None
+    try:
+        projs = os.listdir(root)
+    except OSError:
+        return None
+    for proj in projs:
+        f = os.path.join(root, proj, sid + ".jsonl")
+        if os.path.isfile(f):
+            m = os.path.getmtime(f)
+            if best is None or m > best[0]:
+                best = (m, f)
+    return best[1] if best else None
+
+
+class Sess(object):
+    """One session's main requests, from its transcript: [(ts, prompt,
+    cache write, is work, tier tids)], ordered by line."""
+
+    def __init__(self, R):
+        self.first_ts = R["first_ts"]
+        self.reqs = []
+        tools, results = R["tools"], R["results"]
+        for r in sorted((r for r in R["reqs"].values() if not r[6]), key=lambda r: r[0]):
+            work, tiers = False, 0
+            for tid in r[7]:
+                ti = tools.get(tid) or {}
+                if ti.get("name") in EDIT_TOOLS or ti.get("commit"):
+                    work = True
+                if ti.get("tier") and not ti.get("hookdenied"):
+                    tiers += 1
+            self.reqs.append((r[1], r[2] + r[3] + r[4], r[4], work, tiers))
+
+    def first_work(self):
+        for i, q in enumerate(self.reqs):
+            if q[3]:
+                return i
+        return None
+
+
+def _date(t):
+    return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%d")
+
+
+def _n(v):
+    return UNK if v is None else str(v)
+
+
+_NUMS = frozenset(["id", "coord", "other_coord", "prompt", "size", "created"])
+
+
+def _typed(con, table, cols):
+    """The table's rows as dicts, each value its column's type or not
+    observed: a non-STRICT INTEGER column holds text, and text must never
+    print (a number -1, a name ''); a row with no whole id or time is
+    skipped."""
+    out = []
+    for r in con.execute("SELECT %s FROM %s ORDER BY id" % (", ".join(cols), table)):
+        d = {}
+        for c, v in zip(cols, r):
+            if c in _NUMS:
+                d[c] = v if isinstance(v, int) and not isinstance(v, bool) else -1
+            else:
+                d[c] = v if isinstance(v, str) else ""
+        if d["id"] >= 0 and d["created"] >= 0:
+            out.append(d)
+    return out
+
+
+def calls_tables(con, root):
+    """-> (header facts, {table: [rows]}) for the P tables."""
+    cols = ("id", "kind", "session_id", "incarnation", "coord", "subject_claim", "run_claim",
+            "other_session", "other_coord", "state", "prompt", "size", "created")
+    rows = _typed(con, "coord_calls", cols)
+    gcols = ("id", "session_id", "incarnation", "size", "prompt", "created")
+    grants = _typed(con, "handoff_grants", gcols)
+    cache = {}
+
+    def sess(sid):
+        if sid not in cache:
+            f = session_file(root, sid)
+            R = parse_file((f, "", False, sid)) if f else None
+            cache[sid] = Sess(R) if R and R["bad"] != -1 else None  # unreadable: not observed
+        return cache[sid]
+
+    T = collections.OrderedDict((k, []) for k in ("P1", "P2", "P3", "P4"))
+    # P1: a lane's hand-ons, followed through coordinators by claim id.
+    startups = []
+    succ_of = {}  # lane hand-on row id -> successor session id
+    acts = collections.OrderedDict()  # one hand-on act: (session, incarnation, second) -> rows
+    for h in rows:
+        if h["kind"] != "hand-on" or h["coord"] != 0:
+            continue
+        cur, at = h["other_session"], h["id"]
+        coordq = h["other_coord"]
+        while coordq == 1:  # row ids only grow: it ends
+            nxt = None
+            for r in rows:
+                if (r["id"] > at and r["kind"] == "hand-on" and r["subject_claim"] == h["subject_claim"]
+                        and r["session_id"] == cur):
+                    nxt = r
+                    break
+            if nxt is None:
+                cur = None
+                break
+            cur, at, coordq = nxt["other_session"], nxt["id"], nxt["other_coord"]
+        if coordq != 0:
+            cur = None
+        succ_of[h["id"]] = cur
+        acts.setdefault((h["session_id"], h["incarnation"], h["created"], h["other_session"]), []).append(h)
+    for hs in acts.values():
+        h = hs[0]
+        cur = next((succ_of[g["id"]] for g in hs if succ_of[g["id"]]), None)
+        items = len(hs)
+        lane_p = h["prompt"] if h["prompt"] >= 0 else None
+        s = sess(cur) if cur else None
+        fw = s.first_work() if s and s.reqs else None
+        first_write = s.reqs[0][2] if s and s.reqs else None
+        to_n = to_tok = after_n = after_tok = floor = None
+        if s and s.reqs and fw is not None:
+            to_n, to_tok = fw, sum(q[1] for q in s.reqs[:fw])
+            after_n, after_tok = len(s.reqs) - fw, sum(q[1] for q in s.reqs[fw:])
+            startups.append(to_tok)
+            if lane_p is not None:
+                floor = after_n * lane_p - after_tok
+        T["P1"].append(["#%d" % h["id"], _date(h["created"]), str(items), _n(lane_p),
+                        "yes" if s else "no", _n(first_write), _n(to_n), _n(to_tok),
+                        _n(after_n), _n(after_tok), _n(floor)])
+    # P2: extend grants.
+    med = median(startups) if startups else None
+    for g in grants:
+        prev = [p for p in grants if p["id"] < g["id"] and (p["session_id"], p["incarnation"]) ==
+                (g["session_id"], g["incarnation"])]
+        old = prev[-1]["size"] if prev else None
+        if old is not None and old < 0:
+            old = None
+        if old is None:
+            own = [r for r in rows if (r["session_id"], r["incarnation"]) == (g["session_id"], g["incarnation"])
+                   and r["created"] < g["created"] and r["size"] > 0]
+            old = own[-1]["size"] if own else None
+        s = sess(g["session_id"])
+        n = tok = above = None
+        if s and old is not None:
+            past = [q for q in s.reqs if q[0] is not None and q[0] >= g["created"] and q[1] > old]
+            n, tok, above = len(past), sum(q[1] for q in past), sum(q[1] - old for q in past)
+        T["P2"].append(["g%d" % g["id"], _date(g["created"]), _n(old), _n(g["size"] if g["size"] >= 0 else None),
+                        "yes" if s else "no", _n(n), _n(tok), _n(above),
+                        _n(int(med) if med is not None else None), str(len(startups))])
+    # P3: closed runs, with the hold-run / land-now call recorded on them.
+    walls = []
+    for c in rows:
+        if c["kind"] != "run-state" or c["state"] not in CALL_STATES:
+            continue
+        rc = c["subject_claim"]
+        mine = [r for r in rows if r["subject_claim"] == rc and r["id"] <= c["id"]]
+        running = [r for r in mine if r["kind"] == "run-state" and r["state"] == "running"]
+        call = "-"
+        for r in mine:
+            if r["kind"] in ("hold-run", "land-now"):
+                call = r["kind"]
+        waits = []
+        for r in rows:
+            if r["kind"] != "ready" or r["run_claim"] != rc or r["id"] > c["id"]:
+                continue
+            if any(u["kind"] == "unpark" and u["subject_claim"] == r["subject_claim"]
+                   and r["id"] < u["id"] < c["id"] for u in rows):
+                continue
+            waits.append(c["created"] - r["created"])
+        tiers = wall = None
+        if running:
+            wall = c["created"] - running[0]["created"]
+            walls.append(wall)
+        t0 = min(r["created"] for r in mine)
+        ss = [sess(sid) for sid in sorted(set(r["session_id"] for r in mine))]
+        if all(ss):
+            tiers = sum(q[4] for s in ss for q in s.reqs if q[0] is not None and t0 <= q[0] <= c["created"])
+        T["P3"].append(["#%d" % c["id"], _date(c["created"]), c["state"], call, str(len(waits)),
+                        str(sum(waits)),
+                        _n(max(waits) if waits else None), _n(tiers), _n(wall)])
+    T["walls"] = walls
+    # P4: wall time per lane item.
+    items = collections.OrderedDict()
+    for r in rows:
+        if r["kind"] in ("hand-on", "ready", "outcome", "unpark") and r["subject_claim"]:
+            items.setdefault(r["subject_claim"], []).append(r)
+    for sc, rs in items.items():
+        lanes = set(r["session_id"] for r in rs if r["coord"] == 0)
+        lanes |= set(succ_of[r["id"]] for r in rs if r["id"] in succ_of and succ_of[r["id"]])
+        starts = [sess(sid).first_ts for sid in sorted(lanes) if sess(sid) and sess(sid).first_ts is not None]
+        outs = [r for r in rs if r["kind"] == "outcome"]
+        readies = [r for r in rs if r["kind"] == "ready"]
+        end = outs[-1] if outs else (readies[-1] if readies else None)
+        unparked = readies and any(r["kind"] == "unpark" and r["id"] > readies[-1]["id"] for r in rs)
+        how = (end["state"] if end["state"] in CALL_STATES else "other") if outs else (
+            "ready" if readies and not unparked else "open")
+        if not outs and unparked:
+            end = None
+        start = min(starts) if starts and len(starts) == len(lanes) else None
+        wall = int(end["created"] - start) if end and start is not None else None
+        T["P4"].append(["#%d" % rs[0]["id"], _date(rs[0]["created"]), how, str(len(lanes)),
+                        str(len(starts)), _n(wall)])
+    facts = (len(rows), len(grants), sum(1 for v in cache.values() if v), len(cache))
+    return facts, T
+
+
+P_HEADS = {
+    "P1": ("## P1 a lane's hand-on: what its successor paid, beside the extension it was not given",
+           "call\tdate\titems\tlane_prompt\tsucc_transcript\tsucc_first_write\tstartup_reqs\tstartup_tokens"
+           "\tafter_reqs\tafter_tokens\textend_floor"),
+    "P2": ("## P2 an extend grant: the turns run past the old size, beside a hand-on's start-up",
+           "grant\tdate\told_size\tsize\ttranscript\tpast_old_reqs\tpast_old_tokens\tabove_old_tokens"
+           "\talt_startup_median\talt_from_handons"),
+    "P3": ("## P3 a closed run: its riders' wait and its tier runs, beside one more tier",
+           "close\tdate\tstate\tcall\triders\twait_sum_s\twait_max_s\ttier_runs\trunning_to_close_s"),
+    "P4": ("## P4 a lane item's wall time",
+           "item\tdate\tend\tlane_sessions\ttranscripts\twall_s"),
+}
+
+
+def render_calls(facts, T, out):
+    out.write("overhead-report --calls: what each recorded coordinator call was followed by, in tokens "
+              "and wall time (#216).\n")
+    out.write("Ids are `buddy calls`'s (#row, gN); numbers, dates and fixed words only; no slug, label, "
+              "note, session id or text is printed. unknown is NOT OBSERVED, never 0.\n")
+    out.write("ledger calls=%d grants=%d; transcripts joined=%d of %d sessions named\n" % facts)
+    for k in ("P1", "P2", "P3", "P4"):
+        head, cols = P_HEADS[k]
+        out.write("\n%s\n%s\n" % (head, cols))
+        for r in reversed(T[k]):
+            out.write("\t".join(r) + "\n")
+        if k == "P3":
+            w = T["walls"]
+            out.write("one more tier: median running_to_close_s %s over %d closed runs\n"
+                      % (_n(int(median(w)) if w else None), len(w)))
+
+
+def run_calls(root, ledger, out, err):
+    if not ledger:
+        return refuse(err, "--calls: no ledger (not in a git checkout; set BUDDY_LEDGER)")
+    with tempfile.TemporaryDirectory() as d:
+        os.chmod(d, 0o700)
+        try:
+            con = ledger_snapshot(ledger, d)
+        except LedgerError as e:
+            err.write("overhead-report: --calls: ledger unreadable (%s)\n" % e.args[0])
+            return 1
+        try:
+            facts, T = calls_tables(con, root)
+        finally:
+            con.close()
+    render_calls(facts, T, out)
+    return 0
+
+
 # ---------------------------------------------------------------- main
 def refuse(err, why):
     err.write(USAGE + "\nrefused: %s\n" % why)
@@ -2103,7 +2556,7 @@ def run(root, lastn, repo_main, jobs, out):
 
 
 def main(argv, out=sys.stdout, err=sys.stderr):
-    lastn, repo, jobs = None, False, None
+    lastn, repo, jobs, calls = None, False, None, False
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -2127,10 +2580,18 @@ def main(argv, out=sys.stdout, err=sys.stderr):
             repo = True
             i += 1
             continue
+        if a == "--calls":
+            calls = True
+            i += 1
+            continue
         return refuse(err, "an argument this report does not take")
     root = os.environ.get("CLAUDE_PROJECTS_DIR") or os.path.expanduser("~/.claude/projects")
     if not os.path.isdir(root):
         return refuse(err, "no transcripts directory (CLAUDE_PROJECTS_DIR or ~/.claude/projects)")
+    if calls:
+        if lastn is not None or repo or jobs is not None:
+            return refuse(err, "--calls takes no other argument")
+        return run_calls(root, ledger_path(os.getcwd()), out, err)
     repo_main = None
     if repo:
         repo_main = repo_main_checkout(__file__)
@@ -2427,6 +2888,242 @@ def _rows(text):
         elif cur and ln and not ln.startswith("week\t") and not ln.startswith("sessions\t"):
             out[cur].append(ln.split("\t"))
     return out
+
+
+# ---------------------------------------------------------------- calls self-test (#216)
+_CALLS_DDL = """
+CREATE TABLE coord_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, auto INTEGER NOT NULL DEFAULT 1,
+  session_id TEXT NOT NULL, incarnation TEXT NOT NULL DEFAULT 'i', coord INTEGER NOT NULL DEFAULT 0,
+  subject TEXT NOT NULL DEFAULT '', subject_claim TEXT NOT NULL DEFAULT '', run_claim TEXT NOT NULL DEFAULT '',
+  other_session TEXT NOT NULL DEFAULT '', other_incarnation TEXT NOT NULL DEFAULT '',
+  other_coord INTEGER NOT NULL DEFAULT -1, state TEXT NOT NULL DEFAULT '', reds INTEGER NOT NULL DEFAULT -1,
+  prompt INTEGER NOT NULL DEFAULT -1, peak INTEGER NOT NULL DEFAULT -1, dips INTEGER NOT NULL DEFAULT -1,
+  size INTEGER NOT NULL DEFAULT -1, left_est INTEGER NOT NULL DEFAULT -1, riders_ready INTEGER NOT NULL DEFAULT -1,
+  riders_waiting INTEGER NOT NULL DEFAULT -1, model TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL);
+CREATE TABLE handoff_grants (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+  incarnation TEXT NOT NULL, size INTEGER NOT NULL, max INTEGER NOT NULL, prompt INTEGER NOT NULL,
+  note TEXT NOT NULL, granter_session TEXT NOT NULL, granter_incarnation TEXT NOT NULL, created INTEGER NOT NULL);
+"""
+_T0 = 1800000000
+
+
+def _calls_fixture(d, ver=22, wal=False):
+    """A ledger and transcripts under d: (ledger path, projects root, open
+    connection or None). Every text field holds the sentinel."""
+    led = os.path.join(d, "repo", ".git", "buddy.db")
+    os.makedirs(os.path.dirname(led))
+    con = sqlite3.connect(led)
+    if wal:
+        con.execute("PRAGMA journal_mode=WAL").fetchall()
+    con.executescript(_CALLS_DDL)
+    con.execute("PRAGMA user_version=%d" % ver)
+    S = SENTINEL
+    rows = [  # (kind, session, coord, subject_claim, run_claim, other, other_coord, state, prompt, size, dt)
+        ("run-state", "sess-c", 1, "R1", "", "", -1, "forming", -1, -1, 0),
+        ("ready", "sess-l0", 0, "I0", "R1", "", -1, "", -1, 300000, 100),
+        ("run-state", "sess-c", 1, "R1", "", "", -1, "running", -1, -1, 200),
+        ("outcome", "sess-c", 1, "I0", "", "", -1, "pass", -1, -1, 1000),
+        ("run-state", "sess-c", 1, "R1", "", "", -1, "pass", -1, -1, 1000),
+        ("hand-on", "sess-l", 0, "I1", "", "sess-c", 1, "", 300000, 300000, 2000),
+        ("hand-on", "sess-l", 0, "I1d", "", "sess-c", 1, "", 300000, 300000, 2000),
+        ("hand-on", "sess-x", 1, "I1", "", "sess-z", 0, "", -1, -1, 2050),   # a decoy: not the holder
+        ("hand-on", "sess-c", 1, "I1", "", "sess-c2", 1, "", -1, -1, 2100),
+        ("hand-on", "sess-c2", 1, "I1", "", "sess-s", 0, "", -1, -1, 2200),
+        ("hand-on", "sess-l3", 0, "I3", "", "sess-c", 1, "", 280000, 300000, 2300),
+        ("run-state", "sess-c2", 1, "R2", "", "", -1, "forming", -1, -1, 4000),
+        ("ready", "sess-s", 0, "I1", "R2", "", -1, "", -1, 300000, 5000),
+        ("hold-run", "sess-h", 1, "R2", "", "", -1, "", -1, -1, 5100),  # its tier counts too
+        ("ready", "sess-l2", 0, "I2", "R2", "", -1, "", -1, 300000, 5200),
+        ("unpark", "sess-c2", 1, "I2", "", "", -1, "", -1, -1, 5300),
+        ("ready", "sess-l9", 0, "I9", "R9", "", -1, "", -1, 300000, 5400),  # another run's rider
+        ("ready", "sess-l5", 0, "I5", "R2", "", -1, "", -1, 300000, 5500),
+        ("run-state", "sess-c2", 1, "R2", "", "", -1, "running", -1, -1, 6000),
+        ("run-state", "sess-c2", 1, "R2", "", "", -1, "pass", -1, -1, 9000),
+        ("outcome", "sess-g", 0, "IG", "", "", -1, "pass", -1, 300000, 9500),
+        ("hand-on", "sess-l4", 0, "I4", "", "sess-s4", 0, "", 250000, 300000, 6900),  # no coordinator
+        ("outcome", "sess-s4", 0, "I4", "", "", -1, "pass", -1, 300000, 7200),
+        ("hand-on", "sess-l", 0, "I1e", "", "sess-s4", 0, "", 300000, 300000, 2000),  # a second act, same second
+    ]
+    for k, s, c, sc, rc, o, oc, st, p, sz, t in rows:
+        con.execute("INSERT INTO coord_calls (kind, session_id, coord, subject, subject_claim, run_claim, "
+                    "other_session, other_coord, state, prompt, size, model, note, created) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (k, s, c, S + sc, sc, rc, o, oc, st, p, sz, S, S, _T0 + t))
+    for s, inc, sz, t in (("sess-g", "i", 340000, 10000), ("sess-g", "i", 380000, 12000),
+                          ("sess-none", "i", S, 12100), ("sess-g", "j", 400000, 12200)):
+        con.execute("INSERT INTO handoff_grants (session_id, incarnation, size, max, prompt, note, "
+                    "granter_session, granter_incarnation, created) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (s, inc, sz, 500000, 1, S, S, S, _T0 + t))
+    con.commit()
+    if not wal:
+        con.close()
+        con = None
+    root = os.path.join(d, "projects")
+
+    def ts(t):
+        return dt.datetime.fromtimestamp(_T0 + t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def tx(proj, sid, reqs):
+        os.makedirs(os.path.join(root, proj), exist_ok=True)
+        with open(os.path.join(root, proj, sid + ".jsonl"), "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "user", "timestamp": ts(reqs[0][0] - 50), "uuid": "u0",
+                                 "message": {"role": "user", "content": S}}) + "\n")
+            for n, q in enumerate(reqs):
+                t, read, write, tool, side = q[:5]
+                content = [{"type": "text", "text": S}]
+                if tool:
+                    content.append(dict(tool, type="tool_use", id="t%d" % n))
+                fh.write(json.dumps({"type": "assistant", "timestamp": ts(t), "uuid": "a%d" % n,
+                                     "isSidechain": side,
+                                     "message": {"id": "m%d" % n, "model": "claude-x", "content": content,
+                                                 "usage": {"input_tokens": 0, "cache_read_input_tokens": read,
+                                                           "cache_creation_input_tokens": write,
+                                                           "output_tokens": 5}}}) + "\n")
+                if len(q) > 5:
+                    fh.write(json.dumps({"type": "user", "timestamp": ts(t + 1), "uuid": "r%d" % n, "message": {
+                        "role": "user", "content": [{"type": "tool_result", "tool_use_id": "t%d" % n,
+                                                     "content": q[5], "is_error": True}]}}) + "\n")
+
+    ed = {"name": "Edit", "input": {"file_path": "/x/" + S, "old_string": S, "new_string": S}}
+
+    def sh(c):
+        return {"name": "Bash", "input": {"command": c}}
+    tx("-p-" + S, "sess-l", [(1000, 290000, 0, None, False), (1900, 300000, 0, None, False)])
+    tx("-p-" + S, "sess-s", [(2300, 20000, 30000, None, False), (2350, 999999, 0, None, True),
+                             (2400, 60000, 0, None, False), (2500, 70000, 0, ed, False),
+                             (2600, 80000, 0, None, False)])
+    tx("-p-q", "sess-c2", [(3000, 1000, 0, sh("sh scripts/check.sh hermetic"), False),
+                           (5900, 1000, 0, sh("cd /w && buddy mem admit tier --wait 900 && "
+                                              "{ sh scripts/check.sh hermetic > /t/" + S + " 2>&1; }"), False),
+                           (5950, 1000, 0, sh("ps -Ao command= | awk '$2==\"scripts/check.sh\"'"), False),
+                           (5960, 1000, 0, sh("grep 'scripts/check.sh hermetic' /t/x"), False),
+                           (5970, 1000, 0, sh("sh scripts/check.sh hermetic"), False,
+                            "PreToolUse:Bash hook error: [buddy gate]: MEMORY GATE: wait " + S),
+                           (5980, 1000, 0, sh("sh scripts/check.sh hermetic"), False,
+                            "PreToolUse:Bash hook error: [policy]: refused " + S),
+                           (5990, 1000, 0, sh("printf '%s\\n' 'sh scripts/check.sh hermetic'"), False),
+                           (20000, 1000, 0, sh("sh scripts/check.sh"), False)])
+    tx("-p-q", "sess-g", [(9000, 310000, 0, None, False), (10500, 320000, 0, None, False),
+                          (11000, 290000, 0, None, False), (12000, 345000, 0, None, False),
+                          (12500, 350000, 0, None, False),
+                          (13000, 330000, 0, None, False), (13500, 340000, 0, None, False)])
+    tx("-p-q", "sess-h", [(5150, 1000, 0, sh("sh scripts/check.sh hermetic"), False),
+                          (9100, 1000, 0, sh("sh scripts/check.sh hermetic"), False)])
+    tx("-p-q", "sess-s4", [(7000, 10000, 5000, None, False), (7100, 20000, 0, sh("git commit -m " + S), False)])
+    return led, root, con
+
+
+def _p_tables(text):
+    out, cur = {}, None
+    for ln in text.splitlines():
+        if ln.startswith("## P"):
+            cur = ln[3:5]
+            out[cur] = []
+        elif cur and "\t" in ln and not ln.split("\t")[0].isalpha():
+            out[cur].append(ln.split("\t"))
+    return out
+
+
+def calls_self_test(want):
+    for cmd, hit in (("sh scripts/check.sh hermetic", True), ("cd x && sh scripts/check.sh", True),
+                     ("buddy mem admit tier && { sh /a/b/scripts/check.sh hermetic > f; }", True),
+                     ("scripts/check.sh all", True), ("( cd x; ./scripts/check.sh )", True),
+                     ("timeout 900 bash -e scripts/check.sh", True), ("sh scripts/check-wait.sh", False),
+                     ("awk '$2==\"scripts/check.sh\"'", False), ("grep 'scripts/check.sh hermetic' f", False),
+                     ("printf '%s' 'sh scripts/check.sh hermetic'", False), ("echo scripts/check.sh", False)):
+        want(tier_call(cmd) == hit, "tier_call on %r" % cmd)
+    for wal in (False, True):
+        with tempfile.TemporaryDirectory() as d:
+            led, root, con = _calls_fixture(d, wal=wal)
+            before = sorted(os.listdir(os.path.dirname(led)))
+            o, e = io.StringIO(), io.StringIO()
+            rc = run_calls(root, led, o, e)
+            if con is not None:
+                con.close()
+            want(rc == 0 and not e.getvalue(), "--calls on the fixture (wal=%s): rc %d" % (wal, rc))
+            want(sorted(os.listdir(os.path.dirname(led))) == before, "--calls wrote beside the ledger")
+            text = o.getvalue()
+            want(SENTINEL not in text and "sess-" not in text, "--calls printed a text field (wal=%s)" % wal)
+            P = _p_tables(text)
+            want(P.get("P1") == [
+                ["#24", "2027-01-15", "1", "300000", "yes", "5000", "1", "15000", "1", "20000", "280000"],
+                ["#22", "2027-01-15", "1", "250000", "yes", "5000", "1", "15000", "1", "20000", "230000"],
+                ["#11", "2027-01-15", "1", "280000", "no"] + [UNK] * 6,
+                ["#6", "2027-01-15", "2", "300000", "yes", "30000", "2", "110000", "2", "150000", "450000"]],
+                "P1 (wal=%s): %r" % (wal, P.get("P1")))
+            want(P.get("P2") == [
+                ["g4", "2027-01-15", UNK, "400000", "yes", UNK, UNK, UNK, "15000", "3"],
+                ["g3", "2027-01-15", UNK, UNK, "no", UNK, UNK, UNK, "15000", "3"],
+                ["g2", "2027-01-15", "340000", "380000", "yes", "2", "695000", "15000", "15000", "3"],
+                ["g1", "2027-01-15", "300000", "340000", "yes", "5", "1685000", "185000", "15000", "3"]],
+                "P2 (wal=%s): %r" % (wal, P.get("P2")))
+            want(P.get("P3") == [
+                ["#20", "2027-01-15", "pass", "hold-run", "2", "7500", "4000", "2", "3000"],
+                ["#5", "2027-01-15", "pass", "-", "1", "900", "900", UNK, "800"]],
+                "P3 (wal=%s): %r" % (wal, P.get("P3")))
+            want("median running_to_close_s 1900 over 2 closed runs" in text, "P3's one more tier")
+            want(P.get("P4") == [
+                ["#24", "2027-01-15", "open", "2", "2", UNK],
+                ["#22", "2027-01-15", "pass", "2", "1", UNK],
+                ["#21", "2027-01-15", "pass", "1", "1", "550"],
+                ["#18", "2027-01-15", "ready", "1", "0", UNK],
+                ["#17", "2027-01-15", "ready", "1", "0", UNK],
+                ["#15", "2027-01-15", "open", "1", "0", UNK],
+                ["#11", "2027-01-15", "open", "1", "0", UNK],
+                ["#7", "2027-01-15", "open", "1", "1", UNK],
+                ["#6", "2027-01-15", "ready", "2", "2", "4050"],
+                ["#2", "2027-01-15", "pass", "1", "0", UNK]],
+                "P4 (wal=%s): %r" % (wal, P.get("P4")))
+    # A WAL its last close removed between the listing and the reads is
+    # copied again, never copied as nothing.
+    with tempfile.TemporaryDirectory() as d:
+        led, root, con = _calls_fixture(d, wal=True)
+        real, gone = _read_bytes, []
+
+        def flaky(p):
+            if p.endswith("-wal") and len(gone) < 2:
+                gone.append(p)
+                return None
+            return real(p)
+        globals()["_read_bytes"] = flaky
+        try:
+            with tempfile.TemporaryDirectory() as d2:
+                n = ledger_snapshot(led, d2).execute("SELECT count(*) FROM coord_calls").fetchone()[0]
+        except Exception as ex:
+            n = type(ex).__name__
+        finally:
+            globals()["_read_bytes"] = real
+            con.close()
+        want(n == 24 and len(gone) == 2, "a vanished WAL is copied again: %r" % (n,))
+    # An unreadable transcript is not observed; a hard-linked ledger is refused.
+    with tempfile.TemporaryDirectory() as d:
+        led, root, _ = _calls_fixture(d)
+        g = os.path.join(root, "-p-q", "sess-g.jsonl")
+        os.chmod(g, 0)
+        o, e = io.StringIO(), io.StringIO()
+        rc = run_calls(root, led, o, e)
+        os.chmod(g, 0o600)
+        P = _p_tables(o.getvalue())
+        unread = os.access(g, os.R_OK) and rc == 0 and [r[:8] for r in P.get("P2", [])[2:]]
+        want(unread == [["g2", "2027-01-15", "340000", "380000", "no", UNK, UNK, UNK],
+                        ["g1", "2027-01-15", "300000", "340000", "no", UNK, UNK, UNK]],
+             "an unreadable transcript reads as observed: %r" % (unread,))
+        os.link(led, led + ".alias")
+        o, e = io.StringIO(), io.StringIO()
+        want(run_calls(root, led, o, e) == 1 and "(a hard link)" in e.getvalue(), "a hard-linked ledger")
+    with tempfile.TemporaryDirectory() as d:
+        led, root, _ = _calls_fixture(d, ver=21)
+        o, e = io.StringIO(), io.StringIO()
+        want(run_calls(root, led, o, e) == 1 and "ledger unreadable (a schema" in e.getvalue()
+             and not o.getvalue(), "a schema-21 ledger is refused")
+        o, e = io.StringIO(), io.StringIO()
+        want(run_calls(root, led + "x", o, e) == 1 and "(no ledger)" in e.getvalue(), "a missing ledger")
+        want(ledger_path(os.path.join(d, "repo")) == led, "the ledger of a main checkout")
+        os.makedirs(os.path.join(d, "wt", "sub"))
+        with open(os.path.join(d, "wt", ".git"), "w") as fh:
+            fh.write("gitdir: %s\n" % os.path.join(d, "repo", ".git", "worktrees", "wt"))
+        want(ledger_path(os.path.join(d, "wt", "sub")) == led, "the ledger of a linked worktree")
 
 
 def self_test(out, err):
@@ -2794,6 +3491,7 @@ def self_test(out, err):
                               (1, {"wait", "msg"}, "coord-only"), (1, set(REARM_ACTS | COORD_ACTS), "coord-only"),
                               (1, {"wait", "edit"}, "work"), (1, {"read"}, "work")):
         want(turn_class(ncalls, acts) == cls, "turn_class(%d, %r): %r" % (ncalls, sorted(acts), turn_class(ncalls, acts)))
+    calls_self_test(want)
     # The positive control for the privacy check: the fixture holds the sentinel.
     with tempfile.TemporaryDirectory() as d:
         _fixture(d)

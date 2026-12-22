@@ -27,8 +27,12 @@
 #     line): a marker renamed in the source would move its bytes into
 #     other-BUDDY without a word. Control: a planted needle no source holds
 #     is reported;
-#   - an unknown argument, a bad --weeks or --jobs, and --self-test with
-#     another argument are refused, exit 2, `refused:` last, nothing on
+#   - --calls (#216) in the self-test too: a fixture ledger (folded from a
+#     live WAL and from a closed file, nothing written beside it) joined to
+#     fixture transcripts, every P table's rows exact, the sentinel in every
+#     ledger text field kept out; a schema-21 ledger and a missing one exit 1;
+#   - an unknown argument, a bad --weeks or --jobs, and --self-test or
+#     --calls with another argument are refused, exit 2, `refused:` last, nothing on
 #     stdout; --help exits 0.
 set -eu
 . "$(dirname -- "$0")/lib.sh"
@@ -135,6 +139,8 @@ refuse --weeks 0
 refuse --weeks x
 refuse --jobs -1
 refuse --self-test --repo
+refuse --calls --repo
+refuse --calls --weeks 2
 sh scripts/overhead-report.sh --help >"$WORK/h.out" 2>&1 || fail "--help did not exit 0"
 grep -q '^usage: overhead-report.sh' "$WORK/h.out" || fail "--help printed no usage"
 

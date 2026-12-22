@@ -560,20 +560,17 @@ ledger row entered through the CLI (D-006).
 65. **Landing through an orchestrator is a recipe in the skill, over existing verbs (D-062).**
     The orchestrator holds a durable coordination claim (`orc-<project>`, D-101; its description
     the published note, D-030) AND a per-run claim on `.buddy/slot/<run>` and `.buddy/slot/main`
-    (D-049); a lane waits on the RUN, never on the
-    coordination claim. A full-tier lane's READY is `wait --on <run> --ready HEAD` plus a message;
+    (D-049); a lane waits on the RUN, never the coordination claim. A full-tier lane's READY is `wait --on <run> --ready HEAD` plus a message;
     LANDED is the release's outcome plus words that end the lane's work. A chore or
     lite lane ends at READY: `release <item> --to orc-<project> --in-run <run> && msg` READY+DONE, no wait;
     a red reopens it as `<item>_2` from that message (D-161, amending D-133's park after the pin).
     The orchestrator owes an answer to every READY, every `msg` result's wake line delivered,
     the landing said in the same turn, a red routed to its lane, the new main to every lane
     still working, and `who` on every lane before handoff.
-    The next round may branch from a run in flight (its pinned tree or a READY lane's tip): the squash takes each lane's own `<base>..<tip>`, so only a code change under
-    a lane forces a restack, and no dependent lands before it re-reports
-    on its restacked tip (D-119).
+    The next round may branch from a run in flight (its pinned tree or a READY tip): the squash takes each lane's own `<base>..<tip>`, so only a code change under a lane forces a restack, and no dependent lands before it re-reports on its restacked tip (D-119).
     Hand merges: two register cases only (D-257).
-    Its calls are recorded (D-275): `coord_calls`, after claim/release commit, read by
-    `buddy calls`. Repo-specific parameters stay in the repo's own skill. Do not propose
+    `coord_calls`, written after claim/release commit: `buddy calls` scores (D-275),
+    `overhead-report.sh --calls` prices (D-280). Repo-specific parameters stay in its own skill. Do not propose
     `buddy task` or any task table (every fact has a row: claim, `ready_sha`, `outcome`, inbox), a LANDED that also means "you may exit", or naming
     the fleet repo.
 
