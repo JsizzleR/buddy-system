@@ -122,12 +122,12 @@ ledger row entered through the CLI (D-006).
     columns never move. A header line was cut: a row quoted into chat loses it, so the
     labels ride with the numbers.
 19. **The context footprint is an OBSERVATION read from the session's own transcript
-    (D-015), and the window is DECLARED, never derived.** `beat` reads the last 64 KB of
+    (D-015), and the window is STATED, never derived (D-284).** `beat` reads the last 64 KB of
     the file the hook JSON names, takes the newest non-sidechain turn's token counts, and
     stores ONE row per session, read back only through a join on the current incarnation.
-    No message text is ever stored. Measured: the 1M-token and 200k variants record the same
-    model string, so a percentage inferred from it is a fabrication — the denominator comes
-    from `BUDDY_CONTEXT_WINDOW` or no percentage prints. The row says `prompt`, never
+    No message text is stored. Measured: the 1M and 200k variants record the same model
+    string, so a percentage inferred from it is a fabrication: the denominator is
+    `BUDDY_CONTEXT_WINDOW`, else the payload's own size, or none. The row says `prompt`, never
     "context left", and the turn's own age prints beside it always. Every failure of the
     capture is silent and costs the beat nothing.
 

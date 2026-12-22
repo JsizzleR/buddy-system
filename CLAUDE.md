@@ -167,7 +167,7 @@ operator-authorized only; read the release notes first.
 Knobs (`docs/USAGE.md` documents each `BUDDY_*`; `codex-review.sh`'s header each
 `CODEX_*`): `BUDDY_COMMIT_GATE=warn|deny|off` (default `warn`), `BUDDY_OWN_CLAIM=warn|deny|off` (default `warn`; D-228),
 `BUDDY_COMMIT_GATE_SKIP=1`, `BUDDY_CONTEXT_WINDOW`, `BUDDY_HANDOFF_AT`/`_MAX`
-(declared, never inferred; D-055), `BUDDY_LABEL` (D-089), `BUDDY_MIGRATE=1` (D-136), `BUDDY_COST_DAYS`,
+(declared, not inferred; D-055), `BUDDY_LABEL` (D-089), `BUDDY_MIGRATE=1` (D-136), `BUDDY_COST_DAYS`,
 `BUDDY_OSCAR_BIN` (the live test's server), `BUDDY_MEM_OK='<reason>'` (the operator's word only, logged; D-238); `BUDDY_LEDGER` is a report knob
 ONLY, `buddy` never reads it. `CODEX_EFFORT` (default `xhigh`; `max` is a second
 pass, not a first), `CODEX_TIER`, `CODEX_BUDGET`, `CODEX_NO_CHARTER=1`,
@@ -395,7 +395,7 @@ subject gets a new line. Every number stays on some line (D-165).
 - **Wakes** (D-039, D-041, D-052, D-059, D-097, D-123, D-132, D-249, D-252, D-256): buddy wakes nothing; deliver the wake address `msg` prints.
 - **Inbox** (D-006, D-034, D-036, D-040, D-097, D-099, D-123, D-224): only operator inbox messages are auto-injected; the SessionStart digest stays under 9,000 bytes (Claude Code previews hook output past 10,000 characters, documented).
 - **Parking** (D-033, D-047, D-054, D-095, D-130, D-162, D-203, D-208, D-213, D-242, D-247, D-262, D-263, D-276, D-277): `buddy wait --block` under run_in_background, its notice the wake (`--for-mail` for mail); `/loop buddy wait check` only past 50m, not the 5m tier; the holder ask `wait --on` prints goes out that turn.
-- **Observations** (D-016, D-018, D-038, D-048, D-060): invariant 10; busy is never inferred.
+- **Observations** (D-016, D-018, D-038, D-048, D-060, D-284): invariant 10; never infer busy.
 - **Views** (D-015, D-020, D-023, D-027, D-065, D-091, D-092, D-094, D-113, D-123, D-131, D-134, D-218, D-244): never grant or refuse (invariant 10).
 - **Handoff size** (D-055, D-064, D-096, D-142, D-224, D-254, D-270, D-274): a lane at it: 1 hand-on report, no note/successor.
 - **Columns** (D-017).

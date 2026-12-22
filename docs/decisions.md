@@ -19577,3 +19577,89 @@ Tokens only: the repo keeps no price table a report uses, and none is added (the
 - docs: USAGE's "Isolated mixed-fleet exercise"
 - index: CLAUDE.md "Admission, qualification" line
 - amends: D-279 (its open item on this provider)
+
+## D-284 — Measured on Claude Code 2.1.354: the gate refuses an Edit, a Bash and a Monitor call and lets their controls run; tool and Stop payloads carry the context window's size, and the roster takes its percentage from it when no window is declared; a `claude --bg` lane's program file is now called `claude`, so its row names the launcher's pane (issue #212, the measurement of #206; amends D-015, D-018; D-058's retitle no longer decides)
+
+2026-12-22 (UTC) · lane cc-measure (Opus 5.6 at high, run r1221a, class research, tier lite). The launches: the operator, in the coordinator's pane, 2026-12-22 about 01:15Z: "yes to opus 5.6 high, launch the sessions", to "Can I launch the two or three short Claude Code sessions for #212 and #206, and fix #206 if it's confirmed?". About 01:22Z: "split #206 into its own lane if it's confirmed", so #206 is measured here and fixed elsewhere. About 01:31Z: "yes, launch one more session for the Code Mode check".
+
+**Method.** The installed `~/bin/buddy` was main cbadedb (`go version -m`), the user's settings loaded unchanged. Each session added a `--settings` file with one recorder on every event named below: it appends the payload, the process chain above it (`kern.procargs2`) and a few variables to a scratch file, and prints nothing. Sessions 1, 2 and 4 ran as `claude -p` at `acceptEdits` in a throwaway repository with its own ledger, a stand-in peer holding `peer.txt`; the six verdicts below were first replayed to the installed gate there. Session 3 was `claude --bg` in this lane's worktree, on the coordinator's word: a new directory is refused as untrusted (D-261), and an old trust grant was not to be reused.
+
+| | started as | model | what it was for |
+|---|---|---|---|
+| 1 | `claude -p` | claude-sonnet-5-6 | the gate's verdicts, the payloads |
+| 2 | `claude -p`, `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` | claude-sonnet-5-6 | Code Mode, and a smaller window |
+| 3 | `claude --bg` from a herdr pane, no daemon running | claude-haiku-5-5 | #206 |
+| 4 | `claude -p`, Code Mode in the settings file | claude-sonnet-5-6 | Code Mode |
+
+### The gate (session 1)
+
+| Call | Verdict |
+|---|---|
+| Edit of the peer's `peer.txt` | refused, naming the holder; the file unchanged |
+| Edit of unclaimed `mine.txt` | ran, and the BUDDY UNCLAIMED line reached the model |
+| Bash `apply_patch < /dev/null` | refused (D-073) |
+| Bash `echo` | ran |
+| Monitor `apply_patch < /dev/null` | refused (D-073) |
+| Monitor `echo` | ran |
+
+One call per cell. Auto mode, a denial by the memory slot and an interactive session were not driven.
+
+### Code Mode (session 4)
+
+Session 2 was meant for this and did not run it: `claude -p` ignored `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the shell, saying it is read only from the `env` block of `--settings`, and started with the ordinary tools. Session 4 set it there. One script, D-237's five inner calls:
+
+| Inner call | Verdict | The BUDDY UNCLAIMED line |
+|---|---|---|
+| A: Edit of the peer's `peer.txt` | refused, naming the holder | none |
+| B: Write `one.txt` | ran | delivered |
+| C: Write `two.txt` | ran | delivered |
+| D: Edit `one.txt` | ran | left out, with Claude Code's own notice |
+| E: Edit `two.txt` | ran | left out, the same |
+
+The recorded payloads, replayed to the installed gate, gave D the same document as B and E the same as C. So D-237's result repeats on this build: two different lines arrive, and each one's identical repeat is left out. D and E also repeat B's and C's paths, so these cells do not separate text from path; that it goes by text is the notice's own wording.
+
+**Found on the way, not fixed here.** Every inner call's `tool_use_id` began `toolu_cc_`, 6 of 6 (A read the file before its Edit). On 2.1.325 to 2.1.328 it began `repl_`, and that prefix is how `codeOutput` (D-195) knows an inner call. On this build it does not match, so `beat` treats an inner call as the model's own and may drain mail on it. D-195 measured what that costs when the call lands after its turn has ended: the message is marked delivered and the model never sees it. The late case itself was not driven here, nor was an interactive session, whose ids may differ. Its own item.
+
+
+### The window's size (all four sessions)
+
+- `context_window` is an object with one key, `context_window_size`, an integer: 31 or 32 bytes of JSON. A top-level `model` string came with it. Both were on every PreToolUse, PostToolUse and Stop payload recorded, 35 of 35.
+- Neither UserPromptSubmit nor SessionEnd carried it, nor SessionStart, though the `--bg` SessionStart did carry `model`.
+- It tells apart what the transcript cannot. Sessions 1 and 2 name the same model string in payload and transcript, and reported 1000000 and 200000.
+- It is the window and not the usage: no payload carried a token count, so the transcript is still read for the prompt's size.
+- Not measured: a subagent's payload, a `/model` switch mid-session, PostToolUseFailure.
+
+**What the roster does now.** The window on a footprint sample is the declared one (`BUDDY_CONTEXT_WINDOW`), else the payload's, else none. D-015 and D-018 said it had to be declared or no percentage prints. What they ruled out, reading it off the model's name, stays ruled out.
+- An absent, zero, negative, oversized or oddly shaped value is "not reported", never a guess (invariant 10).
+- A subagent's payload is not used: it comes under the parent's session id, and whose window it names is unmeasured.
+- A size belongs to the request it was reported with. The prompt hook and a subagent's call re-read the same request without one, and keep what is stored. A newer request without one is unknown again. Usually the Stop runs before the turn's last reply is on disk (D-060), so the next prompt's hook is the first to read that reply, and the row shows no percentage until the next tool call. Carrying the old size forward was cut: a `/model` switch can change the window under one model string.
+- No schema change: `declared_window` already holds the number the roster divides by. Its name is now narrower than its use, and renaming it would be a migration for a word.
+- The gate decodes the same struct, so the field is raw JSON there: no shape of it can fail the decode, which would deny.
+
+### A `--bg` lane's process (session 3; #206 confirmed)
+
+| Process | exec path ends in | argv[0] |
+|---|---|---|
+| the lane, the hook shell's parent | `versions/bundles/2.1.354@<hash>/claude.app/Contents/MacOS/claude` | `claude bg-spare` |
+| its pty host | the same | `claude bg-pty-host` |
+| the daemon | `.local/bin/claude` | the same path |
+| control: an interactive session, and session 1 | `.local/bin/claude` | `claude` |
+
+D-058 found the lane's exec path named by its version, so only argv[0] said claude. Now the exact-name loop of `harnessMatch` matches first and `Retitled` is false. `buddy who` named the right pid and the pane of the session that ran `claude --bg`: the launch started the daemon, which took that pane's `HERDR_PANE_ID`, and the lane inherited it. A coordinator closing the lane by its row would close its own pane. `claude stop` fired SessionEnd, `bye` ended the row, and the daemon exited 5 s later. One session; a daemon already running, an attach and a resume were not driven. The fix is lane bg-pane's, D-282.
+
+**Recorded open.**
+- A tool hook that runs while a newer request is pending stores the payload's size beside the previous request's count. The two differ only if the window changed between those requests; the next sample corrects it (Codex finding 1).
+- `codeOutput` and the `toolu_cc_` ids, above.
+
+**Checks.** The `internal/cli` and `internal/store` tests pass, plain and under `-race`. Twelve mutants in a private copy after a passing control: 11 killed, the tie fix's by a test seen failing before the fix. The survivor ignores a failed decode, which leaves the size at 0 and so gives the same answer.
+
+**Review (lite).** Self-review: 1 raised, 1 fixed (a comment left unwrapped). Codex@xhigh code, one pass (gpt-6.3-astra, `cbadedb..53ecf3b`, 117 s): 7 raised, 6 fixed, 1 answered. Fixed: a request that shares a millisecond with a sized one took its window (2); a negative size that would replace a good one went untested (3); the gate test's control did not check the decision (4); this entry on when the percentage goes missing (5) and on what the Code Mode cells separate (6); a word changed inside invariant 10, restored (7). Answered: 1, recorded open. Its note that a declaration does not outlive the hook that carried it is so, and one session's hooks share one environment.
+
+### Where it lives
+- index: CLAUDE.md § Decisions, the "Observations" line (number added)
+- GIVEN: 19 (the window is stated, not only declared)
+- code: `internal/cli/transcript.go` (`reportedWindow`), `internal/cli/idlewait.go` (`sampleOfUsage`), `internal/store/store.go` (`RecordContext`); `internal/cli/contextwindow_test.go`
+- scripts: `scripts/measured-versions.tsv`, the claude row
+- skill: none
+- USAGE: the roster's percentage, under `buddy sessions`
+- amends: D-015 ("The denominator is declared by the operator … or no percentage prints") and D-018 (the same denominator); D-058's "its executable's base name was the version" no longer holds from 2.1.354 at the latest

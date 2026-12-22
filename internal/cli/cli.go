@@ -544,8 +544,8 @@ operator      pause <target> [--note <text>]             deny the target's next 
                                     PAUSED / idle N / claims N
                                     / the last prompt size / cache 1h hot 48m trail the
                                     row with what an orchestrator picks on
-                                    (BUDDY_CONTEXT_WINDOW=1M adds the percentage; nothing
-                                    else can know the window)
+                                    (a percentage where Claude Code reported the window,
+                                    or against BUDDY_CONTEXT_WINDOW=1M, which wins)
               sweep [--force] [--dry-run]   tidy closed claims; --dry-run says what a real
                                     run would orphan and delete, and writes nothing
               ids seed|take|ls|status     the identifier register: seed a space with the
@@ -701,6 +701,11 @@ type hookInput struct {
 	// D-261 R3; subagentWillWake, #194). RAW for the reason the three above are: the gate decodes
 	// this struct too.
 	BackgroundTasks json.RawMessage `json:"background_tasks"`
+	// ContextWindow is `{"context_window_size": N}`, the session's window in
+	// tokens, on Claude Code's tool and Stop payloads (reportedWindow). RAW
+	// for the same reason: a field the roster alone reads must not be able to
+	// fail the gate's decode.
+	ContextWindow json.RawMessage `json:"context_window"`
 }
 
 // rawString is a raw JSON value read as a string, "" when it is absent or
@@ -1899,8 +1904,10 @@ const EnvClaudeSession = "CLAUDE_CODE_SESSION_ID"
 // DECLARED AND NOT DERIVED, because it cannot be derived: measured
 // 2026-09-20, a session running Opus with the 1M window writes
 // `"model":"claude-opus-5"` into its transcript, byte for byte what the 200k
-// variant writes. Unset means the roster prints the prompt size with no
-// percentage — which is the honest output, not a degraded one.
+// variant writes. Unset, the harness's own report of the window is used where
+// a hook carried one (reportedWindow); with neither, the roster prints the
+// prompt size and no percentage — the honest output, not a degraded one. A
+// declaration wins over the report.
 const EnvContextWindow = "BUDDY_CONTEXT_WINDOW"
 
 // errAmbiguous reports that the working directory names more than one live
@@ -3411,7 +3418,7 @@ func cmdBeat(args []string, env Env) error {
 			// sampleOfUsage, as Stop and busy record it: the declared handoff
 			// size rides every sample, so a newest one under it resets the
 			// handoff step whichever hook wrote it (D-096).
-			_ = st.RecordContext(h.SessionID, me.Incarnation, sampleOfUsage(u, env))
+			_ = st.RecordContext(h.SessionID, me.Incarnation, sampleOfUsage(u, h, env))
 		}
 	}
 	// D-134: a browser tool call, swallowed like the footprint above, and a
@@ -8202,11 +8209,12 @@ func procNote(env Env, procs []store.ProcRef) string {
 // failing handoff is silent: a peer that compacted from 90k to 20k is passed
 // over, or one that grew is handed a task it has no room for.
 //
-// THE PERCENTAGE APPEARS ONLY AGAINST A DECLARED WINDOW (see
-// EnvContextWindow). With no denominator the count still compares two peers
-// running the same model, which is the common case; with a GUESSED
-// denominator the row would print a confident lie in the direction that
-// matters — 9% for a session that is actually at 45%.
+// THE PERCENTAGE APPEARS ONLY AGAINST A WINDOW SOMEBODY STATED: the operator's
+// declaration (EnvContextWindow), else the harness's report on a hook payload
+// (reportedWindow), never one read off the model's name. With no denominator
+// the count still compares two peers running the same model, which is the
+// common case; with a GUESSED denominator the row would print a confident lie
+// in the direction that matters — 9% for a session that is actually at 45%.
 //
 // `OVER handoff 300k` FOLLOWS THE PROMPT when it is at or past handoffAt, the
 // size the READER's own process declares (BUDDY_HANDOFF_AT, parsed as busy

@@ -1617,17 +1617,21 @@ The annotations after the id are what an orchestrator picks on:
   taken this second — a peer that has compacted from 90k to 20k since is
   exactly the wrong session to pass over.
 
-  A percentage appears **only** against a window you declare:
+  A percentage appears **only** against a window somebody stated: the size
+  Claude Code reports in its tool and Stop hook payloads (measured on 2.1.354;
+  D-284), or one you declare, which wins:
 
   ```sh
   export BUDDY_CONTEXT_WINDOW=1M     # or 200k, or a bare token count
   # repo/s-16c16a94  live  started 10h  seen 4s  …  prompt 90k/1.0M 9%  turn 4s
   ```
 
-  It is declared and not inferred because it cannot be inferred: a session
-  running the 1M-token variant writes the same model string into its transcript
-  as the 200k one, and 90,499 tokens is 45% of one window and 9% of the other.
-  Unset, the row prints the count and no percentage.
+  It is never inferred from the model: a session running the 1M-token variant
+  writes the same model string into its transcript as the 200k one, and 90,499
+  tokens is 45% of one window and 9% of the other. With neither, the row prints
+  the count and no percentage. So does a request no tool or Stop hook has
+  reported on yet, such as the last one of a turn read by the next prompt's hook,
+  whose payload carries no size: the percentage returns with the next tool call.
 
   The same count can tell a session when to hand its work to a successor
   (D-055). Declare a size on the one process that should hear it — the

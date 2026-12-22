@@ -529,7 +529,7 @@ func beatBeside(fb *fleetBeside, h hookInput, proc store.ProcRef, sub bool, env 
 	}
 	if known && me.Live() && h.Harness != "codex" {
 		if u, ok := lastUsage(h.TranscriptPath); ok {
-			_ = fb.st.RecordContext(h.SessionID, me.Incarnation, sampleOfUsage(u, env))
+			_ = fb.st.RecordContext(h.SessionID, me.Incarnation, sampleOfUsage(u, h, env))
 		}
 	}
 	if known && me.Live() && isBrowserTool(h.ToolName) {

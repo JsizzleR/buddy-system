@@ -210,10 +210,12 @@ CREATE TABLE IF NOT EXISTS dirty_warned (
 -- columns are token counts, a model id and two timestamps, because everything
 -- in this table is rendered into OTHER sessions' context windows.
 --
--- declared_window is the operator's declaration (BUDDY_CONTEXT_WINDOW), 0 when
--- undeclared. It is not derived from the model: measured 2026-09-20, a session
--- running the 1M-token variant records the same model string as the 200k one,
--- so a percentage inferred from that string would be a fabrication.
+-- declared_window is the operator's declaration (BUDDY_CONTEXT_WINDOW), else
+-- the size the harness reported on a hook payload (#212; the name predates
+-- that), 0 when neither said. It is not derived from the model: measured
+-- 2026-09-20, a session running the 1M-token variant records the same model
+-- string as the 200k one, so a percentage inferred from that string would be a
+-- fabrication.
 CREATE TABLE IF NOT EXISTS session_context (
 	session_id      TEXT PRIMARY KEY,
 	incarnation     TEXT NOT NULL,
@@ -2859,7 +2861,7 @@ type ContextSample struct {
 	CacheRead   int64
 	CacheWrite  int64
 	Output      int64
-	Window      int64 // operator-DECLARED window in tokens; 0 = undeclared
+	Window      int64 // the window in tokens, operator-DECLARED or harness-reported; 0 = neither said
 	// Cache5m and Cache1h are the tokens the turn WROTE into the prompt cache
 	// at each lifetime tier, raw from the transcript. Both zero: the harness
 	// recorded no tier and nothing about the cache is printed.
@@ -2933,7 +2935,16 @@ func (s *Store) RecordContext(sessionID, incarnation string, c ContextSample) er
 				incarnation=excluded.incarnation, observed=excluded.observed, turn_ms=excluded.turn_ms,
 				model=excluded.model, effort=excluded.effort, prompt=excluded.prompt,
 				cache_read=excluded.cache_read, cache_write=excluded.cache_write,
-				output=excluded.output, declared_window=excluded.declared_window,
+				output=excluded.output,
+				-- #212: a sample that names no window keeps the one already
+				-- stored for the SAME request (the prompt hook and a subagent's
+				-- call re-read a turn a tool hook sized); the prompt is compared
+				-- too, since two requests can share a millisecond. A newer request with no
+				-- window is unknown again: /model can change the window under an
+				-- unchanged model string.
+				declared_window=CASE WHEN excluded.declared_window=0 AND excluded.incarnation=session_context.incarnation
+					AND excluded.turn_ms=session_context.turn_ms AND excluded.prompt=session_context.prompt
+					THEN session_context.declared_window ELSE excluded.declared_window END,
 				cache_5m=CASE WHEN excluded.incarnation<>session_context.incarnation OR excluded.tier_ms>=session_context.tier_ms
 					THEN excluded.cache_5m ELSE session_context.cache_5m END,
 				cache_1h=CASE WHEN excluded.incarnation<>session_context.incarnation OR excluded.tier_ms>=session_context.tier_ms

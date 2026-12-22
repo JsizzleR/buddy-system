@@ -64,12 +64,19 @@ import (
 // freshness from the clock ("a reply more than N seconds old is stale"): the
 // file says it exactly.
 
-// sampleOfUsage is one usage record as the ledger stores it.
-func sampleOfUsage(u usageSample, env Env) store.ContextSample {
+// sampleOfUsage is one usage record as the ledger stores it. The window is the
+// operator's declaration, else what THIS hook's payload reported, else 0: the
+// store keeps what it already had for the same request, and says nothing for a
+// newer one (RecordContext).
+func sampleOfUsage(u usageSample, h hookInput, env Env) store.ContextSample {
+	window := declaredWindow(env.getenv(EnvContextWindow))
+	if window == 0 {
+		window = reportedWindow(h)
+	}
 	return store.ContextSample{
 		Observed: nowOf(env), TurnAt: u.At, Model: u.Model, Effort: u.Effort,
 		Prompt: u.Prompt, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite,
-		Output: u.Output, Window: declaredWindow(env.getenv(EnvContextWindow)),
+		Output: u.Output, Window: window,
 		Cache5m: u.Cache5m, Cache1h: u.Cache1h, TierAt: u.TierAt,
 		HandoffAt: declaredWindow(env.getenv(EnvHandoffAt)),
 	}
@@ -110,7 +117,7 @@ func sampleTurn(st *store.Store, h hookInput, env Env, r turnRead, withBase bool
 		// pass, D-033). A turn that ended before J registered cannot be J's.
 		since, fence = r.u.At, r.u.At
 		if si, known, err := st.SessionByID(h.SessionID); err == nil && known && si.Live() && !r.u.At.Before(si.Started) {
-			_ = st.RecordContext(h.SessionID, si.Incarnation, sampleOfUsage(r.u, env))
+			_ = st.RecordContext(h.SessionID, si.Incarnation, sampleOfUsage(r.u, h, env))
 			// THE BASE (D-038): the commit this session's tree was on as the
 			// turn ended, under the same fence as the footprint. Here and not
 			// on beat, which forks no git by design. Best effort: a HEAD that
@@ -865,7 +872,7 @@ func resampleFootprint(st *store.Store, h hookInput, me store.SessionInfo, known
 		return
 	}
 	if u, ok := lastUsage(h.TranscriptPath); ok && !u.At.Before(me.Started) {
-		_ = st.RecordContext(h.SessionID, me.Incarnation, sampleOfUsage(u, env))
+		_ = st.RecordContext(h.SessionID, me.Incarnation, sampleOfUsage(u, h, env))
 	}
 }
 

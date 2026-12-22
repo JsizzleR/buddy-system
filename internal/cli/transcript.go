@@ -34,7 +34,8 @@ import (
 // nothing in the file distinguishes them. The observed 90,499-token prompt is
 // 45% of one window and 9% of the other, so a percentage derived from the
 // model string is not an approximation, it is a fabrication. The denominator
-// is DECLARED by the operator (BUDDY_CONTEXT_WINDOW) or it is not printed.
+// is DECLARED by the operator (BUDDY_CONTEXT_WINDOW) or REPORTED by the harness
+// on the hook's own payload (reportedWindow), or it is not printed.
 //
 // BOUNDED, AND SILENT WHEN IT CANNOT BE SURE. Measured over the seven
 // transcripts of this project: files 0.6–2.3 MB, single lines up to 267 KB,
@@ -464,3 +465,35 @@ func declaredWindow(raw string) int64 {
 // is that no arithmetic downstream can wrap, not that a bigger window is
 // impossible.
 const maxDeclaredWindow = 1 << 40
+
+// reportedWindow is the context window Claude Code itself states on a hook
+// payload, `context_window.context_window_size`, in tokens; 0 when the payload
+// does not say (#212).
+//
+// IT TELLS THE VARIANTS APART, which the transcript cannot. Measured on
+// 2.1.354: two sessions whose payloads and transcripts both name
+// `claude-sonnet-5-6` reported 1000000 by default and 200000 under
+// CLAUDE_CODE_DISABLE_1M_CONTEXT=1. It is on PreToolUse, PostToolUse and Stop,
+// and NOT on UserPromptSubmit, SessionStart or SessionEnd.
+//
+// It is the WINDOW and never the usage, so the transcript is still read for
+// the prompt size. Anything that is not a whole positive number under the
+// declaration's own bound is "not reported": an unknown window prints no
+// percentage, and a guessed one prints a confident lie.
+//
+// A SUBAGENT'S CALL REPORTS NOTHING HERE. Its payload carries the parent's
+// session id and transcript, but whether its context_window is the parent's or
+// the subagent's own (which may run another model) was not measured, and the
+// row is the parent's.
+func reportedWindow(h hookInput) int64 {
+	if h.subagent() || len(h.ContextWindow) == 0 {
+		return 0
+	}
+	var w struct {
+		Size int64 `json:"context_window_size"`
+	}
+	if json.Unmarshal(h.ContextWindow, &w) != nil || w.Size <= 0 || w.Size > maxDeclaredWindow {
+		return 0
+	}
+	return w.Size
+}
