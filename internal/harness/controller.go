@@ -752,6 +752,13 @@ func (c *Controller) OperatorApprove(ctx context.Context, q Request) (Receipt, e
 	if q.Schema != Schema || !q.Identity.Same(c.saved.Identity) || q.Approval == nil {
 		return r, errors.New("approval requires captured identity")
 	}
+	// Every line on that descriptor lands here, so one that names another act
+	// is not taken for an approval by the approval it carries: an `interrupt`
+	// with a reused one sent accept (#224's cross-check). One naming no
+	// operation still passes: the descriptor itself says what it is for.
+	if q.Operation != "" && q.Operation != "approve" {
+		return r, errors.New("the operator channel takes approve only; send any other operation on the coordinator's control channel")
+	}
 	if c.broken != nil {
 		return r, c.broken
 	}

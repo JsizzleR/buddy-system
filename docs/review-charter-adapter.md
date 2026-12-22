@@ -120,17 +120,17 @@ charter does (D-128). The chosen set and why the rest stay in full: D-128.
 
 137. **A native server's error text is fenced where the error is made (D-198).** A Codex RPC
     error reply (`codexRPCError.Error()`), a Claude `control_response` error and a Claude
-    settings refusal (`claudeSettingsCompatibility`, whose refusals name the settings' own keys
+    settings refusal (`claudeSettingsCompatibility`, naming the settings' own keys
     and hook events) go through `fence.Line` at 512 bytes, a Claude result's subtype and
     terminal reason at 64 each, before the error becomes a receipt's `error` or
     `native_event.error` on the journal and the stream. `codexRPCError.raw` stays exact.
     Do not propose: fencing at the journal or the emitter as well (`fence.Line` is not
-    idempotent, and the emitter rewrites `error` from `err.Error()`); a server-written string
+    idempotent; the emitter rewrites `error`); a server's string
     spliced into an adapter error unfenced.
     A native id a receipt only displays (a Codex item and approval id, a Claude tool_use_id,
     approval id and result uuid) goes through `displayNativeID` (`fence.Field`, 128) where the
-    event is made (D-199); a Claude terminal reason the fence would alter is stored `unknown`,
-    since recovery compares the stored status against an enum. The KEYS (the Codex thread and
+    event is made (D-199); a Claude terminal reason the fence would alter is stored `unknown`:
+    recovery compares it to an enum. The KEYS (the Codex thread and
     turn ids, a request id) are sent back, so they are CHECKED where they arrive, never fenced
     (D-202): a turn id or string request id within `nativeKey` (1-128 of `[A-Za-z0-9._:/-]`,
     decoded), an integer id canonical, the thread id `fence.ValidSessionID`, also in
@@ -138,9 +138,10 @@ charter does (D-128). The chosen set and why the rest stay in full: D-128.
     reader, never from Send: a second sender races the deferred close of `c.events`); a bad
     request id alone gets the native deny/decline and `approval_refused`. Do not propose:
     fencing a key; a key check in `Identity.Valid`, `approvalIDKey` or journal reload (refuses
-    a whole older journal); storing a fenced value something compares against a fixed set.
+    older journals); storing a fenced value compared to a fixed set.
     D-207: a Codex field a state-moving method cannot read ends the transport; a request
-    with no refusal on offer pends as `observation_gap` (its turn or none), else ends. No drop.
+    with no refusal on offer pends as `observation_gap` (its turn or none), else ends. No drop. D-288:
+    allow reads past the amendment, never sends it; deny never sends `cancel`.
     A native child's stderr (worker, `--version` probe) reaches the adapter's stderr through
     a pump on a pipe of its own (D-200): each line `native stderr: ` plus `fence.Line` at
     1,024, 64 KiB per child, drained past it; Close finishes it before the close report.

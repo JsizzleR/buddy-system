@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -321,6 +322,29 @@ func TestControllerDefiniteApprovalRefusalAllowsDeny(t *testing.T) {
 	q.Approval.Decision = "deny"
 	if _, err = c.OperatorApprove(ctx, q); err != nil || b.approves != 2 {
 		t.Fatalf("denial lost after refused allowance: %v", err)
+	}
+}
+
+// A line on the operator channel that names another operation approves
+// nothing, whatever approval it carries; the same line naming approve does.
+func TestControllerOperatorLineNamingAnotherActApprovesNothing(t *testing.T) {
+	c, b, l, _ := controllerFixture(t)
+	ctx := context.Background()
+	a := Approval{ID: json.RawMessage(`3`), NativeSessionID: l.identity.SessionID, TurnID: "t1", Kind: "command"}
+	if _, err := c.Observe(ctx, Event{Kind: "approval", NativeSessionID: l.identity.SessionID, Approval: &a}); err != nil {
+		t.Fatal(err)
+	}
+	q := Request{Schema: Schema, Identity: l.identity, TurnID: "t1", Approval: &ApprovalDecision{ID: a.ID, NativeSessionID: a.NativeSessionID, TurnID: a.TurnID, Decision: "allow"}}
+	for _, operation := range []string{"interrupt", "inspect", "send", "Approve", "approve "} {
+		q.Operation = operation
+		r, err := c.OperatorApprove(ctx, q)
+		if err == nil || !strings.Contains(err.Error(), "takes approve only; send any other operation on the coordinator's control channel") || b.approves != 0 || b.interrupts != 0 || len(r.Approvals) != 1 {
+			t.Fatalf("a %q line was answered as an approval: %v, %d sent", operation, err, b.approves)
+		}
+	}
+	q.Operation = "approve"
+	if _, err := c.OperatorApprove(ctx, q); err != nil || b.approves != 1 {
+		t.Fatalf("positive control: %v, %d sent", err, b.approves)
 	}
 }
 func TestControllerUncertainBeginBlocksFreshStart(t *testing.T) {

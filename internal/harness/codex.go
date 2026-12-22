@@ -270,7 +270,7 @@ func (c *codexBackend) Capabilities() Capabilities {
 		"reconcile":              {Support: "unsupported", Reason: "the 0.160.0 history read (thread/read includeTurns) is unbounded; an oversized reply would end the live worker's transport, and a paged read is not qualified"},
 		"resume":                 resume,
 		"interrupt":              {Support: "experimental", Reason: "turn/interrupt with explicit native thread and turn IDs"},
-		"approval":               {Support: "experimental", Reason: "exact request-scoped command/file allow or deny only; no session or policy grants"},
+		"approval":               {Support: "experimental", Reason: "exact request-scoped command/file allow or deny only; no session or policy grants; a deny is refused where Codex offers no decline (every command approval measured): to stop that command, interrupt its turn while it is the active one"},
 		"attach":                 {Support: "unsupported", Reason: "only the worker launched by this adapter is controllable"},
 		"permission_grants":      {Support: "unsupported", Reason: "permission-profile requests are surfaced but never translated into broad grants"},
 		"peer_identity":          {Support: "unsupported", Reason: "wake text is explicitly peer data; app-server text input is not a native authenticated peer envelope"},
@@ -782,24 +782,19 @@ func (c *codexBackend) takeApproval(ctx context.Context, decision ApprovalDecisi
 		return nil, nil, errors.New("Codex approval detail is malformed")
 	}
 	if raw, present := detail["availableDecisions"]; present && jsonKind(raw) != "null" {
-		options, ok := jsonArray(raw)
+		offered, ok := codexDecisions(a.Kind, raw)
 		if !ok {
 			return nil, nil, errors.New("Codex approval detail is malformed")
 		}
-		available := false
-		for _, option := range options {
-			value, ok := jsonString(option)
-			if !ok {
-				// A list the adapter cannot read whole is no offer: skipping
-				// the non-string let ["accept",7] admit accept (the Codex
-				// re-verify).
-				return nil, nil, errors.New("Codex approval detail is malformed")
+		if !offered[native] {
+			if native == "decline" {
+				// Every command approval seen lists accept, the amendment and
+				// cancel, never decline (D-288). By Codex's source cancel also
+				// ends the turn, which a deny does not ask and its receipt
+				// would not show: refused, naming the control that does stop the
+				// active turn, where it lives, and what was measured of it.
+				return nil, nil, errors.New("Codex native request does not offer this decision: it offers no decline, so no answer was sent and the request stays pending; if its turn is the active one, an interrupt on the coordinator's control channel stops that whole turn (measured on 0.160.0 alone to resolve the request)")
 			}
-			if value == native {
-				available = true
-			}
-		}
-		if !available {
 			return nil, nil, errors.New("Codex native request does not offer this decision")
 		}
 	}
@@ -950,6 +945,41 @@ func codexDigest(method string, id, params json.RawMessage) [32]byte {
 	var d [32]byte
 	copy(d[:], h.Sum(nil))
 	return d
+}
+
+// codexAmendment is the one decision Codex lists as an object that an answer
+// may read past: "accept, and let commands like this run without asking". It
+// is never sent. Codex offers it on every command approval measured (19 of 19
+// on 0.160.0; 0.179.0), so calling its list malformed, as D-207 did, left the
+// operator's allow undeliverable on every one of them (#224, D-288).
+const codexAmendment = "acceptWithExecpolicyAmendment"
+
+// codexDecisions reads the decisions a listed request offers as strings, or
+// not ok where the list holds anything it cannot read: skipping what it did not
+// know let ["accept",7] admit accept (the Codex re-verify, D-207). The only
+// objects read past are a command approval's amendments: that key alone (as
+// the decoder leaves it: of a repeated key, the last), its value an object.
+// Another object (a network policy amendment, unmeasured), an
+// extra key, or an amendment on a file change, which has none, is malformed.
+// codexOffersDecline stays its own reader on purpose: it only ever sends a
+// refusal, so an entry it cannot read beside a decline must not withhold it.
+func codexDecisions(method string, raw json.RawMessage) (map[string]bool, bool) {
+	options, ok := jsonArray(raw)
+	if !ok {
+		return nil, false
+	}
+	offered := map[string]bool{}
+	for _, option := range options {
+		if value, ok := jsonString(option); ok {
+			offered[value] = true
+			continue
+		}
+		object, ok := codexObject(option)
+		if !ok || method != "item/commandExecution/requestApproval" || len(object) != 1 || jsonKind(object[codexAmendment]) != "object" {
+			return nil, false
+		}
+	}
+	return offered, true
 }
 
 // codexOffersDecline reports whether a command or file-change request

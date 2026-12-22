@@ -8,6 +8,8 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -967,6 +969,127 @@ func TestCodexApproveOfferedDecisionsExactKey(t *testing.T) {
 	d = ApprovalDecision{ID: json.RawMessage(`4`), NativeSessionID: id, TurnID: "turn/one", Decision: "allow"}
 	if err := c.Approve(context.Background(), d); err == nil || !strings.Contains(err.Error(), "malformed") {
 		t.Fatalf("allow over a mixed list: %v", err)
+	}
+}
+
+// codexCommandDecisions has the shape of the list Codex 0.179.0 sent with a
+// command approval (#224), and 0.160.0 with each of 19; its argv is made up.
+const codexCommandDecisions = `["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["/usr/bin/python3","-c","pass"]}},"cancel"]`
+
+// codexAsk lists one approval request on a fresh backend and returns the
+// operator's decision on it, still to be made. A fresh one per list: a request
+// id reused with other params is refused before Approve reads anything.
+func codexAsk(t *testing.T, method, decisions string) (*codexBackend, *fakeCodexProcess, ApprovalDecision) {
+	t.Helper()
+	c, p, l := codexFixture(t)
+	id := codexStart(t, c, l)
+	p.frame(json.RawMessage(`{"id":3,"method":"` + method + `","params":{"threadId":"` + id + `","turnId":"turn/one","availableDecisions":` + decisions + `}}`))
+	if e := codexEvent(t, c); e.Kind != "approval" {
+		t.Fatalf("listed: %#v", e)
+	}
+	return c, p, ApprovalDecision{ID: json.RawMessage(`3`), NativeSessionID: id, TurnID: "turn/one", Decision: "allow"}
+}
+
+// An operator's allow reaches a command approval whose list carries the
+// amendment, as plain accept; any other entry that is no string still makes
+// the list malformed, and so does an amendment on a file change, which has
+// none (the Codex design pass).
+func TestCodexApproveReadsTheAmendmentAndNeverSendsIt(t *testing.T) {
+	const command, file = "item/commandExecution/requestApproval", "item/fileChange/requestApproval"
+	const amendment = `{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["python3"]}}`
+	for _, tc := range []struct{ name, method, list, decision, wrote, refused string }{
+		{"measured", command, codexCommandDecisions, "allow", "accept", ""},
+		{"two-amendments", command, `["accept",` + amendment + `,` + amendment + `]`, "allow", "accept", ""},
+		{"repeated-key", command, `["accept",{"acceptWithExecpolicyAmendment":7,"acceptWithExecpolicyAmendment":{}}]`, "allow", "accept", ""},
+		{"no-list", command, `null`, "allow", "accept", ""},
+		{"decline-offered", command, `["decline",` + amendment + `]`, "deny", "decline", ""},
+		{"file-strings", file, `["accept","decline"]`, "allow", "accept", ""},
+		{"no-accept", command, `[` + amendment + `,"cancel"]`, "allow", "", "does not offer this decision"},
+		{"session-only", command, `["acceptForSession","cancel"]`, "allow", "", "does not offer this decision"},
+		{"file-amendment", file, `["accept",` + amendment + `]`, "allow", "", "malformed"},
+		{"number-after", command, `["accept",` + amendment + `,7]`, "allow", "", "malformed"},
+		{"null-entry", command, `["accept",null]`, "allow", "", "malformed"},
+		{"array-entry", command, `["accept",["acceptWithExecpolicyAmendment"]]`, "allow", "", "malformed"},
+		{"empty-object", command, `["accept",{}]`, "allow", "", "malformed"},
+		{"network-policy", command, `["accept",{"applyNetworkPolicyAmendment":{"network_policy_amendment":{}}}]`, "allow", "", "malformed"},
+		{"extra-key", command, `["accept",{"acceptWithExecpolicyAmendment":{},"decline":{}}]`, "allow", "", "malformed"},
+		{"another-case", command, `["accept",{"AcceptWithExecpolicyAmendment":{}}]`, "allow", "", "malformed"},
+		{"value-no-object", command, `["accept",{"acceptWithExecpolicyAmendment":["python3"]}]`, "allow", "", "malformed"},
+		{"value-null", command, `["accept",{"acceptWithExecpolicyAmendment":null}]`, "allow", "", "malformed"},
+		{"deny-unreadable", command, `["decline",7]`, "deny", "", "malformed"},
+		{"no-array", command, `{"accept":true}`, "allow", "", "malformed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, p, d := codexAsk(t, tc.method, tc.list)
+			d.Decision = tc.decision
+			before := len(p.allWrites())
+			err := c.Approve(context.Background(), d)
+			writes := p.allWrites()[before:]
+			if tc.refused != "" {
+				// Nor may an allow be told about a decline it did not ask.
+				if !errors.Is(err, ErrNotSubmitted) || !strings.Contains(err.Error(), tc.refused) || strings.Contains(err.Error(), "offers no decline") || len(writes) != 0 {
+					t.Fatalf("want %q refused before transport: %v, wrote %s", tc.refused, err, writes)
+				}
+				return
+			}
+			if err != nil || len(writes) != 1 || string(writes[0]) != `{"id":3,"result":{"decision":"`+tc.wrote+`"}}` {
+				t.Fatalf("want exactly %s: %v, wrote %s", tc.wrote, err, writes)
+			}
+		})
+	}
+}
+
+// Codex offers no decline on a command, so a deny there is refused before
+// transport, promising nothing; the request stays listed and the operator's
+// allow after it still goes out. Through the controller, whose pending list
+// and journal are what the operator reads.
+func TestCodexDenyWithNoDeclineKeepsTheRequestPending(t *testing.T) {
+	b, p, launch := codexFixture(t)
+	spawn := b.start
+	b.start = func(ctx context.Context, auth *LaunchAuthorization, exe string, args []string, cwd string, env []string) (codexProcess, error) {
+		if err := fakeSpawn(auth); err != nil {
+			return nil, err
+		}
+		return spawn(ctx, auth, exe, args, cwd, env)
+	}
+	path := filepath.Join(t.TempDir(), "receipt.json")
+	c, err := NewController(b, &fakeLedger{queued: true}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), liveBound)
+	defer cancel()
+	start, err := c.Start(ctx, "codex", launch, "deny")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := start.Identity.SessionID
+	p.frame(json.RawMessage(`{"id":3,"method":"item/commandExecution/requestApproval","params":{"threadId":"` + id + `","turnId":"turn/one","availableDecisions":` + codexCommandDecisions + `}}`))
+	r, err := c.Observe(ctx, codexEvent(t, b))
+	if err != nil || len(r.Approvals) != 1 {
+		t.Fatalf("listed: %v %#v", err, r.Approvals)
+	}
+	q := Request{Schema: Schema, ID: "deny", Operation: "approve", Identity: start.Identity, Approval: &ApprovalDecision{ID: json.RawMessage(`3`), NativeSessionID: id, TurnID: "turn/one", Decision: "deny"}}
+	before := len(p.allWrites())
+	r, err = c.OperatorApprove(ctx, q)
+	// The whole advice: each clause of it is one the operator acts on.
+	const told = "it offers no decline, so no answer was sent and the request stays pending; if its turn is the active one, an interrupt on the coordinator's control channel stops that whole turn (measured on 0.160.0 alone to resolve the request)"
+	if !errors.Is(err, ErrNotSubmitted) || !strings.Contains(r.Error, told) {
+		t.Fatalf("deny: %v %q", err, r.Error)
+	}
+	if r.ApprovalDelivery == nil || r.ApprovalDelivery.State != "not_submitted" || len(r.Approvals) != 1 || len(p.allWrites()) != before {
+		t.Fatalf("a refused deny was sent or lost its request: %#v", r)
+	}
+	journal, err := os.ReadFile(path + ".events")
+	if err != nil || !strings.Contains(string(journal), `"state":"not_submitted"`) {
+		t.Fatalf("the refusal is not in the journal: %v", err)
+	}
+	q.ID, q.Approval.Decision = "allow", "allow"
+	r, err = c.OperatorApprove(ctx, q)
+	writes := p.allWrites()[before:]
+	if err != nil || r.ApprovalDelivery.State != "submitted" || len(r.Approvals) != 0 || len(writes) != 1 || string(writes[0]) != `{"id":3,"result":{"decision":"accept"}}` {
+		t.Fatalf("allow after a refused deny: %v %#v, wrote %s", err, r.ApprovalDelivery, writes)
 	}
 }
 

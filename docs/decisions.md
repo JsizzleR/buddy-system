@@ -19781,3 +19781,43 @@ D-058 found the lane's exec path named by its version, so only argv[0] said clau
 - skill: none
 - USAGE: "Mail under Code Mode"
 - amends: D-195 ("a PostToolUse whose `tool_use_id` starts `repl_`"); D-284's open item on the `toolu_cc_` ids is closed
+
+## D-288 — An operator's allow reaches a Codex command approval again: `Approve` reads past the policy amendment Codex lists as an object and never sends it; a deny there is still refused, now saying that Codex offers no decline (issue #224; amends D-207)
+
+2026-12-22 (UTC) · lane codex-approval (Opus 5.6), under orchestrator 30ded36f, class code, tier full, on 09675b9 (run r1221a). The operator, in the orchestrator's pane: "work the remaining issues", and at 02:39Z "launch the codex runs"; the orchestrator assigned #224 inside both.
+
+**The defect, measured.** Codex 0.179.0, through the adapter, listed a command approval's decisions as `["accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": [argv]}}, "cancel"]`. D-207 calls a list holding any entry that is no string malformed, since skipping one let `["accept",7]` admit accept. So the operator's allow was refused before transport. It failed closed: nothing ran. All 19 command approvals in the 2026-10-13 archive (0.160.0, direct calls) carry the same three entries, so none like them has been answerable since D-207 landed on 2026-11-17. No Go test gave `Approve` that list (the fixture provider's self-test holds it, for its own matcher), and no suite that answers an approval is recorded as run in between.
+
+**What it does now.**
+- `codexDecisions` reads the list. A string is an offer. One kind of object is read past: a COMMAND approval's `acceptWithExecpolicyAmendment`, that key alone, its value an object (a repeat of it, or of its key, is not refused: `accept` must still stand beside it as a string). It is never an offer, so no input makes the adapter send it.
+- Anything else still makes the list malformed: a number, null, an array, another object, an extra key, the key in another case, and the amendment on a file change, which has none.
+- Allow sends plain `accept`, only where `accept` is listed or there is no list, as before.
+
+**A deny.** Codex offers `cancel` on a command and no `decline`, so a deny is refused, as before; the error now says that no answer was sent, that the request stays pending, and that an `interrupt` on the coordinator's channel stops the whole turn while it is the active one. That resolves the request: measured once, on 0.160.0 (the archive's interrupted suite: the turn ends `interrupted`, then `serverRequest/resolved` names the request, and the command never ran), and on no later build. Cut:
+- Sending `cancel`. Codex's source says it also interrupts the turn at once. The operator who typed deny did not ask that, and the journal's intent would say deny.
+- Sending `decline` unlisted. 0.179.0's source takes it without checking its own list; no other build was read, and the receipt would not say that it was never offered.
+
+**Read in Codex's source at rust-v0.179.0, not measured.** The default list never holds `decline`. With extra permissions asked it is accept and cancel. A network approval's also holds `acceptForSession` and may hold `applyNetworkPolicyAmendment`, an object: it stays malformed on purpose, unmeasured through the adapter.
+
+**An operator line that names another act approves nothing.** Every line on the operator descriptor goes to `OperatorApprove`, which never read the operation: an `interrupt` carrying a reused approval sent accept. It is refused now, naming the channel that takes it; a line with no operation passes as before.
+
+**Two readers of one list.** `codexOffersDecline` still skips what it cannot read: it only ever sends a refusal, and holding it to a whole list could end a worker's transport, or leave a gap, over a request it can decline today.
+
+**The contract id stays `codex-app-server-v2.1`.** An exception to D-079, not a reading of it: it bumps the id "on any argv, wire, settings-grammar or gate change", and spares only a version-keyed parse rule whose outcomes a committed replay proves the same on every measured frame. This rule is not version-keyed and changes an outcome. What decides is the adapter each record was qualified on, not the commit before this one. All four Codex records (2026-10-13 to 2026-10-29) predate D-207, and their adapters answered this list with `accept` (0.162.1's source commit is not in this repository; `codex.go`'s history shows no change between it and D-207). D-207 broke that without a bump; for this list, this puts it back. (Those adapters also sent `accept` past a network amendment or a 7; this one refuses both.) The 0.162.1, 0.164.0 and 0.165.0 records hold a fresh approval answered through the adapter (`fresh_approval_control`, `fresh_turn_and_approval`), and 0.160.0's archive its 19 lists. The replay D-079 asks for is one list as a Go test, bound to no version: the lists of the later three were not kept, so that they were the same is inferred. A bump would refuse every record over an answer each one was qualified on.
+
+**Recorded open.** Found by the panel, before this change too: of an exact duplicate `availableDecisions` key the last is read, so a hostile server can hide a decline-only list behind a null; and an approval whose write lock is not had in time is consumed unanswered (reported unknown, never sent). Interrupting a pending approval is not measured after 0.160.0; #219's interrupted suite does that.
+
+**Measured with the fix, 0.179.0, 2026-12-22** (lane codex-approval_2, #219's probe, adapter source as here): an operator's allow answered two approvals carrying the three-entry list, one of a command inside a script and one direct; both commands ran only after it, and both turns completed.
+
+**Checks.** `internal/harness` passes, plain and under `-race`; `cmd/buddy-adapter` passes. New: `TestCodexApproveReadsTheAmendmentAndNeverSendsIt` (20 lists, the answer's bytes compared, a refusal writing nothing) and `TestCodexDenyWithNoDeclineKeepsTheRequestPending` (through the controller: refused, journaled, still pending, then allowed) and `TestControllerOperatorLineNamingAnotherActApprovesNothing`. Mutation by build overlay, after a passing control: 21 of 21 killed.
+
+**Review (full).** Codex@xhigh design (gpt-6.3-astra, adapter charter, 92 s): 4 raised, 3 fixed (the error promises no native effect; the amendment is read on commands only; the deny tested through the controller), 1 answered (the contract id, above). Panel@opus, two read-only lenses (a hostile server and replay; the tests and the claims): 14 raised, 12 fixed, 2 answered (recorded open). Among the fixed: a test gap, where an allow could be told Codex offers no decline; two false statements here on what tests and suites had run; a sentence cut from USAGE and "No drop." from GIVEN 137, both put back. Codex@xhigh code (74 s): 3 raised, 2 fixed (USAGE on a request with no list; the refused deny's words tested whole), 1 answered (the contract id: evidence added, the inference named). Cross-check by claude-opus-5-6, a fresh context, standing in for Fable (usage limit) on the operator's word of 02:55Z ("yes use opus 5.6 for #224 too"): 10 raised, 10 fixed, among them the interrupt's effect, called unconfirmed over an archive that measured it, and the operator line above. Codex@xhigh re-verify of the folds, one round (82 s): 3 raised, 3 fixed (two test gaps, one sentence of USAGE).
+
+### Where it lives
+- code: `internal/harness/codex.go` (`codexDecisions`, `takeApproval`, the `approval` capability's reason), `internal/harness/controller.go` (`OperatorApprove`)
+- tests: `internal/harness/native_drop_test.go`, `internal/harness/controller_test.go`
+- docs: USAGE "Structured adapters", the approval paragraph
+- GIVEN: 137 (the adapter part's D-207 sentence, the core stub's numbers)
+- skill: none
+- index: CLAUDE.md "Codex, adapter" line
+- amends: D-207 (`Approve`: a list with an entry that is no string is malformed), D-079 (one exception)

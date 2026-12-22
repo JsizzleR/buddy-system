@@ -3549,7 +3549,14 @@ the transport ends
 (D-207). The pending list in a
 receipt carries a `detail_sha256` and a fenced summary of at most 512 bytes.
 Exact detail travels once, in the `native_event`, up to 16 KiB; beyond that it
-is marked `detail_omitted`. Coordinator stdin cannot approve. An operator UI may
+is marked `detail_omitted`. Every Codex command approval measured lists
+`accept`, an amendment (allow, and stop asking for such commands) and `cancel`:
+an allow sends plain `accept`, never the amendment. Where a list
+offers no `decline`, a deny is refused and the request stays pending; an
+`interrupt` on coordinator stdin stops its turn while that is the active one
+(measured on 0.160.0 alone to resolve the request). A listed request offering
+any other object, as a network approval may, takes no operator answer (D-288). Coordinator stdin
+cannot approve, and an operator line naming another operation is refused. An operator UI may
 explicitly pass an inherited descriptor with `--operator-fd N` (N at least 3);
 keep it separate from peer/model streams. The descriptor must be open READ-ONLY
 (a pipe, FIFO, character device or regular file), and is checked and marked
