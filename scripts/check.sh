@@ -162,6 +162,29 @@ if [ "$run_hermetic" = 1 ]; then
   unsafe=$(cdscan .githooks/* scripts/*.sh || true)
   [ -z "$unsafe" ] || { echo "check.sh: CDPATH-unsafe cd — use \`CDPATH= cd -- \"\$(dirname -- \"\$0\")/..\"\` (see scripts/lib.sh):" >&2; echo "$unsafe" >&2; exit 1; }
 
+  # ECHO GATE, source-shape (#227). macOS /bin/sh's echo acts on a backslash
+  # escape in its argument (dash's too): `\n` forges a line and `\c` ends the
+  # output, newline and all. check-env-check's GREEN line named a `\\cd` case,
+  # so its report was cut there and the next check's `ok` was joined to it in
+  # every hermetic tier log; the check passed, so nothing failed. Reads the QUOTED text
+  # straight after echo in the done-checks: an unquoted `\n` loses its backslash
+  # to the shell, and a value's own backslash is not visible to a grep. It also
+  # reports two harmless shapes, none in the tree: an escape inside a `$(...)`
+  # in that text, and a fixture's own text that spells such an echo; use printf,
+  # or a variable, there too (Codex code pass). The control pins which lines come
+  # back, as the CDPATH gate's does: both quotes, a trailing comment and a `\"`
+  # before the escape are reported; a comment, printf, and an echo whose escape
+  # stands in a LATER word are not. It is the scan's SECOND file, so a scan of
+  # the first alone fails it. The verb arrives as an argument, so no line here
+  # spells the shape.
+  echoscan() { grep -nHE "echo +(\"([^\"]|\\\\\")*|'[^']*)\\\\[abcefnrtv0]" "$@" | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#'; }
+  echoctl=$(mktemp -t echo-control.XXXXXX)
+  printf '%s "a \\\\cd"\n%s '"'"'a\\nb'"'"' # why\n  # %s "a\\n"\nprintf "%%s\\n" "a\\cd"\n%s "$v" | tr "\\n" " "\n%s "(\\"b\\", \\\\cd)"\n' echo echo echo echo echo > "$echoctl"
+  ctlhit=$(echoscan /dev/null "$echoctl" | sed 's/^[^:]*:\([0-9][0-9]*\):.*$/\1/' | tr '\n' ' ' || true); rm -f "$echoctl"
+  [ "$ctlhit" = "1 2 6 " ] || { echo "check.sh: the echo scan reported line(s) '$ctlhit' of its six-line control, want '1 2 6 ' — the gate is broken, not the tree" >&2; exit 1; }
+  escaped=$(echoscan scripts/check.sh scripts/check-*.sh || true)
+  [ -z "$escaped" ] || { printf '%s\n' "check.sh: an echo whose text holds a backslash escape, which macOS sh acts on — use printf '%s\\n' (#227):" "$escaped" >&2; exit 1; }
+
   # GIT-ENV GATE, source-shape (#49). Every package that may run git — it
   # imports os/exec and names "git" anywhere, in a test or in the code its tests
   # drive in-process — must call `testguard.ScrubGitEnv()` as a statement
