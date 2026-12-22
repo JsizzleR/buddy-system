@@ -14,6 +14,18 @@ import (
 	"testing"
 )
 
+// The fixture check reads the whole environment, so one proxy variable in the
+// shell that runs these tests would fail every positive control and satisfy
+// every candidate_outside_fixture row for the wrong reason (#229's code pass).
+func init() {
+	for _, entry := range os.Environ() {
+		if fixtureEnvironment("claude", []string{entry}) != nil {
+			name, _, _ := strings.Cut(entry, "=")
+			os.Unsetenv(name)
+		}
+	}
+}
+
 // withCandidate binds c for one test and undoes the binding and the record
 // set it replaced.
 func withCandidate(t *testing.T, c QualificationCandidate) error {
@@ -249,6 +261,26 @@ func TestCandidateCodexFixture(t *testing.T) {
 		{"hook-element-after-provider", strings.Replace(codexFixtureConfig, "wire_api = \"responses\"\n",
 			"wire_api = \"responses\"\n[[hooks.PreToolUse]]\nbase_url = \"https://api.openai.com/v1\"\n", 1), ""},
 		{"multi-line-string", codexFixtureConfig + codexFixtureHooks + "[notes]\nx = \"\"\"\n[model_providers.buddy_fixture]\nbase_url = \"https://x\"\n\"\"\"\n", "candidate_outside_fixture"},
+		// #229: names a TOML reader takes for profile, profiles or
+		// model_providers, spelled so the scan did not.
+		{"quoted-profile-key", "\"profile\" = \"live\"\n" + codexFixtureConfig, "candidate_outside_fixture"},
+		{"literal-quoted-profile-key", "'profile' = \"live\"\n" + codexFixtureConfig, "candidate_outside_fixture"},
+		{"spaced-profiles-table", codexFixtureConfig + "[profiles . live]\nmodel_provider = \"openai\"\n", "candidate_outside_fixture"},
+		{"quoted-profiles-table", codexFixtureConfig + "[\"profiles\".live]\nmodel_provider = \"openai\"\n", "candidate_outside_fixture"},
+		// TOML reads the first table as live's, and selects the second.
+		{"quoted-provider-table", strings.NewReplacer(`"buddy_fixture"`, `"'live'"`, "[model_providers.buddy_fixture]", "[model_providers.'live']").Replace(codexFixtureConfig) +
+			"[model_providers.\"'live'\"]\nbase_url = \"https://example.org/v1\"\n", "candidate_outside_fixture"},
+		// Shapes by which the selected provider's real table, or a header or
+		// key after them, was not where the scan looked (#229's panel).
+		{"dotted-provider-id", strings.NewReplacer(`"buddy_fixture"`, `"a.b"`, "[model_providers.buddy_fixture]", "[model_providers.a.b]").Replace(codexFixtureConfig), "candidate_outside_fixture"},
+		{"key-under-model-providers", codexFixtureConfig + "[model_providers]\nreal = 1\n", "candidate_outside_fixture"},
+		{"quoted-provider-key", codexFixtureConfig[:strings.Index(codexFixtureConfig, "[features]")] + "\"base_url\" = \"https://x\"\n", "candidate_outside_fixture"},
+		{"multi-line-inline-table", strings.Replace(codexFixtureConfig, "wire_api", "http_headers = {\nwire_api", 1), "candidate_outside_fixture"},
+		{"multi-line-array", strings.Replace(codexFixtureConfig, "model = ", "x = [\n[1.5]]\nmodel = ", 1), "candidate_outside_fixture"},
+		{"quoted-key-holding-equals", codexFixtureConfig + "\"x=y\" = [\n[1.5]]\n", "candidate_outside_fixture"},
+		{"dotenv", codexFixtureConfig, "candidate_outside_fixture"},
+		{"inline-profiles", "profiles = { live = { model_provider = \"openai\" } }\n" + codexFixtureConfig, "candidate_outside_fixture"},
+		{"inline-providers", "model_providers = { x = { base_url = \"https://x\" } }\n" + codexFixtureConfig, "candidate_outside_fixture"},
 		{"package-addition", codexFixtureConfig, "package_mismatch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -261,6 +293,11 @@ func TestCandidateCodexFixture(t *testing.T) {
 			withAdmissions(t)
 			if err := withCandidate(t, QualificationCandidate{Harness: "codex", Version: "0.170.0", Artifact: exe, SHA256: sha(t, exe)}); err != nil {
 				t.Fatal(err)
+			}
+			if tc.name == "dotenv" {
+				if err := os.WriteFile(filepath.Join(filepath.Dir(hooks), ".env"), []byte("HTTP_PROXY=http://x\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if tc.name == "package-addition" {
 				if err := os.WriteFile(filepath.Join(filepath.Dir(exe), "extra"), []byte("x"), 0755); err != nil {
@@ -278,6 +315,141 @@ func TestCandidateCodexFixture(t *testing.T) {
 				t.Fatalf("got %v, want %s", err, tc.want)
 			}
 		})
+	}
+}
+
+// #229: Codex reserves its own provider ids, so a loopback base_url in a table
+// under one need not be where the requests go. The control is the
+// same config under an id Codex does not reserve.
+func TestCandidateCodexBuiltinProviderRefuses(t *testing.T) {
+	for id, want := range map[string]string{"buddy_fixture": "", "openai-fixture": "",
+		"openai": "candidate_outside_fixture", "ollama": "candidate_outside_fixture", "lmstudio": "candidate_outside_fixture",
+		"amazon-bedrock": "candidate_outside_fixture", "amazon-bedrock-runtime": "candidate_outside_fixture", "gcp": "candidate_outside_fixture"} {
+		t.Run(id, func(t *testing.T) {
+			hooks := filepath.Join(t.TempDir(), "hooks.json")
+			config := strings.ReplaceAll(codexFixtureConfig, "buddy_fixture", id)
+			if err := os.WriteFile(filepath.Join(filepath.Dir(hooks), "config.toml"), []byte(config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := qualificationFixture("codex", Launch{HookConfig: hooks})
+			if AdmissionCode(err) != want || want == "" && err != nil {
+				t.Fatalf("got %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+// Codex reaches the environment check too: a good config, then one proxy.
+func TestCandidateCodexEnvironmentRefuses(t *testing.T) {
+	hooks := filepath.Join(t.TempDir(), "hooks.json")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(hooks), "config.toml"), []byte(codexFixtureConfig), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := qualificationFixture("codex", Launch{HookConfig: hooks}); err != nil {
+		t.Fatalf("positive control: %v", err)
+	}
+	t.Setenv("HTTPS_PROXY", "http://sentinel:1")
+	err := qualificationFixture("codex", Launch{HookConfig: hooks})
+	if AdmissionCode(err) != "candidate_outside_fixture" || !strings.Contains(err.Error(), "inherited HTTPS_PROXY:") || strings.Contains(err.Error(), "sentinel") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// The refusal quotes the config's own key: one bounded line, no bidi override.
+func TestCandidateCodexRefusalIsBounded(t *testing.T) {
+	hooks := filepath.Join(t.TempDir(), "hooks.json")
+	config := "\"\u202e" + strings.Repeat("x", 60000) + "\" = 1\n" + codexFixtureConfig
+	if err := os.WriteFile(filepath.Join(filepath.Dir(hooks), "config.toml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := qualificationFixture("codex", Launch{HookConfig: hooks})
+	if err == nil || !strings.Contains(err.Error(), "Codex fixture config sets") ||
+		len(err.Error()) > nativeErrorCap+128 || strings.Contains(err.Error(), "\u202e") {
+		t.Fatalf("%d bytes: %.200v", len(err.Error()), err)
+	}
+}
+
+// #229: a variable that can send the native's requests past the loopback
+// fixture refuses before anything runs, on start and resume, naming the
+// variable and never its value. The empty row is the control: the same launch
+// starts. CLAUDE_CODE_USE_NEXT is no real name: a candidate's release may add
+// one no list here holds.
+func TestCandidateEnvironmentRefuses(t *testing.T) {
+	names := []string{"CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_BEDROCK",
+		"CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_CODE_USE_NEXT",
+		"ANTHROPIC_UNIX_SOCKET", "ANTHROPIC_PROFILE", "ANTHROPIC_CONFIG_DIR", "HTTP_PROXY", "https_proxy", "ALL_PROXY"}
+	for _, name := range names {
+		for _, value := range []string{"", "0", "sentinel-7f3a"} {
+			for _, mode := range []string{"start", "resume"} {
+				t.Run(name+"="+value+"/"+mode, func(t *testing.T) {
+					b, launch, ctx := claudeFixture(t)
+					exe := b.(*claudeBackend).executable
+					marker := filepath.Join(t.TempDir(), "runs")
+					countingClaude(t, b, marker)
+					if mode == "resume" {
+						if err := os.WriteFile(exe, []byte(strings.ReplaceAll(mustRead(t, exe), "--session-id", "--resume")), 0700); err != nil {
+							t.Fatal(err)
+						}
+					}
+					withAdmissions(t)
+					t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9")
+					t.Setenv(name, value)
+					if err := withCandidate(t, QualificationCandidate{Harness: "claude", Version: claudeContractVersion, Artifact: exe, SHA256: sha(t, exe)}); err != nil {
+						t.Fatal(err)
+					}
+					var err error
+					if mode == "resume" {
+						_, err = b.Resume(ctx, launch, launch.NativeSessionID, testAuthorization(t))
+					} else {
+						_, err = b.Start(ctx, launch, testAuthorization(t))
+					}
+					if value == "" {
+						if err != nil || executions(t, marker) < 2 {
+							t.Fatalf("positive control: %v runs=%d", err, executions(t, marker))
+						}
+						return
+					}
+					if AdmissionCode(err) != "candidate_outside_fixture" || !strings.Contains(err.Error(), "refuses inherited "+name+":") ||
+						strings.Contains(err.Error(), "sentinel") || executions(t, marker) != 0 {
+						t.Fatalf("got %v with %d runs", err, executions(t, marker))
+					}
+				})
+			}
+		}
+	}
+	// Outside the candidate route the provider is the operator's business.
+	t.Run("production", func(t *testing.T) {
+		b, launch, ctx := claudeFixture(t)
+		t.Setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+		if _, err := b.Start(ctx, launch, testAuthorization(t)); err != nil {
+			t.Fatalf("a production launch was refused for its provider: %v", err)
+		}
+	})
+}
+
+func TestFixtureEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		harness, entry string
+		refused        bool
+	}{
+		{"claude", "CLAUDE_CODE_USE_BEDROCK=1", true},
+		{"claude", "CLAUDE_CODE_USE_BEDROCK=", false},
+		{"claude", "ANTHROPIC_BEDROCK_BASE_URL=https://x", false}, // inert without its switch
+		{"claude", "CLAUDE_CODE_USEFUL=1", false},
+		{"claude", "NO_PROXY=127.0.0.1", false},
+		{"codex", "CLAUDE_CODE_USE_BEDROCK=1", false}, // not Codex's
+		{"codex", "HTTPS_PROXY=http://x", true},
+		{"codex", "http_proxy=http://x", true},
+		{"codex", "PATH=/bin", false},
+	} {
+		if err := fixtureEnvironment(tc.harness, []string{"HOME=/x", tc.entry}); (err != nil) != tc.refused {
+			t.Errorf("%s %s: %v", tc.harness, tc.entry, err)
+		}
+	}
+	// A name is untrusted text: a newline in one must not start a line.
+	err := fixtureEnvironment("claude", []string{"CLAUDE_CODE_USE_X\nbuddy-adapter: forged=sentinel"})
+	if err == nil || strings.ContainsAny(err.Error(), "\n") || strings.Contains(err.Error(), "sentinel") {
+		t.Errorf("name not fenced, or value shown: %v", err)
 	}
 }
 

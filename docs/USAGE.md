@@ -3128,13 +3128,11 @@ For Claude, put that exact command in an explicit settings JSON file, with a
 synchronous `PreToolUse` matcher naming `Edit`, `Write` and `NotebookEdit`. The
 matcher must be `""`, `*`, `.*`, an exact `|`/`,` list naming all three, or
 the anchored literal alternation `^(Edit|Write|NotebookEdit)$`; any other
-pattern refuses (D-077: a plain matcher is an exact list natively, a regexp to
-Go). Keys are exact and case-sensitive, with no duplicates. `async` must be absent or `false`, and `timeout` must be
-10-600 seconds. The bounded settings contract accepts only `hooks`, false `disableAllHooks` and
+pattern refuses (D-077). Keys are exact, case-sensitive and unique. `async` must be absent or `false`, and `timeout` must be
+10-600 seconds. The settings contract accepts only `hooks`, false `disableAllHooks` and
 `allowManagedHooksOnly`, and an `enabledPlugins` map whose values are false.
-It refuses other settings, enabled plugins/Mods, asynchronous hooks and native
-lifecycle handlers. The controller owns lifecycle translation. Claude is
-launched with empty user/project setting sources and explicit empty MCP config.
+Anything else refuses, native lifecycle handlers included: the controller owns
+lifecycle translation. Claude is launched with empty user/project setting sources and explicit empty MCP config.
 
 The hook admits a payload `cwd` physically inside the worktree but not below a
 nested `.git`, git directory or mount, where the gate may judge from another
@@ -3190,11 +3188,10 @@ Correlations die with the backend, so nothing pairs a tool use with a result
 across a resume. A completion queued under another launch generation is
 discarded as lost coverage. Buddy's transaction refuses any token but the
 captured live one.
-After native initialization and before input, the adapter requests `get_settings`
-and applies that same bounded contract to the effective settings. This includes
-managed policy: `allowManagedHooksOnly: true` refuses even when the flag hooks
-still appear configured. Missing/unsupported native settings also refuse. The
-check establishes a configuration observation, not that a hook ran. Claude also
+After native initialization and before input, the adapter holds the `get_settings`
+reply to that same contract, managed policy included: `allowManagedHooksOnly: true`
+refuses even when the flag hooks still appear configured. This observes a
+configuration, not that a hook ran. Claude also
 requires `hooks.mods` to be the admission record's Mod profile for the declared
 version, and the record's bytes to be the executable's. Before admitting input, the
 adapter reloads the launched child's plugins, checks that the native inventory is
@@ -3216,10 +3213,10 @@ suite ran beside, and refuses. Your own sessions are not touched.
 A start or resume refuses when the adapter inherits `CLAUDE_CODE_SAFE_MODE` or
 `CLAUDE_CODE_SIMPLE` turned on, or a nonempty `CLAUDE_CODE_SHELL_PREFIX`: each can skip or
 wrap the gate hook. Unset it for the adapter.
-The legacy `no_mods` assertion now refuses instead of granting admission.
+The legacy `no_mods` assertion refuses.
 
 Each profile belongs to its record's exact build and is a startup compatibility snapshot.
-The reload is a native child operation, not a read-only diagnostic. Actual
+Actual
 Buddy hook denial needs separate native evidence under this exact profile.
 The check refuses worker input, not startup code from an already loaded Mod.
 Optional/managed Mods and later changes to the loaded configuration remain
@@ -3324,20 +3321,19 @@ release directory; macOS kills a bare copy of 2.1.354's executable), and it is
 hashed like any other path. Workers and version probes run with
 `DISABLE_AUTOUPDATER=1`.
 
-**Qualification candidates (D-080).** A record can only be written after a
-build's suites pass, and the suites run before it exists, through a metadata
-observer rather than the native file. `--qualify-candidate <path> --qualify-sha256
-<hex>` is the one route for that, and only for that: the path is the candidate
+**Qualification candidates (D-080).** A build's suites run before its record
+exists, through a metadata observer, not the native file. `--qualify-candidate
+<path> --qualify-sha256 <hex>` is the one route for that: the path is the candidate
 artifact (Claude's Mach-O, or `bin/codex` inside its release tree, never a link),
-and the digest is typed by the operator or the qualification runner. The adapter
+and the operator or the runner types the digest. The adapter
 hashes it when the flags are read and again at every launch, REPLACES the
-committed records with one synthesized record for exactly those bytes (so that
-process launches nothing else), and refuses every start and resume whose provider
+committed records with one for exactly those bytes, and refuses every start and resume whose provider
 is not on a loopback IP: `ANTHROPIC_BASE_URL` for Claude, the selected
 `model_provider`'s `base_url` in the `config.toml` beside Codex's hook config
-(a profile, a dotted top-level key, a multi-line string, or an array table under
-`model_providers` or `profiles` refuses; the hooks' `[[hooks.PreToolUse]]` array
-tables are read as tables of their own). `--executable` may
+(a profile, a key or provider name that is not bare, a table or multi-line value, a built-in
+provider's id and a `.env` beside it refuse). It also refuses an inherited, non-empty `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` (either case) and,
+for Claude, any `CLAUDE_CODE_USE_*`, `ANTHROPIC_UNIX_SOCKET`, `ANTHROPIC_PROFILE` or
+`ANTHROPIC_CONFIG_DIR`, `0` included; a production launch does not. `--executable` may
 be an observer, hashed with the flags and required unchanged. Every control
 receipt carries `qualification_candidate` (the sha256), the captured receipt
 records the binding, and a resume in the other mode, or under another

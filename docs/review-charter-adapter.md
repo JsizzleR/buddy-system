@@ -85,13 +85,14 @@ charter does (D-128). The chosen set and why the rest stay in full: D-128.
     unadmitted installed build is expected between runs (D-156).
 
 81. **A qualification candidate (D-080)** is `buddy-adapter --qualify-candidate <artifact>
-    --qualify-sha256 <hex>` in the shipped binary: the typed digest binds the artifact, the
-    committed records are REPLACED by one synthesized record for those bytes, an observer
-    `--executable` is hashed and must stay unchanged, and every start and resume needs a
+    --qualify-sha256 <hex>` in the shipped binary: the typed digest binds the artifact, one
+    synthesized record for those bytes REPLACES the committed ones, an observer
+    `--executable` is hashed and stays unchanged, and every start and resume needs a
     loopback-IP provider (Claude `ANTHROPIC_BASE_URL`; Codex `config.toml` `model_provider`
-    `base_url`). Every receipt carries `qualification_candidate`; cross-mode resume refuses.
-    The rename window between the post-hash re-check and `--version` is F-23's stated
-    path-exec window (no worker starts on a replacement); `--retained` is the mitigation.
+    `base_url`) and no env redirect (#229). Every receipt carries
+    `qualification_candidate`; cross-mode resume refuses.
+    The rename window between the re-hash and `--version` is F-23's stated
+    path-exec window (no worker starts on a replacement); `--retained` mitigates.
 
 82. **A qualification run binds its own binary; checkers read the records (D-081).** Each
     runner hashes its binary, reads `--version`, and types the candidate flags onto every

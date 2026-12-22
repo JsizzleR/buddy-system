@@ -26,8 +26,10 @@ package harness
 //     fixture: a deterministic provider on a loopback IP. Claude's
 //     ANTHROPIC_BASE_URL, and the model provider in the config.toml Codex
 //     reads (CODEX_HOME is the hook config's directory), must name
-//     127.0.0.1 or ::1. A real model never runs on an unadmitted build, so
-//     the route cannot do a normal worker's job even when typed by mistake.
+//     127.0.0.1 or ::1, and nothing in the environment may send the request
+//     somewhere else (fixtureEnvironment). A real model never runs on an
+//     unadmitted build, so the route cannot do a normal worker's job even
+//     when typed by mistake.
 //   - It is visible: every control receipt carries qualification_candidate,
 //     and the captured lifecycle receipt records the candidate. A resume of a
 //     candidate receipt without the same candidate refuses, and a candidate
@@ -62,6 +64,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/JsizzleR/buddy-system/internal/fence"
 )
 
 // QualificationCandidate is the operator's typed binding, as the captured
@@ -79,10 +83,6 @@ var candidateState struct {
 	mu     sync.Mutex
 	active *QualificationCandidate
 }
-
-// candidateGetenv is the environment the fixture test reads: the adapter's
-// own, which the native child inherits.
-var candidateGetenv = os.Getenv
 
 // EnableQualificationCandidate binds this process to one candidate artifact.
 // It runs before any child, hashes the artifact (and a distinct observer),
@@ -237,20 +237,88 @@ func candidateArtifact(harness, executable string, observed os.FileInfo, launch 
 }
 
 // qualificationFixture refuses a candidate launch whose provider is not a
-// loopback IP: the definition of "inside a qualification fixture".
+// loopback IP: the definition of "inside a qualification fixture". It reads the
+// adapter's own environment, which the native child inherits.
 func qualificationFixture(harness string, launch Launch) error {
+	if err := fixtureEnvironment(harness, os.Environ()); err != nil {
+		return err
+	}
 	switch harness {
 	case "claude":
-		if !loopbackURL(candidateGetenv("ANTHROPIC_BASE_URL")) {
+		if !loopbackURL(os.Getenv("ANTHROPIC_BASE_URL")) {
 			return refuse("candidate_outside_fixture", "a candidate launch needs ANTHROPIC_BASE_URL on a loopback IP (a deterministic fixture provider)")
 		}
 	case "codex":
+		// Codex adds CODEX_HOME/.env to its own environment as it starts (its
+		// source, codex-rs/arg0), so a proxy named there would arrive past the
+		// check above. No fixture writes one (#229's panel).
+		dotenv := filepath.Join(filepath.Dir(launch.HookConfig), ".env")
+		if _, err := os.Lstat(dotenv); !errors.Is(err, os.ErrNotExist) {
+			return refuse("candidate_outside_fixture", "a Codex candidate launch refuses a .env beside config.toml: Codex reads its environment from it")
+		}
 		base, err := codexFixtureProvider(filepath.Join(filepath.Dir(launch.HookConfig), "config.toml"))
 		if err != nil {
-			return refuse("candidate_outside_fixture", "%v", err)
+			// Some of its errors quote the file's own names: one bounded line.
+			return refuse("candidate_outside_fixture", "%s", fence.Line(err.Error(), nativeErrorCap))
 		}
 		if !loopbackURL(base) {
 			return refuse("candidate_outside_fixture", "a candidate launch needs the Codex model provider's base_url on a loopback IP")
+		}
+	}
+	return nil
+}
+
+// fixtureEnvironment refuses a candidate launch whose environment can send model
+// requests somewhere other than the loopback provider qualificationFixture
+// checks (#229). It names the variable, never its value.
+//
+// Claude Code can take its provider from the environment instead of from
+// ANTHROPIC_BASE_URL. Documented at https://code.claude.com/docs/en/env-vars
+// (read 2026-12-22, not run): CLAUDE_CODE_USE_ANTHROPIC_AWS,
+// _ANTHROPIC_GOOGLE_CLOUD, _BEDROCK, _FOUNDRY, _MANTLE and _VERTEX. The rule is
+// the PREFIX, not those six: a candidate is a build newer than any list, so the
+// switch its release adds must refuse unread (2.1.354's own strings already
+// hold an undocumented CLAUDE_CODE_USE_GATEWAY). The few such names that choose
+// no provider refuse too, and so does "0", whose off meaning is documented for
+// switches in general and not for these: a fixture sets none of them. Empty is
+// documented as unset, and passes.
+//
+//   - ANTHROPIC_UNIX_SOCKET is undocumented; 2.1.354's strings say API requests
+//     go through it.
+//   - ANTHROPIC_PROFILE and ANTHROPIC_CONFIG_DIR name a profile file that can
+//     hold a base_url. 2.1.354's strings suggest ANTHROPIC_BASE_URL outranks it;
+//     no page read says so.
+//   - A proxy variable chooses no provider, but a client that honours one hands
+//     the loopback request to that host. Whether these builds proxy a loopback
+//     address is unmeasured, and no runner sets one, so both harnesses refuse.
+//
+// Not checked, and open: managed Codex configuration (/etc/codex, MDM), and a
+// config.toml replaced between this read and the native's own.
+//
+// Not refused, because each acts only behind a refused switch: the other
+// providers' *_BASE_URL, region and project variables. Codex documents no
+// variable that moves a provider naming its own base_url
+// (https://learn.chatgpt.com/docs/config-file/environment-variables, same day).
+func fixtureEnvironment(harness string, environ []string) error {
+	for _, entry := range environ {
+		name, value, _ := strings.Cut(entry, "=")
+		if value == "" {
+			continue
+		}
+		why := ""
+		switch upper := strings.ToUpper(name); {
+		case upper == "HTTP_PROXY" || upper == "HTTPS_PROXY" || upper == "ALL_PROXY":
+			why = "a proxy can carry the fixture's requests off this machine"
+		case harness == "claude" && strings.HasPrefix(name, "CLAUDE_CODE_USE_"):
+			why = "a variable of this family can select a provider other than ANTHROPIC_BASE_URL"
+		case harness == "claude" && name == "ANTHROPIC_UNIX_SOCKET":
+			why = "it can carry API requests past ANTHROPIC_BASE_URL"
+		case harness == "claude" && (name == "ANTHROPIC_PROFILE" || name == "ANTHROPIC_CONFIG_DIR"):
+			why = "the profile it names can hold another base_url"
+		}
+		if why != "" {
+			// An environment name may hold a newline: one fenced line.
+			return refuse("candidate_outside_fixture", "a candidate launch refuses inherited %s: %s; unset it for the adapter", fence.Line(name, 128), why)
 		}
 	}
 	return nil
@@ -269,7 +337,10 @@ func loopbackURL(raw string) bool {
 // It understands only the flat shape the fixtures write (tables, `key =
 // "string"` and other scalar lines) and refuses what could select a provider
 // another way: a profile, an array table, a multi-line value, a provider
-// missing its table. Refusing an unfamiliar config is the safe direction:
+// missing its table, a name TOML can spell a second way (quoted, or spaced round
+// its dots), an array or inline table (one can run over several lines, and
+// what this reads as a header or a key is then inside it), a built-in
+// provider's id. Refusing an unfamiliar config is the safe direction:
 // the cost is a fixture rewritten, never a candidate reaching a real model.
 func codexFixtureProvider(name string) (string, error) {
 	f, err := os.Open(name)
@@ -319,6 +390,19 @@ func codexFixtureProvider(name string) (string, error) {
 				return "", errors.New("Codex fixture config has a malformed table header")
 			}
 			table = strings.TrimSpace(line[1 : len(line)-1])
+			// [profiles . live] and ["profiles".live] are both the profiles
+			// table to a TOML reader, and neither matched below (#229's
+			// design pass). Elsewhere a later name may be quoted, as in every
+			// fixture's [hooks.state."<path>"]; a provider's may not, because
+			// [model_providers.'live'] is the table of live and was read here
+			// as that of 'live' (#229's code pass).
+			first, rest, _ := strings.Cut(table, ".")
+			if !bareTOMLKey(first) || first == "model_providers" && rest != "" && !bareTOMLKey(strings.ReplaceAll(rest, ".", "")) {
+				return "", errors.New("Codex fixture config has a table name that is not bare and dotted")
+			}
+			if table == "model_providers" {
+				return "", errors.New("Codex fixture config has a [model_providers] table of its own: a provider under it by another spelling is not read here")
+			}
 			if table == "profiles" || strings.HasPrefix(table, "profiles.") {
 				return "", errors.New("Codex fixture config defines profiles")
 			}
@@ -329,6 +413,14 @@ func codexFixtureProvider(name string) (string, error) {
 			return "", errors.New("Codex fixture config has a line that is not key = value")
 		}
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		// Bare in every table: a dotted key names another table's, "profile" in
+		// quotes is still profile, and a quoted key can hold the "=" cut on.
+		if !bareTOMLKey(key) {
+			return "", fmt.Errorf("Codex fixture config sets a key that is not bare, read as %s", key)
+		}
+		if strings.HasPrefix(value, "[") || strings.HasPrefix(value, "{") {
+			return "", fmt.Errorf("Codex fixture config value for %s is an array or an inline table", key)
+		}
 		str, quoted := strings.CutPrefix(value, `"`)
 		if quoted {
 			if str, quoted = strings.CutSuffix(str, `"`); !quoted || strings.ContainsAny(str, `"\`) {
@@ -336,7 +428,7 @@ func codexFixtureProvider(name string) (string, error) {
 			}
 		}
 		switch {
-		case table == "" && (key == "profile" || strings.Contains(key, ".")):
+		case table == "" && key == "profile":
 			return "", fmt.Errorf("Codex fixture config sets %s at top level", key)
 		case table == "" && key == "model_provider":
 			if !quoted {
@@ -353,8 +445,28 @@ func codexFixtureProvider(name string) (string, error) {
 	if err := scan.Err(); err != nil {
 		return "", err
 	}
-	if provider == "" || bases[provider] == "" {
+	// Bare, or the id "a.b" would be looked up as the table a.b, which is b
+	// inside a (#229's panel).
+	if !bareTOMLKey(provider) || bases[provider] == "" {
 		return "", errors.New("Codex fixture config names no model_provider with a base_url")
 	}
+	// Codex reserves these ids. A [model_providers.<id>] table does not override
+	// openai, ollama or lmstudio, so its loopback base_url would be read here and
+	// the real provider used there; the others take some of a table's settings,
+	// and no fixture needs to learn which. Documented at
+	// https://learn.chatgpt.com/docs/config-file/config-advanced (read
+	// 2026-12-22, not run).
+	if slices.Contains(codexBuiltinProviders, provider) {
+		return "", fmt.Errorf("Codex fixture config selects %s, an id Codex reserves for a built-in provider", provider)
+	}
 	return bases[provider], nil
+}
+
+var codexBuiltinProviders = []string{"openai", "ollama", "lmstudio", "amazon-bedrock", "amazon-bedrock-runtime", "gcp"}
+
+// bareTOMLKey reports one name TOML reads as it is written.
+func bareTOMLKey(key string) bool {
+	return key != "" && strings.IndexFunc(key, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-')
+	}) < 0
 }

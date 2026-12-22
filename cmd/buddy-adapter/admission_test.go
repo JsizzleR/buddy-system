@@ -239,7 +239,12 @@ func TestUntaggedAdapterCandidateOnlyInsideFixture(t *testing.T) {
 		_ = os.Remove(f.receipt + ".start")
 		cmd := exec.Command(untagged, "--harness", "codex", "--executable", f.codex, "--qualify-candidate", f.codex,
 			"--qualify-sha256", hex.EncodeToString(sum[:]), "--buddy", f.buddy, "--launch", f.launch, "--receipt", f.receipt, "--label", "worker")
-		cmd.Env = f.env
+		// A proxy in the shell that runs this would refuse both legs (#229).
+		for _, entry := range f.env {
+			if name, _, _ := strings.Cut(entry, "="); !strings.HasSuffix(strings.ToUpper(name), "_PROXY") {
+				cmd.Env = append(cmd.Env, entry)
+			}
+		}
 		cmd.Stdin = strings.NewReader("")
 		out, err := cmd.CombinedOutput()
 		runs := mustReadFile(t, f.marker)
