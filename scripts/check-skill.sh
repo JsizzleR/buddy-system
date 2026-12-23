@@ -507,6 +507,33 @@ for sig in copy:TERM:143 copy:HUP:129 lock:TERM:143 lock:HUP:129; do
 	BUDDY_SKILL_DIR="$D16" sh scripts/install-skill.sh >/dev/null || fail "$c: the install after the signal was refused"
 done
 
+# QA-16c: a reader that has closed stdout (`| head -5`) ends the run with every lock
+# freed, PIPE arriving default (the trap) or ignored, as some harnesses pass it (the
+# failed echo). Python starts it: it can set either, and it closes the reading end
+# BEFORE the start, so the first line fails whatever the load (closed after one line
+# was read, a slow reader let the install finish; Codex). That line comes after every
+# lock and the first copy, which is the control. Under sh and dash, each of which left them for its
+# own reason (install-skill.sh says which), so a fix for one alone fails here where both
+# are. Control: a peer's lock still refuses, and stays.
+shs=sh; ! command -v dash >/dev/null 2>&1 || shs="sh dash"
+for mode in $(for x in $shs; do echo "$x-default $x-ignored"; done); do
+	D16="$WORK/qa16c-$mode/skills/buddy"
+	BUDDY_SKILL_DIR="$D16" python3 -I -c '
+import os, signal, subprocess, sys
+shell, how = sys.argv[1].split("-")
+h = signal.SIG_DFL if how == "default" else signal.SIG_IGN
+r, w = os.pipe(); os.close(r)
+p = subprocess.Popen([shell, "scripts/install-skill.sh"], stdout=w, stderr=subprocess.DEVNULL,
+                     restore_signals=False, preexec_fn=lambda: signal.signal(signal.SIGPIPE, h))
+sys.exit(0 if p.wait() != 0 else 1)' "$mode" || fail "QA-16c $mode: the install finished with its stdout closed (control)"
+	[ -n "$(find "$WORK/qa16c-$mode" -name '*.md' -type f)" ] || fail "QA-16c $mode: the install ended before its first copy, so before its locks (control)"
+	[ -z "$(find "$WORK/qa16c-$mode" -name .install-skill.lock)" ] || fail "QA-16c $mode: locks were left behind: $(find "$WORK/qa16c-$mode" -name .install-skill.lock)"
+	BUDDY_SKILL_DIR="$D16" sh scripts/install-skill.sh >/dev/null || fail "QA-16c $mode: the next install was refused"
+done
+mkdir "$D16/.install-skill.lock"
+BUDDY_SKILL_DIR="$D16" sh scripts/install-skill.sh >/dev/null 2>&1 && fail "QA-16c: a peer's lock did not refuse (control)"
+[ -d "$D16/.install-skill.lock" ] || fail "QA-16c: a refused install removed the peer's lock"
+
 # QA-4: setup-clone.sh runs it — the step is wired, not merely available.
 grep -q 'scripts/install-skill.sh' scripts/setup-clone.sh || fail "QA-4: setup-clone.sh does not run install-skill.sh"
 

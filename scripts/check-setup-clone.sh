@@ -92,4 +92,29 @@ run "./.githooks"
 $out"
 [ "$(now)" = "./.githooks" ] || fail "QA-6: rewritten to '$(now)'"
 
-echo "check-setup-clone: ok (6 cases)"
+# QA-7: --help (-h) answers and any other argument is refused, each before anything is
+# done (`--help | head` once wired the checkout and installed the skills). The
+# control is the same fixture with no argument, which does both.
+rm -rf "$WORK/skill" "$WORK/buddy-fleet" "$WORK/buddy-lead"
+git -C "$CLONE" config --unset core.hooksPath || true
+args() { out=$(env -u BUDDY_FLEET_SKILL_DIR HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" BUDDY_SKILL_DIR="$WORK/skill" \
+	sh "$CLONE/scripts/setup-clone.sh" "$@" 2>&1) && rc=0 || rc=$?; }
+# The clone's own value: a caller's global core.hooksPath is not this script's doing.
+untouched() { [ -z "$(git -C "$CLONE" config --local --get core.hooksPath)" ] && [ ! -e "$WORK/skill" ] || fail "QA-7: '$1' wired or installed something: $out"; }
+for a in --help -h; do
+	args "$a"
+	[ "$rc" -eq 0 ] && case $out in "usage: sh scripts/setup-clone.sh"*) true ;; *) false ;; esac || fail "QA-7: $a (rc=$rc): $out"
+	untouched "$a"
+done
+for a in --dry-run x ""; do
+	args "$a"
+	[ "$rc" -ne 0 ] && case $out in "setup-clone: refused: it takes no argument"*) true ;; *) false ;; esac || fail "QA-7: '$a' was not refused (rc=$rc): $out"
+	untouched "$a"
+done
+args --help x
+[ "$rc" -ne 0 ] || fail "QA-7: --help with a second argument was not refused: $out"
+untouched "--help x"
+args
+[ "$rc" -eq 0 ] && [ "$(now)" = ".githooks" ] && [ -f "$WORK/skill/SKILL.md" ] || fail "QA-7: the control did not wire and install (rc=$rc): $out"
+
+echo "check-setup-clone: ok (7 cases)"

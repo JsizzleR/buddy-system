@@ -7,7 +7,24 @@
 # code on checkout. Enabling hooks is therefore always a deliberate local act,
 # which means an UNINSTALLED hook is the default state of every fresh clone —
 # including yours, after every `git clone`.
+#
+# Usage: sh scripts/setup-clone.sh        (it takes no argument)
 set -eu
+# BEFORE ANYTHING ELSE: `setup-clone.sh --help | head -5` was read as a plain run, so
+# it wired the checkout and installed the skills on a question, and head closing the
+# pipe ended it halfway. --help (-h) alone answers; any other argument is refused.
+case $#:${1:-} in
+0:) ;;
+1:--help | 1:-h)
+	echo "usage: sh scripts/setup-clone.sh"
+	echo "  One-time wiring of this checkout: core.hooksPath, the skills, the ledger. Takes no argument; safe to re-run."
+	exit 0
+	;;
+*)
+	echo "setup-clone: refused: it takes no argument (usage: sh scripts/setup-clone.sh); nothing was done" >&2
+	exit 1
+	;;
+esac
 # `CDPATH= cd --`, not a bare cd: see scripts/lib.sh. Landing in another
 # checkout here would wire ITS hooks and init ITS ledger.
 CDPATH= cd -- "$(dirname -- "$0")/.."

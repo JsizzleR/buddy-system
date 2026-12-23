@@ -319,11 +319,20 @@ done
 # only noted, and acted on once the lock just made is in HELD: an exit between the
 # mkdir and the append left a lock the cleanup could not see, and every later install
 # refused (Codex code pass).
+# PIPE too: `setup-clone.sh | head -5` closed stdout mid-install, four locks stayed
+# and every later install refused. Two causes, one per sh (measured). dash dies of the
+# signal without running the EXIT trap: hence PIPE's lines here. macOS's sh (bash 3.2)
+# runs it, but the line it could not write stays in stdout's buffer and goes out with
+# the cleanup's own printf, so the loop read it as its first directory, that rmdir
+# failed, and set -e ended the loop before any lock went: hence `|| :`, no one failed
+# rm or rmdir keeps the rest. It also frees them where PIPE arrives ignored and the failed
+# echo ends the run (exit 1).
 HELD="" sig=""
-trap 'printf "%s\n" "$HELD" | while IFS= read -r d; do [ -n "$d" ] || continue; rm -f "$d/.install-skill.tmp.$$" "$d/.install-skill.files.$$"; rmdir "$d/.install-skill.lock" 2>/dev/null; done; true' EXIT
+trap 'printf "%s\n" "$HELD" | while IFS= read -r d; do [ -n "$d" ] || continue; rm -f "$d/.install-skill.tmp.$$" "$d/.install-skill.files.$$" || :; rmdir "$d/.install-skill.lock" 2>/dev/null || :; done; true' EXIT
 trap 'sig=129' HUP
 trap 'sig=130' INT
 trap 'sig=143' TERM
+trap 'sig=141' PIPE
 for n in $NAMES; do
 	is_own "$n" && continue
 	d=$(dest "$n")
@@ -338,6 +347,7 @@ done
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 141' PIPE
 [ -z "$sig" ] || exit "$sig"
 
 # install_one <src> <dest dir>: copy to a temp file beside the target and
