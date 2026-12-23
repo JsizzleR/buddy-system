@@ -35,10 +35,11 @@ scratchpad, and run `sh <script>` in ONE Bash call under run_in_background:
         --env BUDDY_LABEL="$label" ${size:+--env BUDDY_HANDOFF_AT=$size} --no-focus |
         python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["root_pane"]["pane_id"])') ||
         stop "no tab for $label"
+      lean=$(python3 -I ~/.claude/skills/buddy-fleet/lean-lane.py claude --in "$repo")
       id=$(uuidgen); echo "$label $id $pane" >> "$out"
       for try in 1 2; do
         herdr agent start "$label" --kind claude --pane "$pane" --timeout 10000 -- -n "$label" \
-          --session-id "$id" $opts "You are $label. Read $brief in full and follow it as your brief." \
+          --session-id "$id" $lean $opts "You are $label. Read $brief in full and follow it as your brief." \
           > "$list.$label.log" 2>&1
         n=0; until buddy who "$id" >/dev/null 2>&1 || [ $n -ge 30 ]; do sleep 1; n=$((n+1)); done
         buddy who "$id" >/dev/null 2>&1 && break
@@ -48,6 +49,10 @@ scratchpad, and run `sh <script>` in ONE Bash call under run_in_background:
     done < "$list"
     [ -z "$prev" ] || claimed "$prev" || stop "$plabel holds no claim after 300 s" "$ppane"
     rows
+
+`$lean` leaves out what no lane uses, for these launches only (D-296); its line in
+the output says what. Lanes that need some of it (a browser, a connector) go in a
+list and a run of their own, that line reading `lean-lane.py claude --keep <item> --in "$repo"`.
 
 Per lane it waits (300 s at most) until the previous lane's `buddy who` lists
 a claim, takes `buddy mem admit lane --wait 600` (the slot books a lane 1 GB,

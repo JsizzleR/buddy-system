@@ -42,9 +42,10 @@ on the machine is resuming too, so other repositories' lanes count.
    says ON; else after its RESUMED report, D-276). The slot drops bookings from before a
    reboot by itself; `buddy mem init --reset` (clear every booking) and
    `buddy mem init --floor-gb <n>` are the operator's, never yours. A lane is
-   resumed with the harness, with its own session id (`claude --resume <its
-   session id>` in its tab), and a prompt that says: you were resumed after
-   a crash; re-run at most ONE heavy job at a time (a test run, a done-check,
+   resumed with the harness, by its own session id, in its tab:
+   `claude $(python3 -I ~/.claude/skills/buddy-fleet/lean-lane.py claude) --resume <its session id>`
+   (D-296; add what it was opened to keep: the tab's shell may not hold your `BUDDY_LANE_KEEP`),
+   and a prompt that says: you were resumed after a crash; re-run at most ONE heavy job at a time (a test run, a done-check,
    a build battery), the one you were in, and wait for it before the next;
    say in your RESUMED report what you re-ran and what is still owed.
 5. **A lane past its handoff size is not resumed.** Resuming it loads its

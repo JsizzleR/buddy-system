@@ -184,6 +184,7 @@ var skillFiles = []string{
 	"../../skills/buddy-fleet/land-by-push.md",
 	"../../skills/buddy-fleet/land-by-push.sh",
 	"../../skills/buddy-fleet/launch-batch.md",
+	"../../skills/buddy-fleet/lean-lane.py",
 	"../../skills/buddy-fleet/model-pick.md",
 	"../../skills/buddy-fleet/not-code.md",
 	"../../skills/buddy-fleet/outside-git.md",
@@ -453,13 +454,14 @@ func TestSkillNamesOnlyWhatHelpAnswers(t *testing.T) {
 		// names are still checked (a wrong one is an error above), and the
 		// floor, which only proves the parser read the file, is zero. The
 		// landing script and its page (D-295) are git's side of a landing:
-		// the script names no verb and the page two.
+		// the script names no verb and the page two. lean-lane.py (D-296)
+		// prints a harness's launch arguments and names no verb.
 		floor := 20
 		if i >= 3 {
 			floor = 5
 		}
 		switch skillFiles[i] {
-		case "../../skills/buddy/review.md", "../../skills/buddy-fleet/land-by-push.sh":
+		case "../../skills/buddy/review.md", "../../skills/buddy-fleet/land-by-push.sh", "../../skills/buddy-fleet/lean-lane.py":
 			floor = 0
 		case "../../skills/buddy-fleet/land-by-push.md":
 			floor = 2
@@ -530,6 +532,14 @@ func TestSkillSplitPointsAtTheFleetSkill(t *testing.T) {
 			if page, ok := strings.CutSuffix(base, ".sh"); ok && dir == sk.dir {
 				if body, err := os.ReadFile(dir + page + ".md"); err != nil || !strings.Contains(string(body), sk.dir[len("../../"):]+base) {
 					t.Errorf("%s ships beside the %s and %s.md beside it does not say to run %s (err %v)", f, sk.name, page, sk.dir[len("../../"):]+base, err)
+				}
+				continue
+			}
+			// lean-lane.py (D-296) is run by SKILL.md's own launch line, with
+			// nothing to read first, so SKILL.md must name it by its path.
+			if dir == sk.dir && strings.HasSuffix(base, ".py") {
+				if !strings.Contains(bodies[sk.md], sk.dir[len("../../"):]+base) {
+					t.Errorf("%s ships beside the %s and its SKILL.md does not say to run %s", f, sk.name, sk.dir[len("../../"):]+base)
 				}
 				continue
 			}

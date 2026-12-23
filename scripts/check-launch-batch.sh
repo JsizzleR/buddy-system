@@ -40,6 +40,8 @@
 # CASES, each with the control that proves its assertion could fire:
 #   - three lanes that claim: 1 event, 3 starts, 3 admits, a `buddy who` row
 #     for each last; agent_pane_busy once: retried once, still 1 event;
+#   - every start carries lean-lane.py's arguments (D-296), and where that is
+#     not installed the lanes start as before;
 #   - a lane that never claims (the last one too), a lane that never registers, a refused
 #     admit: the script STOPS there, starts nothing after, still 1 event;
 #   - CONTROLS that must fail the bar: lanes whose brief asks for a start
@@ -115,6 +117,7 @@ case "$1 $2" in
 	printf '{"pane_id":"%s","state":"idle"}\n' "$3" ;;
 "agent start")
 	label=$3; id=; prompt=
+	echo "$*" >>"$ST/argv"
 	shift 3
 	while [ $# -gt 0 ]; do
 		case "$1" in --session-id) id=$2; shift ;; esac
@@ -137,7 +140,15 @@ esac
 EOF
 printf '#!/bin/sh\nn=$(($(cat "$ST/uuids" 2>/dev/null || echo 0) + 1)); echo "$n" >"$ST/uuids"\nprintf "00000000-0000-4000-8000-%%012d\\n" "$n"\n' >"$BIN/uuidgen"
 printf '#!/bin/sh\nexit 0\n' >"$BIN/sleep"
+# The lean arguments (D-296): the recipe runs the INSTALLED script, so a
+# throwaway HOME holds a copy of the tree's (another HOME, none: the start is
+# then a normal one), and a fake claude answers the --help it asks for.
+printf '#!/bin/sh\n[ "$*" = --help ] && echo "  --no-chrome --settings"\n' >"$BIN/claude"
 chmod +x "$BIN"/*
+HOME=$WORK/home; export HOME
+unset BUDDY_LANE_KEEP CLAUDE_CONFIG_DIR
+mkdir -p "$HOME/.claude/skills/buddy-fleet" "$WORK/bare"
+[ ! -f "$SKILLDIR/lean-lane.py" ] || cp "$SKILLDIR/lean-lane.py" "$HOME/.claude/skills/buddy-fleet/"
 
 # ---------------------------------------------------------------- the recipe
 # The skill's text, whitespace folded, one line.
@@ -244,6 +255,15 @@ $OUT"
 grep -q 'BUDDY_HANDOFF_AT=400000' "$ST/tabs" || fail "three lanes: lane 2's handoff size did not reach its tab"
 [ "$EV" = 1 ] || fail "three lanes: $EV events reach the coordinator, want 1: $(tr '\n' ';' <"$ST/events")"
 
+# D-296: every start carries the lean arguments, and the file they name is there.
+n=$(grep -c -- "-- -n lane-[123] --session-id [0-9a-f-]* --no-chrome --settings $HOME/.buddy/lane-settings/[0-9a-f]*\.json --model m " "$ST/argv" || :)
+[ "$n" = 3 ] && ls "$HOME"/.buddy/lane-settings/*.json >/dev/null || fail "three lanes: $n of 3 starts carry the lean arguments:
+$(cat "$ST/argv")"
+printf '%s\n' "$OUT" | grep -q '^lean-lane: this lane starts without: chrome ' || fail "three lanes: the output does not say what the lanes start without"
+HOME=$WORK/bare; run "$SKILLDIR" "claim claim claim"; HOME=$WORK/home
+[ "$RC" = 0 ] && [ "$STARTS" = 3 ] && ! grep -q -- --settings "$ST/argv" || fail "no lean-lane.py installed: exit $RC, $STARTS starts, want 0 and 3 normal ones:
+$OUT"
+
 run "$SKILLDIR" "claim busy claim"
 [ "$RC" = 0 ] && [ "$STARTS" = 4 ] && [ "$(rows)" = 3 ] || fail "agent_pane_busy once: exit $RC, $STARTS starts (want 4: one retry):
 $OUT"
@@ -301,4 +321,4 @@ EOF
 run "$WORK/pre217" "claim claim claim"
 [ "$EV" = 6 ] && [ "$STARTS" = 3 ] || fail "control: the pre-#217 rule: $EV events, $STARTS starts, want 6 and 3 (a report and its wait's notice per lane)"
 
-echo "check-launch-batch: GREEN (one event per batch of three; busy, no claim, a last lane unclaimed, no hello and a refused admit stop with one; controls: start reports 4, a declared wait 2, the pre-#217 rule 6)"
+echo "check-launch-batch: GREEN (one event per batch of three, each lane lean, or normal where lean-lane.py is missing; busy, no claim, a last lane unclaimed, no hello and a refused admit stop with one; controls: start reports 4, a declared wait 2, the pre-#217 rule 6)"

@@ -2360,6 +2360,17 @@ sides. What the operator sees, and where each fact lives:
   words. A chore or lite lane has no row: it parks its item in the run at
   READY and ends (D-161); `buddy ls` shows the item `PARKED in run <run>`,
   and its READY message names the commit.
+- **A lane starts without what no lane uses** (D-296). The skill's launch lines
+  run `python3 -I ~/.claude/skills/buddy-fleet/lean-lane.py claude` (or `codex`),
+  which prints launch arguments: no Chrome, claude.ai connectors, artifact tools or
+  four other tools, and bundled and Anthropic-synced skills listed by name only
+  (`/loop` untouched); for Codex, no apps. It edits no settings: your own sessions
+  keep everything, and hooks, MCP servers, plugins, deny rules and your own skills
+  and skill overrides stay in a lane too. A fault prints nothing,
+  and the lane starts as usual; settings it cannot read only leave the skill
+  descriptions in. Keep an item for one lane with `--keep connectors`
+  after `lean-lane.py claude`; for every lane, or all of it (`all`), set
+  `BUDDY_LANE_KEEP` in the settings `env` block. `lean-lane.py --help` lists the items.
 - **A handoff moves the claims, not their ids**: the outgoing orchestrator
   runs `buddy release <run> orc-<project> <parked riders> --to <successor>` (D-063,
   D-093), all or nothing. Riders stay READY on `who <run>` and land on the successor's

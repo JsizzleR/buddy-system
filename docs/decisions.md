@@ -20102,3 +20102,48 @@ What a seen pass costs, and what a refusal of it says, is unchanged; it also cou
 - docs: USAGE "One long run closes out several sessions"; `docs/examples/fleet-conventions.md`
 - index: CLAUDE.md "Fleet" line; charter GIVEN 52
 - amends: D-049 (the order of tier, push and fast-forward), D-122 (who runs the tier that counts), D-131 (which pid is declared)
+
+## D-296 — A lane starts without the tools, connectors and skill descriptions no lane uses: the fleet skill's `lean-lane.py` prints launch arguments for this machine, Claude Code or Codex, and prints nothing (a normal start) on any fault (amends D-056's figure, D-276's script)
+
+2026-12-23 (UTC) · lane lean-lanes (Opus 5.6), class code, tier lite, base 0b0e7d8. The operator, in the orchestrator's pane at about 02:45Z: "yea, if we dont need it, definitely get rid of it", then "would be great if we can work this into the buddy system so it happens for any buddy system users, using claude code or codex".
+
+**Measured before.** Over 50 lanes since 2026-12-08 a lane's first request was a median 57,278 tokens. About 21k were seven artifact tools, Workflow, AskUserQuestion, ReportFindings, connector instructions and skill descriptions that no lane or coordinator had used in 5,278 calls. A first draft of the arguments took one start from 56,404 to 34,095 (Claude Code 2.1.356, same day, model, effort and checkout).
+
+**Decided.** `skills/buddy-fleet/lean-lane.py claude|codex [--in DIR] [--keep ITEM]`, run inside the launch line as `$(...)`:
+- **Claude Code:** `--no-chrome` and `--settings ~/.buddy/lane-settings/<hash of its content>.json`, holding `disableClaudeAiConnectors`, `enableArtifact: false`, a deny of the artifact and Claude Docs servers, Workflow, ReportFindings, AskUserQuestion and ListAgents, and `skillOverrides` of `name-only` for bundled skills, Anthropic's synced ones, `buddy-lead` and `model-router`.
+- **Codex:** `--disable apps`.
+- **A fault is a normal start.** Stdout is the whole line or empty, and the exit is 0. Each Claude flag is looked for in `claude --help`, the Codex flags are rehearsed on `codex features list` (an unknown feature exits 1), and the file is there before it is named, because a missing one stops the start.
+- **Only a launch option.** No user, project or Codex configuration is edited. `--keep` holds an item for one lane, `BUDDY_LANE_KEEP` for every lane, `all` turns it off; a misspelt item gives a normal start, not a lane missing what it was to keep.
+
+**What the user relies on stays.** Hooks, the gate, MCP servers, plugins and deny rules (documented to merge) are never named. The user's own `skillOverrides`, from the user, project and local files of the lane's directory and, for a linked worktree, its main checkout, are carried into the file and win: `--settings` outranks them, and only lists are documented to merge, so a skill they had hidden would come back. A skill or command of theirs that shares a bundled one's name (`run`, `verify`) is left alone, a synced skill they made is told from Anthropic's by the sync manifest's `source`, and a saved workflow keeps the Workflow tool.
+
+**Refused.**
+- *`disableBundledSkills`*, in the first draft: it also removes `/loop`, which the core skill arms for a wait past 50 minutes. This lane ran under that draft and had no `/loop`.
+- *Skills `off`*, in the first draft: a lane that writes documents would lose them. The name stays, so the skill still loads.
+- *`skillListingMaxDescChars`*: cuts the user's own descriptions as well. *`syncClaudeAiSkills: false`*: can move every session's downloaded skills to a trash folder.
+- *`codex --disable plugins`*: a plugin can carry hooks, and one Codex ships declares three.
+- *Keeping what past sessions used*: 14 days of transcripts are 4.7 GB on this machine, they mix a person's sessions with lanes, and they miss a first use. `--keep` says it plainly.
+- *`autoMemoryEnabled`, `includeGitInstructions`, Codex memories and `node_repl`*: each takes something a user may rely on, and is the operator's to choose.
+
+**Measured on this change.**
+- Helpers inherit it: a general-purpose helper (Opus 5.6) of this lane started at 29,301 tokens; 17 in this repository on 2.1.355 started at 44,189 to 45,638. An `Explore` helper started at 16,854 to 17,223 without any of this, so the skill has briefs name it for searches. This was under the first draft.
+- Buddylist's tools were there in this lane, under the first draft.
+- Codex 0.179.0, `codex debug prompt-input`, no session: 79,263 bytes of rendered prompt, 75,864 with `--disable apps`. `browser_use`, `computer_use` and `image_generation` changed nothing there and are not passed.
+
+**Not measured, and shipped as such.** Five short launches were asked for and not answered when this was written. So no start under the final arguments has been counted: `name-only` costs a few tokens a skill over the first draft's `off`, and ListAgents (676 tokens) is new. Nor has a start been watched with a settings key its Claude Code does not know, with `claude --bg` (its recipe is unchanged and starts whole), or, in tokens, with Codex's flag.
+
+**Open.** The helper reads the coordinator's `CLAUDE_CONFIG_DIR` and its `claude`; a herdr server started under others gives the lane those. A `claude` that is a wrapper passing its own `--settings` has two, and the docs do not say how they combine: `BUDDY_LANE_KEEP=all` there. The bundled names are a list in the script: one a later Claude Code adds costs its description until it is added. The files under `~/.buddy/lane-settings` are never removed; each is under 3 KB, one per distinct content.
+
+**Tests.** `scripts/check-lean-lane.sh`: throwaway homes, fake `claude` and `codex`; the settings compared whole, each item kept both ways, every fault from a control that prints arguments, a digest of everything else before and after, and each skill page's launch line run as written. `check-launch-batch.sh` now holds that a batch's lanes carry the arguments, and start without the script. Mutation: 51 of 51 killed, each guard broken alone in a copy.
+
+**Review (lite).** Before the code settled, the coordinator had Fable and Codex read the plan: `/loop`, the plugin hooks, ListAgents, carrying overrides over and `Explore` are theirs.
+- Self-review, by a read-only helper (Opus): 8 raised, 8 fixed. A hidden skill came back in a linked worktree, or when launched from another directory; a user's plugin named in a layer the script did not read (the flag is gone); saved workflows; a recipe broken over two lines; a relative HOME; gaps in the check.
+- Codex@xhigh code, one pass on the finished diff: 10 raised, 6 fixed, 4 answered, 4 reproduced. Fixed: a flag matched by its beginning; a pipe, or a link to another settings file, where the file goes; a umask that hides it from its owner; one reading of the user's settings for a whole batch; a write elsewhere under a like name that the check missed. Answered: the config directory (Open); a settings directory the user made a link (theirs to place); a settings file that does not read costs only the skill descriptions, by design, and USAGE now says so; the batch script is run by `sh`, as its page says, so zsh's splitting is not in play.
+
+### Where it lives
+- code: `skills/buddy-fleet/lean-lane.py`
+- tests: `scripts/check-lean-lane.sh`, invoked from `scripts/check.sh`; `scripts/check-launch-batch.sh`; `internal/cli/discover_help_test.go` (`skillFiles`)
+- skill: fleet "Opening lanes"; `launch-batch.md`, `resume.md`, `codex-lanes.md`, `not-code.md`
+- docs: USAGE "Landing through an orchestrator" (`BUDDY_LANE_KEEP`)
+- index: CLAUDE.md "Launching" line; charter GIVEN 83
+- amends: D-056 (a lane's first request is about 35k tokens, not 60k), D-276 (the batch script's launch line)

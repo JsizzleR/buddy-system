@@ -5,6 +5,12 @@ you brief a Codex worker or an adapter launch, or run `buddy diagnose`
 (D-171). A section named in parentheses is SKILL.md's unless this file has
 it.
 
+**What a Codex lane starts without** (D-296): ChatGPT apps and connectors, by
+`codex --disable apps`, which `lean-lane.py codex` prints once `codex features list`
+takes it. `lean-lane.py codex --keep apps` for a lane that needs one. Turning plugins
+off too would leave out more, and is not done for you: a plugin can carry hooks, and
+one that Codex ships does.
+
 Logical sessions, adapters and recovery (`buddy lifecycle`, `buddy adapter`, and
 the separate opt-in `buddy-adapter` binary) are implementer surface, documented
 with what recovery admits and refuses in `docs/USAGE.md` ("Structured adapters").

@@ -32,6 +32,12 @@ buddy skill's):
   `.buddy/slot/main` still serializes integration, and the integrator holds
   it from forming to landing.
 
+A lane starts without connectors, the browser and the artifact tools
+(SKILL.md, Opening lanes): where its deliverable or its sources live in one, keep it
+at the launch, `lean-lane.py claude --keep connectors`. Where most of your lanes need
+it, the operator sets `BUDDY_LANE_KEEP` in the settings `env` block. A document skill
+(docx, pdf) is listed by name only and still loads.
+
 The gate checks the paths a tool call names. A call that names none
 (browsing, chat, an MCP tool) is allowed, so a deliverable written through an
 MCP tool (a doc connector, a spreadsheet) is not gated: claim it anyway,

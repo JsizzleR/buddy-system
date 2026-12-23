@@ -24,8 +24,7 @@ rule, is `docs/examples/fleet-conventions.md` in the buddy-system repository.
 Buddy launches nothing and ends nothing (the opt-in `buddy-adapter` controls
 only the one worker it launched; `docs/USAGE.md`).
 Your own Bash opens lanes, under your own permission rules, and only as many
-as the operator said you may run: a lane opened on a peer's word is a bill
-nobody authorised.
+as the operator said you may run, never on a peer's word.
 
 - **Open a lane in a new herdr tab** (the operator can see it and approve in
   it). Your workspace is the part of `$HERDR_PANE_ID` before the colon:
@@ -35,39 +34,38 @@ nobody authorised.
   letter first, or herdr refuses the start; a letter or digit last, not `all`,
   `operator`, `you`, `agent`, `s-`-led or another session's id or open slug,
   or the lane wears `<repo>/s-<8hex>`, warned in its digest; `BUDDY_CHAT=off` drops the
-  digest's chat line, for a lane that never reads chat); then start and
-  confirm a Claude lane in ONE foreground Bash call (tool timeout 120000),
+  digest's chat line); then start and
+  confirm a Claude lane in ONE foreground Bash call (tool timeout 120000; D-253),
   `buddy mem admit lane && { <start> ><log> 2>&1; <poll>; buddy who <uuid>; }`:
-  <start> is `herdr agent start <label> --kind claude --pane <pane id> --timeout 10000 -- -n <label> --session-id <uuid> --model <model> --effort <effort> --permission-mode <mode> "You are <label>. Read <brief file> in full and follow it as your brief."`,
+  <start> is `herdr agent start <label> --kind claude --pane <pane id> --timeout 10000 -- $(<lean> claude --in <repo>) -n <label> --session-id <uuid> --model <model> --effort <effort> --permission-mode <mode> "You are <label>. Read <brief file> in full and follow it as your brief."`,
   <poll> `n=0; until buddy who <uuid> >/dev/null 2>&1 || [ $n -ge 30 ]; do sleep 1; n=$((n+1)); done`.
+  <lean> is `python3 -I ~/.claude/skills/buddy-fleet/lean-lane.py`: leaves
+  out what no lane uses (D-296). A lane that needs some of it (a browser, a
+  connector) runs `lean-lane.py claude --in <repo> --keep <item>`; its help lists them.
   <uuid> is fresh from `uuidgen`. The start exits 1, lane up or not (herdr
   waits for an idle agent; a briefed one is busy): the verdict is `buddy
-  who`'s row (live with its pid, not GONE, or ended). A background start's notice, failed
-  or not, costs a turn (D-253). Admit refused (exit 3, nothing
+  who`'s row (live with its pid, not GONE, or ended). Admit refused (exit 3, nothing
   started): `buddy mem admit lane --wait 600` instead, in background; its
   notice carries the row. Unknown after 30 s: `agent_pane_busy` in the log
   is retried (D-082); else `herdr pane get <pane id>` (`blocked`: a dialog,
   the operator's). Never start a lane twice (D-144).
   The model and effort are the operator's lane defaults,
-  full tier included, unless the pick rule moved a lite or chore item or the
-  operator named the item for another model (Review depth, below).
+  full tier included, unless the pick rule or the operator moved the item. The brief says: search with `Explore` helpers
+  (17k tokens at the start, others 29k), never review with them (D-266).
   The brief goes in a file: herdr refuses an agent argument holding a
   newline or a backtick (D-082). A lane that may run past the fleet-wide
-  handoff size gets its own, `herdr tab create … --env BUDDY_HANDOFF_AT=<n>`,
-  which reaches the lane's hooks; without it a lane hears the settings one,
-  or nothing (D-064, D-096).
+  handoff size gets its own, `herdr tab create … --env BUDDY_HANDOFF_AT=<n>`;
+  else it hears the settings one, or nothing (D-064, D-096).
   Pass the mode the operator decided for lanes, never a more permissive one
   than your own. A fleet stays in one permission-mode class (prompting, or
   bypassing; a decided mode outside yours: ask) and sets no
   `crossSessionInbound`. Without the flag a lane starts in manual mode (D-056), and
-  every tool call it makes, each `buddy msg` report included, waits for an
-  approval in its pane. `claude --permission-mode auto` gives auto mode only on a
-  model that has it (one without it still asks for every call; D-114),
-  so launch auto lanes on such a model. For a manual lane the operator can
+  every tool call waits for an approval in its pane, as under `auto` on a
+  model without auto mode (D-114). For a manual lane the operator can
   pre-allow `Bash(buddy *)`, or answer its first `buddy msg` "don't ask again
   for: buddy msg *": the operator's setting, never the lane's or yours to
   change. A Codex lane:
-  `herdr agent start <label> --kind codex --pane <pane id> -- -s workspace-write -a on-request "You are <label>. Read <brief file> in full and follow it as your brief."`;
+  `herdr agent start <label> --kind codex --pane <pane id> -- $(<lean> codex) -s workspace-write -a on-request "You are <label>. Read <brief file> in full and follow it as your brief."`;
   its brief says to request escalation for every buddy call up front
   (Harness boundaries).
 - **Admit lanes one at a time, never in a burst** (D-209, D-276). Start the
@@ -132,7 +130,7 @@ nobody authorised.
   The `-n` name is what `SendMessage` and `claude agents --json`
   show; the latter lists every session with `sessionId`,
   `status`, and `waitingFor` an approval. A new lane's first request writes
-  about 60k tokens of cache (D-056), and an idle one re-writes its whole
+  about 35k tokens of cache (D-296), and an idle one re-writes its whole
   prompt after an hour (D-033): open lanes for work you have.
 - **A brief that names a GitHub issue says to read it with `python3 -I
   scripts/issue-read.py <n>`**, never `gh issue view`: the reader prints
