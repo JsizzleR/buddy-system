@@ -4,7 +4,8 @@
 #
 # HERMETIC: go, git, sh. install.sh runs ONCE, every destination in a throwaway
 # directory (daemon, setup-clone and the checkout's bin/ off), into a prototype
-# each case copies afresh. uninstall.sh runs from a scratch COPY of the checkout
+# each case copies afresh: with the binaries it built where a case needs those,
+# else with two small stand-ins (THE LIGHT PROTOTYPE, below). uninstall.sh runs from a scratch COPY of the checkout
 # (git init'd), so the checkout's own bin/, its core.hooksPath and its ledger
 # are the fixture's, never this one's. HOME is a throwaway, so every default
 # path (~/.claude.json, ~/.buddylist, ~/.codex, LaunchAgents) is too. launchctl
@@ -67,6 +68,72 @@ for f in "$P/bin/buddy" "$P/bin/buddylist" $(for s in skills/*/SKILL.md; do prin
 	[ -f "$f" ] || fail "the prototype install left no $f"
 done
 
+# THE LIGHT PROTOTYPE. The same install with its two binaries replaced by small
+# Go programs built as this module's cmd/buddy and cmd/buddylist. uninstall.sh
+# judges a binary by its bytes (the build-info path line) and runs none to
+# identify it, so these read as ours exactly as the real ones do, and it greps
+# every one of the five copies a case holds: 0.2 to 0.4 s each over the real
+# 16 and 21 MB with macOS's grep, 0.85 s where the line is absent (GNU grep, on
+# CI, is far faster), on top of 91 MB copied per case and read again by each
+# snap.
+#
+# FEWER SKILL FILES TOO. uninstall.sh judges, compares and removes every file of
+# every skill in a shell loop, several processes each: with the 27 the repo
+# ships that was the larger part of a run's time, in 159 runs. The light
+# checkout ships every skill, but of the fleet skill's and the core's reference
+# files only those a case names and one more, installed by install-skill.sh
+# itself, so the manifests are its own. That EVERY file goes is held where it
+# always was, by the real cases ($skillmds is each setup's own list).
+#
+# `setup real` is for a case that needs what install.sh built, and each says
+# why: the plan and the full run that hold uninstall to the real build's bytes
+# (U-1, U-4, the controls of every other case), a case that cuts or misplaces
+# those bytes (U-9, U-9b), one that runs or updates the installed buddy (U-2,
+# U-3, U-10), an install over it (U-13d), and the skills reached through links
+# into the checkout, where a deleted file is the checkout's own (U-16a, U-16b).
+# Run, a stand-in exits 70 and leaves $WORK/light.ran, which fails the check at
+# its end: a case that comes to need the real one cannot pass on a program that
+# did nothing, and uninstall.sh's "nothing is executed to identify it" is held
+# (a run whose status is read as "not a buddy" passed on the exit alone; Codex).
+L=$WORK/light
+mkdir -p "$WORK/lightsrc/cmd/buddy" "$WORK/lightsrc/cmd/buddylist"
+printf 'module github.com/JsizzleR/buddy-system\n\ngo 1.21\n' > "$WORK/lightsrc/go.mod"
+cat > "$WORK/lightsrc/cmd/buddy/main.go" <<'EOF'
+package main
+
+import "os"
+
+var ran string
+
+func main() {
+	_ = os.WriteFile(ran, []byte(os.Args[0]+"\n"), 0o644)
+	os.Stderr.WriteString("check-uninstall: a stand-in binary was RUN; this case needs `setup real`\n")
+	os.Exit(70)
+}
+EOF
+cp "$WORK/lightsrc/cmd/buddy/main.go" "$WORK/lightsrc/cmd/buddylist/main.go"
+cp -Rp "$P" "$L"
+rm -rf "$L/skills"
+mkdir -p "$WORK/lightco/scripts"
+cp scripts/install-skill.sh scripts/skill-dest.sh "$WORK/lightco/scripts/"
+cp -R skills "$WORK/lightco/skills"
+for f in "$WORK/lightco/skills/buddy-fleet"/* "$WORK/lightco/skills/buddy"/*; do
+	case ${f##*/} in
+	SKILL.md | restack.md | handoff.md | landed.md) ;;
+	*) rm -rf "$f" ;;
+	esac
+done
+out=$(BUDDY_SKILL_DIR="$L/skills/buddy" sh "$WORK/lightco/scripts/install-skill.sh" 2>&1) || fail "the light skills did not install:
+$out"
+for c in buddy buddylist; do
+	rm "$L/bin/$c"
+	(cd "$WORK/lightsrc" && env GOWORK=off GOFLAGS= GOTOOLCHAIN=local GOCACHE="$gocache" go build -ldflags "-X 'main.ran=$WORK/light.ran'" -o "$L/bin/$c" "./cmd/$c") ||
+		fail "the stand-in $c did not build"
+	"$L/bin/$c" >/dev/null 2>&1 && rc=0 || rc=$?
+	[ "$rc" -eq 70 ] && [ -s "$WORK/light.ran" ] || fail "the stand-in $c exited $rc when run, want 70 and $WORK/light.ran: a case that runs it would not say so"
+	rm "$WORK/light.ran"
+done
+
 # The fakes. launchctl: `print` answers loaded (with the job's program)
 # while its marker exists ($FAKE/loaded for the daemon, $FAKE/loaded.<label>
 # for any other label), else 113, or FAKE_PRINT_RC; `bootout` removes the
@@ -118,14 +185,14 @@ echo "$(pwd -P)|$*" >> "$FAKE_DIR/claude-calls"
 [ -z "${FAKE_CLAUDE_BREAK:-}" ] || { python3 -I -c 'import sys; open(sys.argv[1], "w").write("[" * 65 + "]" * 65)' "$FAKE_CLAUDE_JSON"; exit 0; }
 # FAKE_CLAUDE_HANG: a wedged claude (U-14q). It ignores TERM, and so does the
 # child it leaves (claude is node, with children of its own), so only a KILL
-# to its process group ends both. Bounded at 60 s, so a mutant without the
+# to its process group ends both. Bounded at 180 s, so a mutant without the
 # bound fails the check's elapsed test instead of hanging it. Each one's
 # start goes to hang-starts in milliseconds on U-14q's awake clock (see
 # awake_secs there), so the check can time one claude, not only the run.
 if [ -n "${FAKE_CLAUDE_HANG:-}" ]; then
 	trap '' TERM
 	python3 -I -c 'import time; print(int(time.clock_gettime(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC)) * 1000))' >> "$FAKE_DIR/hang-starts"
-	sleep 60 &
+	sleep 180 &
 	echo "$! $$" >> "$FAKE_DIR/hang-pids"
 	wait
 	exit 0
@@ -231,13 +298,18 @@ rs_snap() { (cd "$R/home/.local" 2>/dev/null && find . 2>/dev/null | LC_ALL=C so
 printf '# mine\n[user]\n\tname = u\n' > "$WORK/gitconfig.pre"
 gcg_plant() { env HOME="$R/home" GIT_CONFIG_GLOBAL="$R/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 sh scripts/global-commit-gate.sh install >/dev/null 2>&1 || fail "could not plant the git config hook"; cp "$R/home/.gitconfig" "$WORK/gitconfig.ours"; }
 GCG_LINE="commit gate: removed: hook.buddy-commit-gate.event pre-commit and hook.buddy-commit-gate.command from $WORK/case/home/.gitconfig"
-# setup: a fresh case at $R from the prototype, with the chat daemon's plist
+# setup [real]: a fresh case at $R from the light prototype (real: from what
+# install.sh built; which cases, and why, is at THE LIGHT PROTOTYPE), with the chat daemon's plist
 # and program, the checkout's bin/ copies, and every file uninstall must leave
 # byte-identical. cp to NEW paths only (never over a running Mach-O).
 R=$WORK/case
 setup() {
 	rm -rf "$R" "$FAKE/calls" "$FAKE/claude-calls" "$FAKE/hang-pids" "$FAKE/hang-starts" "$FAKE/loaded" "$FAKE/loaded."* "$FAKE/on-print.rc" "$FAKE/on-print.out"
-	cp -Rp "$P" "$R"
+	case ${1:-} in
+	'') cp -Rp "$L" "$R"; co_skills=$WORK/lightco/skills skillmds=$skillmds_light ;;
+	real) cp -Rp "$P" "$R"; co_skills=skills skillmds=$skillmds_real ;;
+	*) fail "setup: '$1' is not a prototype" ;;
+	esac
 	LA=$R/home/Library/LaunchAgents
 	mkdir -p "$R/co/scripts" "$R/co/bin" "$R/daemon" "$LA" "$R/home/.buddylist" "$R/home/.codex" "$R/proj" "$R/proj3" "$R/oscar" "$R/ergo"
 	# The hook lines run $HOME/bin/...: this bin dir is that one, as on a
@@ -250,7 +322,7 @@ setup() {
 	# names this one in GIT_CONFIG_GLOBAL.
 	cp "$WORK/gitconfig.pre" "$R/home/.gitconfig"
 	gcg_plant
-	cp -R skills "$R/co/skills"
+	cp -R "$co_skills" "$R/co/skills"
 	mkrepo "$R/co"
 	git -C "$R/co" config core.hooksPath .githooks
 	cp "$R/bin/buddy" "$R/co/bin/buddy"
@@ -344,12 +416,15 @@ bins="$R/bin/buddy $R/bin/buddylist $R/co/bin/buddy $R/co/bin/buddylist $R/daemo
 # control that the reference files were counted.
 # A real __pycache__ directory is not a skill file: the installer skips it
 # (D-178), so nothing installs it and nothing removes it.
-skillmds=""
-for f in skills/*/*; do
-	[ "${f##*/}" = __pycache__ ] && [ -d "$f" ] && [ ! -L "$f" ] || skillmds="$skillmds $R/$f"
-done
-skillmds=${skillmds# }
-[ "$(set -- $skillmds; echo $#)" -ge 9 ] || fail "found $(set -- $skillmds; echo $#) skill files under skills/, want the three SKILL.md and the fleet skill's six reference files"
+skill_files() { # skill_files <a skills/ directory>: each file, as installed in $R
+	for f in "$1"/*/*; do
+		[ "${f##*/}" = __pycache__ ] && [ -d "$f" ] && [ ! -L "$f" ] || printf '%s ' "$R/skills/${f#"$1"/}"
+	done
+}
+skillmds_real=$(skill_files skills) skillmds_light=$(skill_files "$WORK/lightco/skills")
+skillmds_real=${skillmds_real% } skillmds_light=${skillmds_light% }
+[ "$(set -- $skillmds_real; echo $#)" -ge 9 ] || fail "found $(set -- $skillmds_real; echo $#) skill files under skills/, want the three SKILL.md and the fleet skill's six reference files"
+[ "$(set -- $skillmds_light; echo $#)" -ge 6 ] || fail "found $(set -- $skillmds_light; echo $#) skill files in the light checkout, want the three SKILL.md and three reference files"
 # Every other skill's directory goes, read from skills/ (#92: the list was
 # written by hand, so the model router's directory, and anything left in it,
 # was held by nothing). The core's keeps the SKILL.md.bak setup plants, so it
@@ -372,7 +447,7 @@ $(cat "$FAKE/calls")"
 
 # U-1: a full dry run plans every removal and changes nothing.
 label=U-1
-setup; before=$(snap)
+setup real; before=$(snap)
 out=$(XENV= un --dry-run 2>&1) || fail "U-1: dry run failed:
 $out"
 [ "$(snap)" = "$before" ] || fail "U-1: a dry run changed the tree:
@@ -420,7 +495,7 @@ done
 
 # U-2: a --chat dry run runs no update and changes nothing.
 label=U-2
-setup; before=$(snap)
+setup real; before=$(snap)
 out=$(un --chat --dry-run 2>&1) || fail "U-2: dry run failed:
 $out"
 [ "$(snap)" = "$before" ] || fail "U-2: a --chat dry run changed the tree:
@@ -444,7 +519,7 @@ $out"
 
 # U-4: the full run, the control for every STOPPED case below.
 label=U-4
-setup
+setup real
 [ -f "$R/skills/buddy-fleet/.install-skill.files" ] || fail "U-4: the install wrote no manifest beside the fleet skill, so its removal below is vacuous"
 out=$(un 2>&1) || fail "U-4: uninstall failed:
 $out"
@@ -989,7 +1064,7 @@ gone "$R/bin/buddy"
 # U-9: a foreign buddy and an edited skill are left and named; a buddy whose
 # bytes are ours but cannot run (a corrupted tail) IS removed.
 label=U-9
-setup
+setup real
 rm "$R/bin/buddy"; printf '#!/bin/sh\nexit 127\n' > "$R/bin/buddy"; chmod +x "$R/bin/buddy"
 printf 'my edit\n' >> "$R/skills/buddy-fleet/SKILL.md"
 rm "$R/co/bin/buddy"
@@ -1086,7 +1161,7 @@ clone_line() { printf '%s (whole), since it is another checkout'"'"'s skills/%s 
 # deletes the checkout's files here). The other skills still go: the
 # positive control that the run reached the skills.
 label=U-16a
-setup
+setup real
 rm -rf "$R/skills/buddy-fleet"; ln -s "$R/co/skills/buddy-fleet" "$R/skills/buddy-fleet"
 u16 "$R/co/skills/buddy-fleet" "$(ownlink_line "$R/skills/buddy-fleet" buddy-fleet)"
 [ -L "$R/skills/buddy-fleet" ] || fail "U-16a: the link itself was removed:
@@ -1100,7 +1175,7 @@ $out"
 # -ef does (and the checkout's .git). Every skill is left, and with it the
 # model router's state (its skill stays).
 label=U-16b
-setup
+setup real
 mv "$R/skills" "$R/skills.installed"; ln -s co/skills "$R/skills"
 u16 "$R/co/skills/buddy" "$(own_line "$R/skills/buddy" buddy)" "$(own_line "$R/skills/buddy-fleet" buddy-fleet)" "$(own_line "$R/skills/model-router" model-router)"
 there "$RS/table.tsv"
@@ -1288,7 +1363,7 @@ $out"
 # U-9b: a buddylist at buddy's path is not this project's buddy (the build-info
 # line is $-anchored: cmd/buddy is a prefix of cmd/buddylist).
 label=U-9b
-setup
+setup real
 rm "$R/co/bin/buddy"; cp "$R/bin/buddylist" "$R/co/bin/buddy"
 out=$(un 2>&1) || fail "U-9b: uninstall failed:
 $out"
@@ -1611,7 +1686,62 @@ fi
 # (clock_gettime(2)).
 awake_secs() { python3 -I -c 'import time; print(int(time.clock_gettime(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))))'; }
 awake_ms() { python3 -I -c 'import time; print(int(time.clock_gettime(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC)) * 1000))'; }
-label=U-14q; setup; XENV="FAKE_CLAUDE_HANG=1 BUDDY_MCP_TIMEOUT=1"
+# THE BOUND'S LENGTH IS READ, NOT TIMED. Elapsed limits held it (40 s for the
+# run, then 12 s for each claude, #214, to tell a bound broken to 10 s), and
+# 12 s went red on a busy machine with nothing broken: no limit both passes a
+# loaded machine and fails a 10 s wait. So bound-py, uninstall.sh's python for
+# this case, runs BOUND_PY as it stands and records each number of seconds it
+# hands Popen.wait before waiting it out: 1, then the TERM grace, then KILL's;
+# and each time.sleep, the other way it could wait. A wait of any other length,
+# or with none, is read exactly, whatever the load. It also holds BOUND_PY's
+# first wait until the fake says it is armed (hang-pids, its last line before
+# it hangs): on a busy machine TERM could reach a fake that had not yet
+# ignored it, and it died early on a correct tree (Codex). The clock keeps the
+# one thing it can say under load: the wait ENDED, before the fake's own 180 s.
+cat > "$WORK/bound-py" <<'EOF'
+#!/bin/sh
+case ${4:-} in *start_new_session=True*) ;; *) exec python3 "$@" ;; esac
+src=$4; shift 4
+exec python3 -I -B -c '
+import subprocess, sys, time
+log, pids, src = sys.argv[1:4]
+sys.argv = ["-c"] + sys.argv[4:]
+wait, sleep = subprocess.Popen.wait, time.sleep
+def armed():
+    try:
+        return len(open(pids).readlines())
+    except FileNotFoundError:
+        return 0
+before, held, waiting = armed(), [], []
+def say(what):
+    with open(log, "a") as f:
+        f.write(what + "\n")
+def rec(self, timeout=None):
+    if not held:
+        held.append(1)
+        for _ in range(1200):
+            if armed() > before:
+                break
+            sleep(0.1)
+        else:
+            say("the fake claude never armed")
+    say(repr(timeout))
+    waiting.append(1)
+    try:
+        return wait(self, timeout)
+    finally:
+        waiting.pop()
+def slept(secs):
+    if not waiting: # a timed wait polls with time.sleep itself
+        say("sleep %r" % secs)
+    sleep(secs)
+subprocess.Popen.wait, time.sleep = rec, slept
+exec(compile(src, "BOUND_PY", "exec"), {"__name__": "__main__"})
+' "$FAKE_DIR/bound-waits" "$FAKE_DIR/hang-pids" "$src" "$@"
+EOF
+chmod +x "$WORK/bound-py"
+rm -f "$FAKE/bound-waits"
+label=U-14q; setup; XENV="FAKE_CLAUDE_HANG=1 BUDDY_MCP_TIMEOUT=1 BUDDY_PYTHON=$WORK/bound-py"
 t0=$(awake_secs) || t0=
 out=$(un 2>&1) || fail "U-14q: a hung claude must not fail the run:
 $out"
@@ -1625,17 +1755,14 @@ for t in "$t0" "$t1"; do
 	case $t in '' | *[!0-9]*) fail "U-14q: the clock read '$t', so the bound was not measured" ;; esac
 done
 [ $((t1 - t0)) -ge 2 ] || fail "U-14q: the clock says $((t1 - t0))s for two claudes stopped at 1 s each: it does not run, so the bound was not measured"
-[ $((t1 - t0)) -lt 40 ] || fail "U-14q: the run took $((t1 - t0))s with a 1 s bound on each claude: the bound did not hold"
-# The run's 40 s passed a bound broken to 10 s (about 26 s with the TERM
-# grace, #214), so each claude is timed too, in ms on the same clock: the
-# first from its start (the fake stamps it, TERM already ignored) to the
-# second's, the second from its start to the run's end. Each is its 1 s
-# bound, uninstall.sh's 3 s TERM grace (the fake ignores TERM, so the grace
-# is waited out) and a few interpreter starts: 4.3 s for the first here, and
-# 11 s for the whole run. A 10 s wait is 13 s before anything else runs, so
-# under 12 s kills it, on either claude, and leaves about 7 s for a loaded
-# machine; a sleep is not counted. At least the 1 s bound, or the stamps are
-# not timing claude.
+# Two claudes, each TERMed after 1 s, given 3 s, then KILLed (the fake ignores
+# TERM, so the grace always runs out) and reaped.
+[ "$(cat "$FAKE/bound-waits" 2>/dev/null | tr '\n' ' ')" = "1.0 3 5 1.0 3 5 " ] || fail "U-14q: BOUND_PY waited '$(cat "$FAKE/bound-waits" 2>/dev/null | tr '\n' ' ')' s, want '1.0 3 5 1.0 3 5 ' (the bound, the TERM grace, the KILL's, for each claude): the bound did not hold, or it no longer waits through Popen.wait and this case reads nothing"
+# Each claude on the clock too: the first from its start (the fake stamps it,
+# TERM already ignored) to the second's, the second from its start to the
+# run's end. About 4.3 s each here; at least the 1 s bound, or the stamps are
+# not timing claude; and under 150 s, which a wait that ended only by the
+# fake's own exit (180 s) does not meet. A sleep is not counted.
 [ "$(wc -l < "$FAKE/hang-starts")" -eq 2 ] || fail "U-14q: want two start stamps from the hung claudes, got:
 $(cat "$FAKE/hang-starts")"
 s0=$(sed -n 1p "$FAKE/hang-starts") s1=$(sed -n 2p "$FAKE/hang-starts")
@@ -1644,7 +1771,7 @@ for t in "$s0" "$s1" "$e1"; do
 done
 for d in "first $((s1 - s0))" "second $((e1 - s1))"; do
 	[ "${d#* }" -ge 1000 ] || fail "U-14q: the ${d% *} claude took ${d#* } ms, inside its 1 s bound: the stamps do not time claude"
-	[ "${d#* }" -lt 12000 ] || fail "U-14q: the ${d% *} claude took ${d#* } ms with a 1 s bound and a 3 s TERM grace: the bound did not hold"
+	[ "${d#* }" -lt 150000 ] || fail "U-14q: the ${d% *} claude took ${d#* } ms with a 1 s bound and a 3 s TERM grace: the bound did not hold"
 done
 [ "$(wc -l < "$FAKE/claude-calls")" -eq 2 ] || fail "U-14q: claude was not tried for both registrations:
 $(cat "$FAKE/claude-calls")"
@@ -1662,7 +1789,7 @@ $out"
 for pid in $(cat "$FAKE/hang-pids"); do
 	i=0
 	while kill -0 "$pid" 2>/dev/null; do
-		[ "$i" -lt 20 ] || fail "U-14q: pid $pid of the hung claude's group is still alive"
+		[ "$i" -lt 300 ] || fail "U-14q: pid $pid of the hung claude's group is still alive"
 		sleep 0.1; i=$((i + 1))
 	done
 done
@@ -1840,7 +1967,7 @@ echo "$out" | tail -1 | grep -qx 'uninstall: done' || fail "U-13c: no done line:
 $out"
 # U-13d: a live pid that started at another time is a reused pid, not the
 # holder: an install takes it over, does its whole job and releases.
-label=U-13d; setup; hold uninstall.sh $$ "Thu Jan 1 00:00:00 1970"
+label=U-13d; setup real; hold uninstall.sh $$ "Thu Jan 1 00:00:00 1970"
 out=$(inst 2>&1) || fail "U-13d: an install over a reused pid's lock failed:
 $out"
 echo "$out" | grep -qF "install: lock: TOOK OVER $LK from uninstall.sh (pid $$, started Thu Jan 1 00:00:00 1970" || fail "U-13d: the takeover is not said:
@@ -1999,7 +2126,7 @@ real=""
 # stamp would otherwise flip this branch before any build carries one.
 go version -m "$P/bin/buddy" 2>/dev/null | grep -qF 'internal/cli.installedChat=' && real=1
 if [ -n "$real" ]; then
-	setup; rb=$(rs_snap)
+	setup real; rb=$(rs_snap)
 	out=$(XENV="BUDDY_DAEMON=off BUDDY_SETUP_CLONE=off BUDDY_REPO_BIN=off" un --chat 2>&1) || fail "U-3: --chat failed:
 $out"
 	gone "$R/bin/buddylist" "$R/daemon/buddylist"
@@ -2011,7 +2138,7 @@ $out"
 $out"
 else
 	echo "check-uninstall: U-3 real --chat path NOT RUN — install.sh does not stamp the chat posture yet (D-124, chat-sticks); the stub below stands in" >&2
-	setup; before_bins=$(cksum "$R/bin/buddylist" "$R/daemon/buddylist" "$R/co/bin/buddylist")
+	setup real; before_bins=$(cksum "$R/bin/buddylist" "$R/daemon/buddylist" "$R/co/bin/buddylist")
 	out=$(XENV="BUDDY_DAEMON=off BUDDY_SETUP_CLONE=off BUDDY_REPO_BIN=off" un --chat 2>&1) && fail "U-3: --chat with no posture stamp must stop:
 $out"
 	echo "$out" | grep -qF "records no chat posture after the update" || fail "U-3: the stop does not say why:
@@ -2117,7 +2244,7 @@ label=U-10
 case $ROOT in
 *\'*\"* | *\"*\'*) echo "check-uninstall: U-10 NOT RUN — this checkout's path holds both quote characters, which install.sh cannot stamp" >&2 ;;
 *)
-	setup; before=$(snap)
+	setup real; before=$(snap)
 	out=$(env HOME="$R/home" PATH="$GUARD:$PATH" BUDDY_BIN_DIR="$R/bin" BUDDY_SKILL_DIR="$R/skills/buddy" \
 		BUDDY_SETTINGS="$R/settings.json" BUDDY_PLIST="$(plist)" BUDDY_LAUNCHCTL="$FAKE/launchctl" \
 		BUDDY_CLAUDE="$FAKE/claude" BUDDY_CLAUDE_JSON="$R/home/.claude.json" BUDDY_MCP_JSON="$R/co/.mcp.json" BUDDY_REPO_BIN=off FAKE_DIR="$FAKE" \
@@ -2134,5 +2261,6 @@ $out"
 	;;
 esac
 
+[ ! -e "$WORK/light.ran" ] || fail "a stand-in binary was RUN: $(cat "$WORK/light.ran"); that case needs setup real, or uninstall.sh runs what it is judging"
 [ ! -e "$GUARD/reached" ] || fail "the REAL launchctl or claude was reached: $(cat "$GUARD/reached")"
 echo "check-uninstall: ok (dry runs change nothing; full and --chat remove what install put in place; stops remove nothing; foreign and edited files left, every file of a skill with its manifest and directory, an edited reference file and its directory left, a skill directory that is a link, the checkout's own or in a work tree left whole, every shipped skill's directory read from skills/, the model router's own files removed with its skill, its state left whole and named on every refusal, and kept by --chat)"

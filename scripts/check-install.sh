@@ -49,10 +49,80 @@ trap 'rm -rf "$WORK"' EXIT INT TERM
 # (QA-18) reads no real ~/.codex; QA-18 points it at fixtures.
 inst() {
 	CODEX_HOME="${CODEX_HOME_FX:-$WORK/no-codex}" \
-	BUDDY_BIN_DIR="$WORK/bin" BUDDY_SKILL_DIR="$WORK/skill" BUDDY_SETTINGS="$WORK/settings.json" \
+	BUDDY_BIN_DIR="$WORK/bin" BUDDY_SKILL_DIR="${SKILL_FX:-$WORK/skill}" BUDDY_SETTINGS="$WORK/settings.json" \
 		BUDDY_DAEMON=off BUDDY_SETUP_CLONE=off BUDDY_REPO_BIN=off BUDDY_MCP_JSON="$WORK/mcp.json" \
 		sh scripts/install.sh "$@"
 }
+
+# THE STAND-IN LINKER. install.sh runs some sixty times below with the real go,
+# and linked two binaries each time (120 links, three distinct results: buddy
+# chat on, buddy chat off, buddylist). go caches packages, never a `go build`
+# link, so all but the first of each was the same work again. This `go`, first
+# on PATH, hands the bytes an earlier link of THIS run made to a later build
+# that asks for exactly the same thing, and is the real go for everything else.
+#
+# What stays real, by the key and not by a list a later case could miss: a
+# build differing in ANY argument but the -o path (a posture, a stamp, a
+# package, a flag install.sh gains or loses), in the working directory, in HOME
+# (go reads its env file there) or in any GO*, CGO_* or GIT_* variable, its
+# whole value (QA-15's
+# GOFLAGS=-trimpath, QA-6's HOME); one whose -o path already exists (built
+# straight over the target, D-107's defect, is go's own to do); and the first
+# of each. LINK_REAL=1 forces it: QA-2 and QA-13, where the rebuild of an
+# existing install IS the case. install.sh still has to call `go build` each
+# time: with no file at -o its probe fails, stand-in or not.
+#
+# cp to a NEW path, never a link: install.sh renames that file over the target
+# and cases overwrite what they installed, so a shared inode would let one case
+# write into the store; and a new inode is a first run of its own (its
+# signature read afresh), which is what the build's probe is there to meet.
+REALGO=$(command -v go) || fail "no go toolchain on PATH"
+mkdir -p "$WORK/link/store"
+cat > "$WORK/link/go" <<'EOF'
+#!/bin/sh
+real=$(cat "${0%/*}/real")
+[ "${1:-}" = build ] || exec "$real" "$@"
+store=${0%/*}/store out="" key="" prev=""
+for a in "$@"; do
+	if [ "$prev" = -o ]; then out=$a; else key="$key$a
+"; fi
+	prev=$a
+done
+[ -n "$out" ] || exec "$real" "$@"
+# awk's ENVIRON, not lines of env: a value holding a newline lost everything
+# after it there, and two different GOFLAGS shared a key (Codex).
+sum=$({ printf '%s' "$key"; pwd -P; LC_ALL=C awk 'BEGIN { for (k in ENVIRON) if (k == "HOME" || k ~ /^(GO|CGO_|GIT_)/) print length(ENVIRON[k]), k "=" ENVIRON[k] }'; } | cksum | tr ' ' -)
+if [ -z "${LINK_REAL:-}" ] && [ -f "$store/$sum" ] && [ ! -e "$out" ] && [ ! -L "$out" ]; then
+	echo "copy $*" >> "$store/log"
+	exec cp "$store/$sum" "$out"
+fi
+echo "link $*" >> "$store/log"
+"$real" "$@" || exit
+[ -f "$store/$sum" ] || { cp "$out" "$store/$sum.tmp" && mv "$store/$sum.tmp" "$store/$sum"; }
+EOF
+chmod 755 "$WORK/link/go"
+printf '%s\n' "$REALGO" > "$WORK/link/real"
+PATH="$WORK/link:$PATH"; export PATH
+unset LINK_REAL
+# links <copy|link>: how many builds so far were that.
+links() { grep -c "^$1 " "$WORK/link/store/log" || true; }
+
+# THE SKILL STEP, WHERE A CASE IS ABOUT SOMETHING ELSE. install-skill.sh
+# compares every shipped file (27) with its installed copy, several processes
+# each: 1.9 s of CPU in the 3.3 s an install here takes, some hundred and fifty
+# times. $NOSKILL is a skills directory whose every entry is a symlink to a
+# directory of its own, which install-skill.sh leaves, says so, and succeeds
+# (D-181): the step runs, its status is install.sh's to keep, and nothing is
+# compared. The cases about skills keep a real destination: QA-1 (installed),
+# QA-2 (current), QA-13 (through `buddy update`), QA-5 (the step's failure) and
+# QA-7 (a claims-only install); check-skill.sh holds install-skill.sh itself.
+NOSKILL="$WORK/noskill/buddy"
+mkdir -p "$WORK/noskill"
+for f in skills/*/SKILL.md; do
+	f=${f%/SKILL.md}; f=${f#skills/}
+	mkdir -p "$WORK/noskill.to/$f"; ln -s "$WORK/noskill.to/$f" "$WORK/noskill/$f"
+done
+SKILL_FX=""
 
 # A settings file with every hook but busy and the presence line, spelled the
 # way README's wiring spells them.
@@ -239,10 +309,18 @@ row=$(cgr "$CXN")
 rm -rf "$CXN"
 
 # QA-2: re-run is idempotent — skill current, binaries rebuilt and running.
-out=$(inst 2>&1) || fail "QA-2: re-run failed:
+# Really linked, both: an upgrade is a build over an install that is there.
+n0=$(links link)
+out=$(LINK_REAL=1; export LINK_REAL; inst 2>&1) || fail "QA-2: re-run failed:
 $out"
+[ $(($(links link) - n0)) -eq 2 ] || fail "QA-2: the re-run linked $(($(links link) - n0)) binaries, want both rebuilt:
+$(cat "$WORK/link/store/log")"
 echo "$out" | grep -q 'is current$' || fail "QA-2: the skill should already be current:
 $out"
+
+# From here to QA-5 inst()'s cases are not about skills. (An assignment that
+# stays, never one before a function call.)
+SKILL_FX=$NOSKILL
 
 # QA-20 (D-246): --global-commit-gate, the gate as a user-level git config
 # hook. Every git config here is a scratch HOME's and GIT_CONFIG_GLOBAL's,
@@ -673,7 +751,7 @@ echo "$out" | grep -qF "dry run: nothing installed; buddy update would run: sh $
 $out"
 echo "$out" | grep -q '^install: ' && fail "QA-13: a dry run ran install.sh:
 $out"
-out=$(cd "$WORK" && upd 2>&1) || fail "QA-13: update (the control) failed:
+out=$(cd "$WORK" && LINK_REAL=1 && export LINK_REAL && upd 2>&1) || fail "QA-13: update (the control) failed:
 $out"
 echo "$out" | tail -1 | grep -qx 'install: done' || fail "QA-13: update did not run install.sh to its done line:
 $out"
@@ -847,6 +925,7 @@ echo "$out" | grep -qx 'install: done' && fail "QA-4: a failed install printed d
 # QA-5: the sub-steps' failures are the install's: a skill step that fails
 # (its destination a directory) fails the install, not a sed after it.
 rmdir "$WORK/bin/buddy"
+SKILL_FX=""
 rm -f "$WORK/skill/SKILL.md"; mkdir "$WORK/skill/SKILL.md"
 out=$(inst 2>&1) && rc=0 || rc=$?
 [ "$rc" -ne 0 ] || fail "QA-5: a failed skill step must fail the install:
@@ -866,7 +945,7 @@ $out"
 # default plist path does not exist, and a guard launchctl first on PATH
 # records being reached. An absolute /bin/launchctl or a ~user lookup would
 # get past both; nothing in install.sh spells either. Go's caches stay the real ones, or every
-# build here is cold. Its own skill dir: QA-5 leaves $WORK/skill unwritable.
+# build here is cold. $NOSKILL: QA-5 leaves $WORK/skill unwritable.
 FAKE="$WORK/fake" GUARD="$WORK/guard"
 mkdir -p "$FAKE" "$GUARD" "$WORK/home" "$WORK/daemon"
 cat > "$FAKE/launchctl" <<'EOF2'
@@ -899,7 +978,7 @@ gocache=$(go env GOCACHE) gomodcache=$(go env GOMODCACHE)
 inst_daemon() {
 	rm -f "$FAKE/prints" "$FAKE/kicks"
 	env HOME="$WORK/home" GOCACHE="$gocache" GOMODCACHE="$gomodcache" PATH="$GUARD:$PATH" \
-		BUDDY_BIN_DIR="$WORK/bin" BUDDY_SKILL_DIR="$WORK/skill6" BUDDY_SETTINGS="$WORK/settings.json" \
+		BUDDY_BIN_DIR="$WORK/bin" BUDDY_SKILL_DIR="$NOSKILL" BUDDY_SETTINGS="$WORK/settings.json" \
 		BUDDY_SETUP_CLONE=off BUDDY_REPO_BIN=off \
 		BUDDY_PLIST="$WORK/agent.plist" BUDDY_LAUNCHCTL="$FAKE/launchctl" FAKE_DIR="$FAKE" \
 		FAKE_RUN_AFTER="$1" ${2:+"BUDDY_DAEMON_WAIT=$2"} ${3:+"FAKE_KICK_FAIL=$3"} sh scripts/install.sh
@@ -1067,15 +1146,14 @@ echo "$out" | tail -1 | grep -qx 'install: done' || fail "QA-8: no done line"
 # Every run is under env -u BUDDY_CHAT, so a caller's own value cannot decide
 # a leg. Mutants: the carry-forward dropped (unset is on), -trimpath=false
 # dropped, the chat -X moved after the checkout's; each kills a line below.
-REALGO=$(command -v go)
 mkdir -p "$WORK/recgo" "$WORK/bin15"
-printf '#!/bin/sh\n[ "$1" != build ] || echo "$*" >> "%s/builds15"\nexec %s "$@"\n' "$WORK" "$(shq "$REALGO")" > "$WORK/recgo/go"
+printf '#!/bin/sh\n[ "$1" != build ] || echo "$*" >> "%s/builds15"\nexec %s "$@"\n' "$WORK" "$(shq "$WORK/link/go")" > "$WORK/recgo/go"
 chmod 755 "$WORK/recgo/go"
 cp "$WORK/settings.orig" "$WORK/settings15.json"
 inst15() {
 	rm -f "$WORK/builds15"
 	env -u BUDDY_CHAT PATH="$WORK/recgo:$PATH" GOPROXY=off \
-		BUDDY_BIN_DIR="$WORK/bin15" BUDDY_SKILL_DIR="$WORK/skill15" BUDDY_SETTINGS="$WORK/settings15.json" \
+		BUDDY_BIN_DIR="$WORK/bin15" BUDDY_SKILL_DIR="$NOSKILL" BUDDY_SETTINGS="$WORK/settings15.json" \
 		BUDDY_SETUP_CLONE=off BUDDY_REPO_BIN=off BUDDY_LAUNCHCTL="$GUARD/launchctl" \
 		BUDDY_PLIST="$WORK/plist15" BUDDY_CLAUDE_JSON="$WORK/claude15.json" BUDDY_MCP_JSON="$WORK/mcp15.json" \
 		"$@"
@@ -1159,10 +1237,10 @@ built15 buddylist || fail "QA-15e: kept on, buddylist must be rebuilt"
 # old line under another event is no PreToolUse gate at all; and without a
 # python the line says it did not look. QA-1's fixture is the control: README's
 # entry is reported as README's.
-# Its own skill dir: an earlier leg leaves a symlink at $WORK/skill/SKILL.md.
+# $NOSKILL: QA-5 leaves a directory at $WORK/skill/SKILL.md.
 inst9() { # inst9 <settings-file> [VAR=value ...]
 	s9=$1; shift
-	env BUDDY_BIN_DIR="$WORK/bin" BUDDY_SKILL_DIR="$WORK/skill9" BUDDY_SETTINGS="$s9" \
+	env BUDDY_BIN_DIR="$WORK/bin" BUDDY_SKILL_DIR="$NOSKILL" BUDDY_SETTINGS="$s9" \
 		BUDDY_DAEMON=off BUDDY_SETUP_CLONE=off BUDDY_REPO_BIN=off BUDDY_MCP_JSON="$WORK/mcp.json" \
 		"$@" sh scripts/install.sh ${I9ARGS:-}
 }
@@ -2255,7 +2333,7 @@ stubs "$WORK/stubs16" 'exit 0' "$OKLIST"
 E16="" B16="$W16/bin"
 inst16() {
 	s16=$1; shift
-	env HOME="${B16%/bin}" $E16 BUDDY_BIN_DIR="$B16" BUDDY_SKILL_DIR="$WORK/skill16" BUDDY_SETTINGS="$s16" \
+	env HOME="${B16%/bin}" $E16 BUDDY_BIN_DIR="$B16" BUDDY_SKILL_DIR="$NOSKILL" BUDDY_SETTINGS="$s16" \
 		BUDDY_DAEMON=off BUDDY_SETUP_CLONE=off BUDDY_REPO_BIN=off BUDDY_MCP_JSON="$WORK/mcp.json" \
 		PATH="$WORK/fakego:$PATH" FAKE_STUBS="$WORK/stubs16" sh scripts/install.sh "$@"
 }
@@ -2599,7 +2677,7 @@ mkdir -p "$W21/go"
 printf '#!/bin/sh\nprintf "{" > "%s"\nexec "%s" "$@"\n' "$W21/e3.json" "$WORK/fakego/go" > "$W21/go/go"
 chmod 755 "$W21/go/go"
 cp "$W21/at.json" "$W21/e3.json"
-if out=$(env HOME="$W21/e" BUDDY_BIN_DIR="$B16" BUDDY_SKILL_DIR="$WORK/skill16" BUDDY_SETTINGS="$W21/e3.json" \
+if out=$(env HOME="$W21/e" BUDDY_BIN_DIR="$B16" BUDDY_SKILL_DIR="$NOSKILL" BUDDY_SETTINGS="$W21/e3.json" \
 	BUDDY_DAEMON=off BUDDY_SETUP_CLONE=off BUDDY_REPO_BIN=off BUDDY_MCP_JSON="$WORK/mcp.json" \
 	PATH="$W21/go:$WORK/fakego:$PATH" FAKE_STUBS="$WORK/stubs16" sh scripts/install.sh --set BUDDY_HANDOFF_MAX=500k 2>&1); then
 	fail "QA-21f: a write refused at step 6 passed:
@@ -2617,6 +2695,12 @@ $out"
 pyc_after=$([ -e scripts/__pycache__ ] && echo yes || echo no)
 [ "$pyc_before" = yes ] || [ "$pyc_after" = no ] || fail "QA-14: the report wrote scripts/__pycache__ into the checkout"
 
+# The links behind $NOSKILL were left, never written through: their targets are
+# still empty, of directories too (a lock directory made through one is a write,
+# and would have failed the skill step at a real destination; Codex).
+[ -z "$(find "$WORK/noskill.to" -mindepth 2)" ] || fail "an install wrote through a symlinked skill destination:
+$(find "$WORK/noskill.to" -mindepth 2)"
+echo "check-install: $(links link) binaries linked, $(links copy) handed out again by the stand-in linker"
 echo "check-install: GREEN (QA-1 fresh install + exact hook report, QA-1c a shadowing buddy on PATH WARNed and left alone, QA-2 idempotent, QA-3 all tokens found, the file's loading never claimed (D-184), #164 a PostToolUse beat with async, asyncRewake, if or a non-* matcher named custom on one line beside README's entry (alone, the control: none), QA-3b handoff size report,"
 echo "  QA-17 an older ledger elsewhere migrates only under the hooks' binary (\$HOME/bin/buddy) or BUDDY_MIGRATE=1, backed up first;"
 echo "  QA-13 the installed buddy's update names this checkout's install.sh, a dry run runs nothing, and the real run installs,"
