@@ -59,8 +59,8 @@ The recipe:
    the network discipline below is the recipe's, not the gate's.
 2. Only when A and B have each reported READY in their own words
    (`buddy wait --on <run> --ready`, so `buddy who <run>` lists both at a
-   commit) AND each shows `idle` on its first line in `buddy who <lane>`. No
-   `idle` there is not idle: the Stop hook may not be wired, and no row means
+   commit; the only lanes that stay open to LANDED, D-297) AND each shows
+   `idle` on its first line in `buddy who <lane>`. No `idle` there is not idle: the Stop hook may not be wired, and no row means
    unknown (D-016), so treat that lane as busy and wait. A lane mid-turn has
    its tree moved while it works.
 3. In ONE Bash call, every command with the network denied and the update

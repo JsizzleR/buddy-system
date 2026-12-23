@@ -10,9 +10,27 @@ lanes through one run.
 
 Keep the run's claim, re-claimed "RED, ejecting <item>, one more tier", run
 again, then release with the outcome; or release it now with the
-outcome fail and the attribution in the note (riders: A rider ejected, below). The lane fixes, re-declares,
-and rides the next run. A red whose cause predates
-the lane still goes to it, as a SEPARATE commit with its own message file
+outcome fail and the attribution in the note (riders: A rider ejected, below).
+
+A lane kept open for a restack fixes, re-declares, and rides the next run. Any
+other ended at READY, full tier too (D-297). Reopen its item in its worktree,
+once the lanes `BASED ON` the run are dealt with (below), by
+`buddy release <item> --to <its new holder>`, which also withdraws the rider:
+
+- **A fresh `<item>_2` lane** (the default). Its brief is the item's own, the
+  READY message and each file that names, and the failing check with its
+  output. A full item's message carries its reviews: the fix keeps their
+  settled points, or says which it reopens. Review rounds already spent count.
+- **Or the lane resumed** by its session id (the line in `resume.md`, step 4),
+  if it was under its handoff size and the fix turns on what only its context
+  holds. It costs one cold re-write of its whole prompt.
+
+Reopened the same way: a parked item whose scope a later ruling changes, and an
+ended lane whose base moved (an item ejected from its run's tree, a fold in the
+lane it was built on), before you restack it. An `<item>_2` with a lane built
+on its branch stays open to LANDED: say so in its brief.
+
+A red whose cause predates the lane still goes to it, as a SEPARATE commit with its own message file
 and tier, landed first. The lane makes the fix its first commit on `<base>`
 (check: `git rev-parse <fix>~ <base>` prints one sha twice, else back
 to the lane) and re-reports, naming each part's files; land

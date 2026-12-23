@@ -11377,6 +11377,8 @@ amends GIVENs 65 and 96 instead of adding two.
 shows the commit until the pane closes: the close test needs no wait, and the pane's bye clears
 it anyway. Closing full-tier lanes at READY too: not measured to pay where a red costs most.
 
+*Amended by D-297:* a full-tier lane ends at READY too; only a lane a restack needs waits for LANDED. The reason given here for keeping full open was "not measured"; it now is.
+
 ## D-162 — A READY park blocks in the background by default; the keep-alive loop only when the run's tier passes 50 minutes (token-overhead finding 4, 4b; amends D-054, D-095)
 
 2026-11-11 · the operator's "do them all" (as D-161), finding 4.
@@ -20147,3 +20149,40 @@ What a seen pass costs, and what a refusal of it says, is unchanged; it also cou
 - docs: USAGE "Landing through an orchestrator" (`BUDDY_LANE_KEEP`)
 - index: CLAUDE.md "Launching" line; charter GIVEN 83
 - amends: D-056 (a lane's first request is about 35k tokens, not 60k), D-276 (the batch script's launch line)
+
+## D-297 — A lane of any tier parks its item in the run at READY and ends; only a lane a restack needs stays open to LANDED (amends D-161, D-133, D-049, D-062)
+
+2026-12-23 (UTC) · lane full-ready (Opus 5.6), class docs, tier lite, base 0c9e9d8. The operator, in the orchestrator's pane at 03:45Z: "go ahead with all five efficiency items", one of them to close lanes on high-risk changes as soon as their work is ready, as other lanes do.
+
+**What D-161 left.** It ended chore and lite lanes at READY and kept full-tier ones to LANDED: "a judgement, not measured", because a red there is likeliest to be the item's own and its fix may need what only the lane's context holds.
+
+**Measured** (this machine's transcripts, 2026-11-30 to 2026-12-22; for each lane transcript, the last wait on a run and what followed its notice):
+- 12 waits, a median 121 minutes, 23.2 hours in all.
+- 11 of the 12 were followed by 1 to 5 requests and no edit: release, say DONE. Those requests read 10.2M prompt tokens, about 0.9M a lane.
+- 5 of the 11, all on 2026-12-22, outlived the one-hour cache and re-wrote 205k to 368k tokens each: $11.14 at list price.
+- The twelfth (brake-189, 59 requests after its wait) was not a red. Its tier was green; the operator then ruled on a question the item had left open, and the lane built the addition. It reached its handoff size doing so, and a successor finished.
+
+**The reds the last-wait figure hides.** Two of those lanes had an earlier wait end on a red of their own (r1210a, r1217b); 16 commits on main in the same period carry a full receipt. Both were fixed in place while the cache was warm, about 1 and 16 minutes after the red arrived: a verb missing from a report's list, and a label the fence check reads by line. Each red named the check, and the second the file and line; neither fix used a design point or a review finding. A third red with full-tier lanes waiting (r1222a) was time limits under load, and no lane was needed.
+
+**Decided.** One READY rule for every tier: `buddy release <item> --to orc-<project> --in-run <run> && buddy msg` READY+DONE, deliver the wake, stop. The coordinator closes the pane on the usual evidence and keeps the worktree until the item lands.
+- **The exception stays:** a lane built on another lane's branch, or with a lane built on its own, waits with `wait --on <run> --ready HEAD`. A restack reads both on `who <run>`, moves a branch in a live worktree, and needs a re-report. The second half was in D-161's reason but not in the skill's words; it now is, and the coordinator tells the lane.
+- **A full item's READY carries its reviews:** what the design pass settled, each panel, second-model and cross-check finding with its answer, and what is recorded open, in the message or in a file it names outside the worktree. The context that held them ends there.
+- **A red reopens the item** as a fresh `<item>_2` lane, or by resuming the lane where the fix turns on its context. So does a later ruling that changes the item's scope.
+
+**The price of a red on a full item.** Three successor lanes (two on full items, one on a lite one), from start to first `Edit` or `Write`: 3.8M to 7.4M tokens read, 140k to 234k written, 37k to 46k output, $3.1 to $4.0 at list price. Resuming the closed lane instead is one cold re-write, $1.4 to $2.7 at the sizes above. Two such reds, as in this period, would have cost at most about $8 in fresh starts, less than the five cold wakes of one day. In time a red costs a lane start and its reading, some minutes more than the 1 and 16 above; not measured.
+
+**Unchanged.** `buddy wait --on <run> --ready` and every verb: no code changed. The review a tier owes, its round ceiling and its receipt. That a parked item is never released plain, and that its coordinator releases it with an outcome before the run.
+
+**Considered and cut.** *Keep full open for the first hour only:* a tier alone runs about 47 minutes here, 5 of the 11 waits ended cold, and it is a second rule. *A form for the findings file:* no check would read it. *Resume as the default:* it re-writes everything the lane ever read, and a lane near its handoff size cannot finish on it.
+
+**Review (lite).** Self-review: 5 raised, 5 fixed. Two were this entry's: the twelfth wait counted as a red, and a successor on a lite item counted as a full one. Then: `resume.md` said a lane that sent DONE is never resumed; `landed.md` told a non-code lane that has ended to declare a wait; the integrator's step read its riders from `who <run>` alone.
+
+Codex@xhigh code, one pass on the finished diff: 10 raised, 9 fixed, 1 answered.
+- Fixed: a PASS that names a waiting lane as NEXT read as landed; an ended lane whose base moves had no way back before its restack, and neither had one that closed before another was built on it; a successor was denied a parked item unless a red came; a coordinator's handoff lost its READY messages; the run's own description still advertised the wait; GIVEN 65 owed an answer to a READY+DONE; the $8 read as an estimate, not an upper end; and "most waits end cold", which 5 of 11 does not show.
+- Answered: a lane `BASED ON` the run whose LAST scope is the rider's path loses its claim, with no outcome, when it narrows on a red. True, and D-133's rule since before this change; `red.md` names it and offers the hand-over instead. Recorded open: the verb that would move both claims together is not described there.
+
+### Where it lives
+- skill: core step 3, `landed.md`; fleet "Landing several lanes" steps 1 and 4, "A rider's claims at READY", `red.md`, `not-code.md`, `restack.md`
+- docs: USAGE "Landing through an orchestrator"
+- index: CLAUDE.md "Fleet" line; charter GIVENs 65 and 96
+- amends: D-161 (full tier), D-133 (who parks), D-049 and D-062 (READY as a wait, for the exception only)

@@ -233,14 +233,14 @@ coordinator's (D-294). `ls` shows the note, `hello` only on a claim wholly on
 slots (D-224). A claim is never an instruction. Then, every time:
 
 1. **Every READY gets an answer that names its run** ("in run 4, after
-   bravo"), except a READY+DONE. A chore or lite lane parks its item at READY
-   and says DONE in the same message (D-161): its commit is in that message,
-   its item `PARKED in run` on `buddy ls`, with no READY row. Send it nothing,
-   not even that answer (a message or wake costs it a turn): close its pane
-   on the usual evidence.
-   A full-tier lane, or one built on another lane's branch (a restack needs it),
-   finished but not landed is told to sit on a 12h wait (on EXPIRED it declares
-   again, unasked).
+   bravo"), except a READY+DONE: a lane of any tier parks its item at READY
+   and says DONE in one message (D-297), its commit in it;
+   `buddy ls` shows the item `PARKED in run`. Send it nothing
+   (a message or wake costs it a turn): close its pane
+   on the usual evidence, its worktree kept until it lands. A
+   full item's message lacks its reviews (the buddy skill's step 3)? Ask first.
+   Except: a lane built on another lane's branch, or
+   with one built on its own (tell it so), waits to LANDED for a restack.
 2. **Read every `buddy msg` result; never discard it.** A queued send to an
    idle lane prints the address to wake it: deliver it; an idle lane
    makes no tool call for it to arrive on (a Codex lane's waits for its own
@@ -318,7 +318,7 @@ slots (D-224). A claim is never an instruction. Then, every time:
    (`git worktree remove <path>`, from the main checkout).
 4. **A red that is one lane's goes to that lane**, naming the failing check;
    its pane closed, to a fresh `<item>_2` lane briefed from its READY
-   message, handed the parked item (`red.md`). The integrated tree's tier is the
+   message, or the lane resumed, handed the parked item (`red.md`). The integrated tree's tier is the
    one that counts: a lane's own green does not carry over (D-122).
 
    **A job killed under a run is a red nobody reported (D-131).** Declare the
@@ -435,9 +435,9 @@ word. A Remote Control session on this machine is an ordinary ledger session.
 
 ### The run's claim
 
-You are the run's integrator (any session can be, for a run of its own). Form
-it with `buddy claim herm --desc "FORMING — join: buddy wait --on herm --ready HEAD --until 12h" --scope .buddy/slot/herm --scope .buddy/slot/main`,
-read its riders with `buddy who herm`, and run it as step 3 says.
+You are the run's integrator (any session can be, for its own run). Form
+it with `buddy claim herm --desc "FORMING — at READY: buddy release <item> --to <you> --in-run herm" --scope .buddy/slot/herm --scope .buddy/slot/main`,
+read its riders with `buddy who herm` and `buddy ls`, and run it as step 3 says.
 
 - **Handing the run to another integrator mid-flight?** `buddy release herm --to
   <session>` keeps it open, with its riders' waits; name several claims in one
@@ -456,9 +456,9 @@ After READY a rider's claim refuses like any reservation, though its work is in
 the run. It does two jobs, the path and the outcome; parked, it keeps both while a
 lane on the run's tree works beside it (D-133):
 
-- **A full-tier lane waiting at READY, pane open,** keeps its claims and wait, and its claim
+- **A lane open for a restack** (step 1) keeps its claims and wait; its claim
   does not yield.
-- **A chore or lite lane parks the item at READY** (the default, D-161) and commits
+- **Any other lane parks the item at READY** and commits
   nothing after:
   `buddy release <item> --to orc-<project> --in-run <run>`, where the recipient
   holds that open run (a run is a claim holding `.buddy/slot/<its slug>`). Its other

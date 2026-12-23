@@ -139,33 +139,32 @@ responsibility, your READY (the item parked in the run, or a
    mid-run. Never `gh stack` and never rebase another lane's branch:
    restacking a lane built on yours is the orchestrator's, done while both
    are parked.
-3. **READY, by your item's tier.** The message names branch `<name>` @
+3. **READY: hand on and stop, at every tier.** The message names branch `<name>` @
    `<sha>`, base, message file, review receipt, files and checks run.
-   - **chore or lite: hand on and stop (the default;** built on another
-     lane's branch, park as full does: a restack needs you open). ONE Bash call:
+   - **ONE Bash call:**
      `buddy release <item> --to orc-<project> --in-run <run> && buddy msg orc-<project> "<item> READY+DONE: <the above>; parked in <run>, nothing held, no wait, no job running"`.
      The park keeps your item's paths and outcome in the run; any other
      claim goes as the orchestrator says. Deliver the wake
      with your closing text, then stop: commit nothing more; your pane is
      closed for you. A red reopens the item as a fresh `<item>_2` lane
-     from that message: put in it all a successor needs. A wait of yours standing?
+     from that message: put in it all a successor needs. **A full item's**
+     includes its reviews: what the design pass settled, each finding with
+     its answer, what is recorded open; too long, in a file it names
+     outside the worktree. A wait of yours standing?
      `buddy wait clear` first: never DONE while one stands. Never release
      the item's claim plain: a red would find no owner, the outcome no
      claim.
-   - **full: park until LANDED.** A red there likely needs what only
-     your context holds (design pass, panel findings, folds).
-     Declare and park in one call under run_in_background,
+   - **One exception: your lane is built on another lane's branch, or you
+     are told one is built on yours.** A restack needs you open: park until
+     LANDED, in one call under run_in_background,
      `buddy wait --on <run> --ready HEAD --until 12h --block` (it declares at
      once; its exit, LANDED with the outcome, is your wake), so
      `buddy who <run>` lists you at a commit; then
      `buddy msg orc-<project> "<item> READY: <the above>"`, and deliver the
-     wake. The run says its tier passes 50 minutes? Declare
-     without the block, `&& buddy msg ...`, and arm `/loop buddy wait check`:
-     a block keeps no cache warm. EXPIRED with the run still open? Declare it
-     again without asking.
+     wake. A tier past 50 minutes, or EXPIRED: `landed.md`.
    - **Then:** when your wait exits, you commit after parking, the park is
      refused, or the deliverable is not code, read `landed.md` beside this file.
-     Kept here: a PASS is `buddy release <item> --outcome pass` in the DONE
+     Kept here: a PASS you waited for is `buddy release <item> --outcome pass` in the DONE
      call, never plain; never fake a commit; leave the worktree.
 4. No item yet? `buddy msg orc-<project> "NEW SESSION <your label>: ready for work"`.
 5. **Told, as a turn opens or at a new claim, that you are past your handoff

@@ -2357,9 +2357,10 @@ sides. What the operator sees, and where each fact lives:
   prints no description. The run shows as a second claim.
 - **`buddy who <run>`** is the batch: every lane that declared `--ready`, at
   which commit, and every lane that said it is not ready yet, in its own
-  words. A chore or lite lane has no row: it parks its item in the run at
-  READY and ends (D-161); `buddy ls` shows the item `PARKED in run <run>`,
-  and its READY message names the commit.
+  words. Most lanes have no row: a lane of any tier parks its item in the run at
+  READY and ends (D-297); `buddy ls` shows the item `PARKED in run <run>`,
+  and its READY message names the commit. Only a lane built on another lane's
+  branch, or with one built on its own, stays open and waits, for a restack.
 - **A lane starts without what no lane uses** (D-296). The skill's launch lines
   run `python3 -I ~/.claude/skills/buddy-fleet/lean-lane.py claude` (or `codex`),
   which prints launch arguments: no Chrome, claude.ai connectors, artifact tools or

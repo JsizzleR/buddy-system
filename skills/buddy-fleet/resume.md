@@ -58,7 +58,7 @@ on the machine is resuming too, so other repositories' lanes count.
    claims in one call (`buddy release <slugs> --to <successor id>
    --session <old id>`, as in step 2), then `buddy bye <old id>`.
 6. **What is not resumed**: a lane that had sent DONE (close it as
-   Assigning, waiting, ending says), and a background job whose session died with it: a job
+   Assigning, waiting, ending says; a red on its item is `red.md`'s), and a background job whose session died with it: a job
    gone without its final line is a failed run (D-131), re-run by its owner
    one at a time, never all at once.
 
@@ -152,7 +152,7 @@ Otherwise:
    once `buddy who <its id>` confirms its start (it sends no start report,
    D-276) hand it the claims in one call:
    `buddy release <slugs> --to <item>_2`. Not an item it handed you parked
-   in a run, which stays parked (a red reopens it), and not a slot no work
+   in a run, which stays parked (a red or a restack reopens it, `red.md`), and not a slot no work
    needs now: release that.
 
 ## A background lane (`claude --bg`)

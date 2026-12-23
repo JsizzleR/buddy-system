@@ -562,11 +562,11 @@ ledger row entered through the CLI (D-006).
 65. **Landing through an orchestrator is a recipe in the skill, over existing verbs (D-062).**
     The orchestrator holds a durable coordination claim (`orc-<project>`, D-101; its description
     the published note, D-030) AND a per-run claim on `.buddy/slot/<run>` and `.buddy/slot/main`
-    (D-049); a lane waits on the RUN, never the coordination claim. A full-tier lane's READY is `wait --on <run> --ready HEAD` plus a message;
-    LANDED is the release's outcome plus words that end the lane's work. A chore or
-    lite lane ends at READY: `release <item> --to orc-<project> --in-run <run> && msg` READY+DONE, no wait;
-    a red reopens it as `<item>_2` from that message (D-161, amending D-133's park after the pin).
-    The orchestrator owes an answer to every READY, every `msg` result's wake line delivered,
+    (D-049); a lane waits on the RUN, never the coordination claim. A lane of any tier
+    ends at READY: `release <item> --to orc-<project> --in-run <run> && msg` READY+DONE, no wait; a red
+    reopens it as `<item>_2` from that message (D-161, D-297). Only one a restack needs (built on a
+    lane's branch, or built upon) waits: `wait --on <run> --ready HEAD`, to the release's outcome, LANDED.
+    The orchestrator owes an answer to every READY but a READY+DONE, every `msg` result's wake line delivered,
     the landing said in the same turn, a red routed to its lane, the new main to every lane
     still working, and `who` on every lane before handoff.
     The next round may branch from a run in flight (its pinned tree or a READY tip): the squash takes each lane's own `<base>..<tip>`, so only a code change under a lane forces a restack, and no dependent lands before it re-reports on its restacked tip (D-119).
@@ -832,7 +832,7 @@ ledger row entered through the CLI (D-006).
     EXPIRED, 4 cleared or replaced, 5 session ended; the check's own line; the row closed after
     the write. Autocommit reads every 15 s: never a check, never a keep-alive, no lock across a
     sleep (the one write is cleanupEnded's, only for an ended holder). Buddy still wakes nothing:
-    the harness's completion notice is the wake. A READY park blocks by default, the `/loop` only
+    the harness's completion notice is the wake. A park to LANDED blocks by default, the `/loop` only
     past 50 minutes (D-162, amending D-054). Do not propose having it wake, schedule, or
     bump the check counters.
 
