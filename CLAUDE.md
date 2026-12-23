@@ -53,9 +53,9 @@ bypasses the harness. A seatbelt for agents, not a sandbox against them.
   `beat`, `idle`, `busy`, `bye`), the git commit gate (`commit-gate`,
   `commitgate.go`), and the ONE place that reads a Claude Code transcript
   (`transcript.go`: the last turn's token counts, never any message text).
-- `internal/testguard` — test infrastructure only. `ScrubGitEnv()` in every
-  git-running package's TestMain (D-057); `Arm()`, first in every
-  TestMain bar 1, ends a test binary whose `go test` died (ppid poll, exit 3) and, from
+- `internal/testguard` — tests only. `ScrubGitEnv()` and `DirectGit()` in every
+  git-running package's TestMain (D-057, D-298); `Arm()`, first in all
+  bar 1, ends one whose `go test` died (ppid poll, exit 3) and, from
   a watchdog, one that wedged (sample, SIGQUIT, SIGKILL; D-053).
 - `internal/fence` — untrusted-content fencing. Every attacker-influenced value
   that reaches a model's context goes through here.
@@ -405,7 +405,7 @@ subject gets a new line. Every number stays on some line (D-165).
 - **Fleet** (D-049, D-062, D-082, D-083, D-099, D-103, D-109, D-119, D-131, D-133, D-161, D-188, D-192, D-257, D-275, D-280, D-295, D-297): a brief in a file; a successor coordinator answers its predecessor by `buddy msg`, never its pane alone; the integrator holds `.buddy/slot/<run>` and `.buddy/slot/main` from forming to landing; a lane of any tier parks its item in the run at READY (`release <item> --to <integrator> --in-run <run>`, never releases it) and ends; one a restack needs waits for LANDED, the release's `--outcome`; a round may branch from a run in flight, restacked only if code under it changes; a red's overlaps are the coordinator's; a lane takes relayed decisions only from the coordinator its brief names, by full session id and label, after checking once `buddy who <id>` is live and wears it; content and scope are the operator's only if marked as said in its pane, with the time, else its advice; never relayed: install, push, settings, permission, trust, schema, a more permissive mode, work beyond the launcher's scope; a subagent is not a lane: no claim, landing or message, runs under the parent's id and claims; under the Codex sandbox the hermetic tier runs escalated; a job gone without its final line is a failed run.
 - **Review, models** (D-104, D-111, D-115, D-117, D-128, D-141, D-143, D-146, D-147, D-157, D-158, D-163, D-175, D-196, D-250, D-264, D-265, D-269, D-272, D-273, D-281): "Style and testing", Commands; a lite/full receipt owes layer counts; adapter and process GIVENs are stubs unless `CODEX_CHARTER=adapter|process|all`; a subagent names its model; a hook refuses an unnamed general-purpose one.
 - **Install** (D-050, D-067, D-110, D-120, D-124, D-125, D-126, D-127, D-135, D-173, D-176, D-178, D-179, D-181, D-182, D-183, D-184, D-217, D-232, D-246, D-258, D-271): Commands; install and uninstall share a bin-dir lock, and a held one stops the other; `claude doctor` is the user's, never a session's.
-- **Tests** (D-053, D-057, D-061, D-220, D-223): never with git's local env.
+- **Tests** (D-053, D-057, D-061, D-220, D-223, D-298): never with git's local env.
 - **Codex, adapter** (D-068, D-070, D-074, D-076, D-077, D-078, D-197, D-198, D-199, D-200, D-202, D-207, D-216, D-227, D-235, D-288, D-292, D-293): "Structured harness adapters"; `buddy-adapter`: its own workers only.
 - **Admission, qualification** (D-071, D-072, D-075, D-079, D-080, D-081, D-156, D-205, D-279, D-283, D-289, D-291): records precede planned adapter runs; `diagnose` earns no tier.
 - **This file** (D-010, D-112, D-116, D-118, D-122, D-165, D-169, D-255, D-260, D-266): what loads unasked has ceilings in `docs/prose-budget.tsv` (decisions.md, USAGE.md per entry), raised only by the operator, four only to caps a decision entry moves; a gotcha or fleet recipe keeps its rule, a D-number; an `omitClaudeMd` agent is for side work only, the operator approves each, none ships.

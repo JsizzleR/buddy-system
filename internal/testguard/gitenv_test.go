@@ -148,6 +148,7 @@ func TestDisableUserCommitGateTurnsOffOnlyThatHook(t *testing.T) {
 	if !commit() {
 		t.Fatal("control: the user-level hook did not run under the unwrapped global config")
 	}
+	t.Setenv("TMPDIR", t.TempDir()) // the wrapper goes there, and with it: 298 were left in TMPDIR
 	DisableUserCommitGate()
 	w := os.Getenv("GIT_CONFIG_GLOBAL")
 	if w == real || !strings.HasPrefix(filepath.Base(w), wrapperPrefix) {
@@ -225,6 +226,7 @@ func TestDisableUserCommitGateOnlyWhereTheHookIs(t *testing.T) {
 			} else {
 				os.Unsetenv("GIT_CONFIG_GLOBAL")
 			}
+			t.Setenv("TMPDIR", t.TempDir()) // the wrapper goes there, and with it: 298 were left in TMPDIR
 			DisableUserCommitGate()
 			got, set := os.LookupEnv("GIT_CONFIG_GLOBAL")
 			switch {
@@ -259,6 +261,7 @@ func TestDisableUserCommitGateKeepsARelativeGlobal(t *testing.T) {
 	t.Setenv("HOME", dir)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join("cfg", "gitconfig"))
+	t.Setenv("TMPDIR", t.TempDir()) // the wrapper goes there, and with it: 298 were left in TMPDIR
 	DisableUserCommitGate()
 	if w := os.Getenv("GIT_CONFIG_GLOBAL"); !strings.HasPrefix(filepath.Base(w), wrapperPrefix) {
 		t.Fatalf("the hook is configured, and GIT_CONFIG_GLOBAL is %q, not a wrapper", w)

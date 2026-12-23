@@ -26,6 +26,7 @@ func TestMain(m *testing.M) {
 	// start child processes, and an orphaned or wedged test binary of theirs
 	// had no bound until #130 (D-053). In the watchdog process it never returns.
 	testguard.Arm()
+	cleanup := testguard.DirectGit()
 	testguard.ScrubGitEnv()
 	// A Claude launch reads the native's global config file (D-293), and no test
 	// may read the operator's. A path with nothing at it, since a directory made
@@ -35,7 +36,10 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("CLAUDE_CONFIG_DIR", self+".no-claude-config")
-	os.Exit(m.Run())
+	raiseLimits() // budgets_test.go
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
 }
 
 func TestCLILedgerRealBinaryCapturedQueueAndLifecycle(t *testing.T) {

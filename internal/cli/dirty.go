@@ -52,7 +52,8 @@ const DirtyScanEvery = 15 * time.Second
 // total and beat has inbox work to do after this, so a wedged or pathologically
 // slow repo must cost a fraction of that and then be abandoned. A scan that
 // does not finish is simply not recorded.
-const dirtyScanBudget = 3 * time.Second
+// A var only so that tests can write it (budgets_test.go); nothing in the binary does.
+var dirtyScanBudget = 3 * time.Second
 
 // maxScanBytes bounds one scan's output. Far above any real dirty tree (37
 // paths in that measurement) and far below a runaway. A var, not a const, so the

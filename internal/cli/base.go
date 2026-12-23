@@ -64,7 +64,8 @@ import (
 
 // baseBudget bounds each git call here. The hook side is the Stop hook, off
 // the tool-call path; the read side runs once per distinct base per listing.
-const baseBudget = time.Second
+// A var only so that tests can write it (budgets_test.go); nothing in the binary does.
+var baseBudget = time.Second
 
 // baseGit runs one read-only git command in dir with the dirty scan's clean
 // environment (a background read, not a commit-time gate — CLAUDE.md), so a

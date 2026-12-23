@@ -511,13 +511,14 @@ ledger row entered through the CLI (D-006).
     before hello). The opt-in `buddy-adapter` is the one exception (D-074, GIVEN 75).
 
 59. **The test suite never runs with git's local environment (D-057, #49).** MEASURED (git
-    2.54): pre-push from a linked worktree gets an ABSOLUTE `GIT_DIR`; fixtures'
-    `git -C <tmp>` inherited it, making the real repository bare. `git rev-parse --local-env-vars` (plus a fixed copy) is
-    unset by pre-push, by check.sh first, by sourcing lib.sh, and by
+    2.54): pre-push from a linked worktree gets an ABSOLUTE `GIT_DIR`; `git -C <tmp>` in
+    fixtures inherited it, making the real repository bare. git's own list (plus a copy) is
+    unset by pre-push, check.sh, lib.sh and
     `testguard.ScrubGitEnv()` in the TestMain of every package importing os/exec and
-    naming "git" (gated; a second gate holds the four copies equal). Pre-push tests
-    each pushed tip in a locked clone, never the working tree (D-223). Do not propose
-    stripping `GIT_*` wholesale, or relying on the hook alone.
+    naming "git" (gated, the four copies held equal). Pre-push tests
+    each pushed tip in a locked clone (D-223). TestMain also raises the product's time
+    limits and links the real git (D-298). Do not propose
+    stripping `GIT_*` wholesale, or a knob for a limit.
 
 60. **A `claude --bg` lane anchors at its own process, and its row names no pane (D-058,
     #50; D-282, #206).** MEASURED: the lane is the hook's direct parent and retitles its

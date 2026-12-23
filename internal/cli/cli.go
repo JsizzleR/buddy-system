@@ -946,9 +946,11 @@ const ledgerName = "buddy.db"
 // machine, rev-parse costs 7-9 ms, so two seconds is three orders of magnitude
 // of headroom and only a genuinely wedged git can reach it.
 //
-// A var only so the wedge rows of gateunreadable_test.go can lower it (#147: a
-// git killed here is no answer, and the suite must not pay 4 s a row); nothing
-// in the binary writes it.
+// A var only so that tests can write it: the wedge rows of
+// gateunreadable_test.go lower it (#147: a git killed here is no answer, and
+// the suite must not pay 4 s a row), and TestMain raises it for the rest
+// (D-298). Nothing in the binary writes it, and no flag, variable or file may:
+// a longer limit on the gate is a hook the harness times out, read as allow.
 var discoveryBudget = 2 * time.Second
 
 // repoContext answers the two questions every hook asks on arrival: where the

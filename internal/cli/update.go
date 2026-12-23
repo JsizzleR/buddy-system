@@ -117,7 +117,8 @@ const buddyModule = "github.com/JsizzleR/buddy-system"
 
 // updateGitBudget bounds each git read. Not a hook: a large tree's status may
 // take a while, and a read that times out only says "cannot say".
-const updateGitBudget = 10 * time.Second
+// A var only so that tests can write it (budgets_test.go); nothing in the binary does.
+var updateGitBudget = 10 * time.Second
 
 // updateSource is what cmdUpdate reads from the process, a seam so a test can
 // point the verb at a fixture checkout with a stub install.sh and play any

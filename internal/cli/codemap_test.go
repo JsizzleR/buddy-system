@@ -467,7 +467,7 @@ func TestInitReportTimeoutClosesThePipe(t *testing.T) {
 	f := newFixture(t)
 	codeMapRepo(t, f, map[string]int{".go": 1})
 	shim := t.TempDir()
-	script := "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = ls-files ] && { sleep 20 & wait; exit 0; }; done\nexec " + realGit + " \"$@\"\n"
+	script := "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = ls-files ] && { sleep 60 & wait; exit 0; }; done\nexec " + realGit + " \"$@\"\n"
 	fakeServer(t, shim, "git", 0o755)
 	if err := os.WriteFile(filepath.Join(shim, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -491,10 +491,11 @@ func TestInitReportTimeoutClosesThePipe(t *testing.T) {
 		if r.code != 0 || !strings.HasPrefix(r.out, "ledger ready: ") || !strings.Contains(r.out, "could not list this repo's files") {
 			t.Fatalf("exit %d; want the ledger and a listing failure:\n%s", r.code, r.out)
 		}
-		if el := time.Since(start); el > 8*time.Second {
+		if el := time.Since(start); el > 50*time.Second {
 			t.Fatalf("init took %v against a 500ms listing budget", el)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(50 * time.Second):
+		<-done // init reads lsListBudget, which the deferred restore writes
 		t.Fatal("init blocked on a pipe the listing budget should have closed")
 	}
 }

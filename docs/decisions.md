@@ -20186,3 +20186,48 @@ Codex@xhigh code, one pass on the finished diff: 10 raised, 9 fixed, 1 answered.
 - docs: USAGE "Landing through an orchestrator"
 - index: CLAUDE.md "Fleet" line; charter GIVENs 65 and 96
 - amends: D-161 (full tier), D-133 (who parks), D-049 and D-062 (READY as a wait, for the exception only)
+
+## D-298 — A test binary raises the product's time limits for itself and, on macOS, calls the real git instead of Apple's launcher; the product's limits stay as they are, with no knob (amends D-053's and D-057's TestMain)
+
+2026-12-23 (UTC) · lane test-speed (Opus 5.6), class test, tier lite, base 0c9e9d8. The operator, in the orchestrator's pane at 03:45Z: "go ahead with all five efficiency items"; these are two of them.
+
+**What was wrong.** 3 of the 31 landings since 2026-12-01 were lost, at 5, 56 and 92 minutes, to a limit running out on a busy Mac and not to a fault. The limits were the product's: 2 s for a hook to find its repository, 1 s for a base read, 10 s for a harness's `--version`. They are sized for a hook on a machine where git answers in 9 ms, and the suite runs at loads it makes itself.
+
+**Decided: limits.**
+- Each package's TestMain raises them to one minute before any test runs: every bound `internal/cli` puts on a git child (`discoveryBudget`, `baseBudget`, `dirtyScanBudget`, `commitGateBudget`, `updateGitBudget`, `lsListBudget`), and in `internal/harness` the version probe's and `observeLedgerTimeout`.
+- The consts became unexported vars, which only `_test.go` files write. A test reads the product's files for a write to one, its address taken or a declaration by a call, and holds each declared value.
+- A test that checks a limit sets its own.
+
+**Refused.**
+- *An environment variable, a flag or a config key for a limit.* On the gate it is a way past it: a hook slower than the harness's own timeout is ended, and in some harness versions that reads as allow (D-107).
+- *Longer limits in the product*, for the same reason.
+- *Waiting for a calm machine before a tier*: tried twice, 20 and 45 minutes, and the machine never became calm.
+
+**Not raised.** `hookInputWait`: parallel rows wait it out on an open pipe and none can lower it for itself. The memory slot's lock wait: there is no child under it, and a row reads its 2 s in the refusal. A `buddy` or `buddy-adapter` that a test builds and runs keeps the product's limits, because nothing outside a test binary may move them; such a test can still go red on a very busy machine.
+
+**Decided: git.** `/usr/bin/git` on macOS is a launcher that finds Xcode's git and starts it. `testguard.DirectGit()` puts a temporary directory holding only a `git` link to that git first in PATH, and removes it after the run. It changes nothing off macOS, when `git` is not that launcher, when xcrun names no git, when TMPDIR holds a space or a colon, or when the link does not give the launcher's own `--exec-path`. Version, exec-path and the whole `config --list --show-origin` are the same through both (a test compares them). Xcode's own directory in PATH was refused: it also swaps `python3` and `sample`.
+
+**Measured** (`internal/cli`, 12 cores, both binaries from the same day).
+
+| | tests | CPU before | CPU after | wall before | wall after |
+|---|---|---|---|---|---|
+| plain, whole package in 2 parts | 1,095 / 1,097 | 527 s | 338 s (-36%) | 203 s | 146 s |
+| `-race`, one test in 16, twice each | 69 | 210 s | 178 s (-15%) | 123 and 97 s | 156 and 80 s |
+
+CPU is user plus system. Load was 9 to 19 for the plain runs, and 20 to 55 for `-race`, whose first pair ran while it climbed, so its wall times say nothing. The whole package passes under `-race`.
+
+**Found on the way.**
+- `TestGateSeenNeverOpensAFifoPointer` rested on the 2 s limit without saying so: git itself opens the FIFO and never answers. It now sets its own limit, for that row alone. Test by test, no other one in `internal/cli` took longer than before by more than 4 s.
+- `testguard`'s own tests left 8 `buddy-test-gitconfig-*` files in TMPDIR at each run; they now go into the test's directory. `check-install.sh` leaves about 3 a run and is another lane's file.
+
+**Tests.** Each limit alone at 200 ms, the others at a minute, fails a git that would succeed after 10 s; under the suite's limits one that answers after 3 s is waited for. The same for the version probe. `DirectGit`: 14 planted machines, 13 of them doubts, each left as it was. Mutation, each guard broken alone in a private copy: 22 of 22 killed (one of them takes all seven git timeouts out, and all seven rows fail); an unmutated control passes.
+
+**Review (lite).** Self-review: 2 raised, 2 fixed (the FIFO row above; two guards in `DirectGit` that judged nothing). Codex@xhigh code, one pass on the finished diff (135 s): 12 raised, 11 fixed, 1 answered.
+- Fixed: the comparison printed git's configuration when it failed; an empty configuration failed it; the listing test's 10 s deadline was shorter than the raised limit before it; a space or a colon in TMPDIR; a probe whose child holds its output; this entry said the call "ends" at 200 ms, where a child of git's can hold the pipe longer. Four breaks the tests passed: a limit read from the environment where it is declared, a call under another's limit, the harness raise taken out, `DirectGit` doing nothing. Each is now a mutant that dies.
+- Answered: if xcrun fails for the test binary and then works for a helper process of it, the helper makes a directory of its own and leaves it: one link, and rare.
+
+### Where it lives
+- code: `internal/testguard/realgit.go`, `internal/testguard/limits.go`; the vars in `internal/cli/{cli,base,dirty,commitgate,update,codemap}.go`, `internal/harness/{executable,controller}.go`
+- tests: `internal/cli/budgets_test.go`, `internal/harness/budgets_test.go`, `internal/testguard/{realgit,limits}_test.go`
+- index: CLAUDE.md "Tests" line and the `internal/testguard` map line; charter GIVEN 59
+- amends: D-057 (what TestMain does before the tests)

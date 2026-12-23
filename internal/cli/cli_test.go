@@ -547,6 +547,11 @@ func TestMain(m *testing.M) {
 	// exits an orphan within about a second and starts a watchdog that ends
 	// a wedged one (D-053). In the watchdog process it never returns.
 	testguard.Arm()
+	// Before anything below runs git: on macOS, git itself and not Apple's
+	// launcher in front of it (D-298).
+	cleanup := testguard.DirectGit()
+	// The suite's time limits, not the product's (budgets_test.go).
+	raiseLimits()
 	// Before any fixture runs git: nothing of git's local environment may
 	// reach it, or `git -C <tmp>` writes into whatever repository an
 	// inherited GIT_DIR names (#49, testguard/gitenv.go).
@@ -564,7 +569,9 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "cli tests require git on PATH")
 		os.Exit(1)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
 }
 
 func TestGateDeniesRelativePathInsideForeignScope(t *testing.T) {

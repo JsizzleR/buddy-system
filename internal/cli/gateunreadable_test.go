@@ -681,7 +681,7 @@ func TestGateCwdThroughALockedLinkDenies(t *testing.T) {
 // is read, and a pointer that is not a regular file is "cannot tell", never
 // opened. Each call runs under a deadline, so a regression fails, not hangs.
 func TestGateSeenNeverOpensAFifoPointer(t *testing.T) {
-	boundedParallel(t)
+	// No t.Parallel(): the armed row sets discoveryBudget.
 	skipAsRoot(t)
 	f := newFixture(t)
 	plain := canon(t.TempDir())
@@ -721,6 +721,11 @@ func TestGateSeenNeverOpensAFifoPointer(t *testing.T) {
 		}
 	}
 	t.Run("armed: cwd B", func(t *testing.T) {
+		// Git opens the FIFO itself and never answers: only the limit ends
+		// it, and the suite's would outlast within's deadline (D-298). Set
+		// for this row alone: B/P's git is healthy and must be let answer.
+		defer func(d time.Duration) { discoveryBudget = d }(discoveryBudget)
+		discoveryBudget = 200 * time.Millisecond
 		if reason, denied := within(t, b, bashHookJSON("sess-b", b, "touch f")); !denied || !strings.Contains(reason, cannotTellText) {
 			t.Fatalf("from B itself the level is read and cannot be told: denied=%v %q", denied, reason)
 		}

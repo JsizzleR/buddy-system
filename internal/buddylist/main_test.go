@@ -18,6 +18,9 @@ func TestMain(m *testing.M) {
 	// binary orphaned by a dead `go test`, or wedged, must end (#130, D-220).
 	// In the watchdog process Arm never returns.
 	testguard.Arm()
+	cleanup := testguard.DirectGit()
 	testguard.ScrubGitEnv()
-	os.Exit(m.Run())
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
 }

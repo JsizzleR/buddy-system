@@ -67,7 +67,8 @@ import (
 // budget because this one runs while the committing git holds .git/index.lock
 // and a person is watching a prompt, not on a heartbeat; still short enough
 // that a wedged git costs a pause rather than a hang.
-const commitGateBudget = 5 * time.Second
+// A var only so that tests can write it (budgets_test.go); nothing in the binary does.
+var commitGateBudget = 5 * time.Second
 
 // maxStagedBytes bounds one listing. A var so the over-cap arm can be tested
 // without staging a megabyte — which means the test that shrinks it MUST stay

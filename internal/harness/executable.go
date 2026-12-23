@@ -65,6 +65,10 @@ func sameExecutable(path string, checked os.FileInfo) error {
 	return nil
 }
 
+// nativeVersionBudget bounds one --version probe.
+// A var only so that tests can write it (budgets_test.go); nothing in the binary does.
+var nativeVersionBudget = 10 * time.Second
+
 // probeNativeVersion owns its diagnostic child just as the live transport owns
 // its worker (V-08). CommandContext.Output killed only the direct child, then
 // waited forever for a background descendant holding stdout. The direct child
@@ -74,7 +78,7 @@ func sameExecutable(path string, checked os.FileInfo) error {
 // --version child at its deadline. An escaped stdout holder cannot hold the
 // reader open indefinitely either; its absence is not inferred from this close.
 func probeNativeVersion(ctx context.Context, executable string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, nativeVersionBudget)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return "", err

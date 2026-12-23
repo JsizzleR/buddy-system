@@ -97,7 +97,8 @@ type Receipt struct {
 // 5 s, so a legitimately contended write may take that long; 10 s leaves
 // room for process start and still bounds a wedged child. Close cancels a
 // call in flight before it waits for the lock.
-const observeLedgerTimeout = 10 * time.Second
+// A var only so that tests can write it (budgets_test.go); nothing in the binary does.
+var observeLedgerTimeout = 10 * time.Second
 
 // Approval presentation bounds (F-22). The summary follows the repo's 512-byte
 // convention for a fenced description; the exact request on the one-shot event

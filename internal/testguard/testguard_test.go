@@ -49,8 +49,11 @@ func TestMain(m *testing.M) {
 		}
 	}
 	Arm()
+	cleanup := DirectGit()
 	ScrubGitEnv() // gitenv_test.go runs git (#49)
-	os.Exit(m.Run())
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
 }
 
 // spinForever is a loop with no call in it. Under GODEBUG=asyncpreemptoff=1
