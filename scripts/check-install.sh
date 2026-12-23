@@ -148,7 +148,7 @@ sys.exit(0 if s["hooks"]["PreToolUse"] == [json.loads(sys.argv[2])] else 1)' \
 	fail "the fixture's PreToolUse is not scripts/gate-hook.py's entry"
 
 # QA-1: a fresh install builds both binaries, runs them, installs the skill,
-# and reports exactly the two hooks that are not wired.
+# and reports exactly the three hooks that are not wired.
 out=$(inst 2>&1) || fail "QA-1: install failed:
 $out"
 [ -x "$WORK/bin/buddy" ] && [ -x "$WORK/bin/buddylist" ] || fail "QA-1: binaries missing"
@@ -159,7 +159,7 @@ cmp -s skills/buddy-fleet/SKILL.md "$WORK/buddy-fleet/SKILL.md" || fail "QA-1: f
 echo "$out" | grep -qF 'hooks: NOT wired in' || fail "QA-1: the hook report is missing:
 $out"
 missing=$(echo "$out" | sed -n 's/.*NOT wired in [^:]*: *\(.*\) (README.*/\1/p')
-[ "$missing" = "buddy busy buddylist presence" ] || fail "QA-1: hook report named '$missing', want 'buddy busy buddylist presence'"
+[ "$missing" = "buddy busy buddy tidy buddylist presence" ] || fail "QA-1: hook report named '$missing', want 'buddy busy buddy tidy buddylist presence'"
 echo "$out" | grep -qF 'handoff: BUDDY_HANDOFF_AT not set in' || fail "QA-1: an unset handoff size is reported:
 $out"
 # The tail (D-184, #99): the entry is what was read, never the file's loading.
@@ -763,12 +763,16 @@ $out"
 esac
 
 # QA-3: with every hook wired, the report says so (the control for QA-1's list).
-sed 's/"hooks": {/"hooks": {"UserPromptSubmit": [{"hooks": [{"command": "\\"$HOME\/bin\/buddy\\" busy"}, {"command": "\\"$HOME\/bin\/buddylist\\" presence --gone"}]}],/' \
+sed 's/"hooks": {/"hooks": {"UserPromptSubmit": [{"hooks": [{"command": "\\"$HOME\/bin\/buddy\\" busy"}, {"command": "\\"$HOME\/bin\/buddy\\" tidy --auto"}, {"command": "\\"$HOME\/bin\/buddylist\\" presence --gone"}]}],/' \
 	"$WORK/settings.json" > "$WORK/settings2.json"
 mv "$WORK/settings2.json" "$WORK/settings.json"
 out=$(inst 2>&1) || fail "QA-3: install failed:
 $out"
-echo "$out" | grep -qxF "install: hooks: all eight tokens found in $WORK/settings.json by a text search; $LOADS" || fail "QA-3: every hook's token is found, and the file's loading not claimed (D-184):
+echo "$out" | grep -qxF "install: hooks: all nine tokens found in $WORK/settings.json by a text search; $LOADS" || fail "QA-3: every hook's token is found, and the file's loading not claimed (D-184):
+$out"
+# D-300: that fixture's tidy hook, on a prompt and not async, is a token found and
+# a session held up for a whole pass: said (QA-16b's, README's own, is the control).
+echo "$out" | grep -qF 'install: tidy: the `buddy tidy --auto` hook on "UserPromptSubmit" is custom (no "async": true)' || fail "QA-3: a tidy hook a session waits for was not named:
 $out"
 # D-134: a beat on no matcher sees an MCP tool, and says nothing (the control); on
 # a narrow one the same run names it, and the grep's "all wired" does not hide it.
@@ -1045,9 +1049,9 @@ $out"
 # buddy, builds no buddylist, installs the skill, says `chat: off`, reports no
 # remnant (there is none to find: every path the remnants report reads is
 # pointed into $WORK, since the real ~/.claude.json and plist would otherwise
-# make this a test of the operator's machine), and counts the SIX buddy hook
-# lines, so the fixture settings file (no busy, no presence) names exactly
-# `buddy busy`. The daemon step is NOT switched off here: skipping it is the
+# make this a test of the operator's machine), and counts the SEVEN buddy hook
+# lines, so the fixture settings file (no busy, no tidy, no presence) names exactly
+# `buddy busy` and `buddy tidy`. The daemon step is NOT switched off here: skipping it is the
 # knob's own promise, and the guard launchctl catches a real one being reached.
 # QA-1 is the control: the same fixture under the default names both buddylist
 # lines too.
@@ -1074,7 +1078,7 @@ $out"
 echo "$out" | grep -qF 'daemon: skipped (chat off: claims-only install)' || fail "QA-7: the daemon step must say it was skipped for claims-only:
 $out"
 missing=$(echo "$out" | sed -n 's/.*NOT wired in [^:]*: *\(.*\) (README.*/\1/p')
-[ "$missing" = "buddy busy" ] || fail "QA-7: hook report named '$missing', want 'buddy busy'"
+[ "$missing" = "buddy busy buddy tidy" ] || fail "QA-7: hook report named '$missing', want 'buddy busy buddy tidy'"
 echo "$out" | tail -1 | grep -qx 'install: done' || fail "QA-7: no done line"
 # The fold: spaces and case around `off` are the same knob; anything else is the
 # default, which the all-but-buddylist assertions above would then fail on.
@@ -2345,7 +2349,7 @@ $out"
 cmp -s "$W16/b/settings.json" "$WORK/settings.orig" || fail "QA-16b: the unflagged install changed the settings file"
 [ "$(ls -A "$W16/b")" = settings.json ] || fail "QA-16b: the unflagged install left a file beside settings: $(ls -A "$W16/b")"
 named=$(echo "$out" | sed -n 's/^install: hooks: NOT wired in [^:]*:\(.*\) (README.*/\1/p')
-[ "$named" = " buddy busy buddylist presence" ] || fail "QA-16b: the fixture's report named '$named'"
+[ "$named" = " buddy busy buddy tidy buddylist presence" ] || fail "QA-16b: the fixture's report named '$named'"
 if echo "$out" | grep -q 'hooks: --wire-hooks'; then fail "QA-16b: the unflagged install mentioned --wire-hooks:
 $out"; fi
 # Flagged: exactly what the report named, plus the browser pair and the failure
@@ -2353,10 +2357,12 @@ $out"; fi
 out=$(inst16 "$W16/b/settings.json" --wire-hooks 2>&1) || fail "QA-16b: the flagged install failed:
 $out"
 added=$(echo "$out" | sed -n 's/^install: hooks: --wire-hooks added \(.*\) on \([A-Za-z]*\).*/\1@\2/p' | tr '\n' ' ')
-[ "$added" = "buddy busy@UserPromptSubmit buddylist presence@SessionEnd buddy beat (browser tools, #71)@PreToolUse buddy beat (browser tools, #71)@PostToolUseFailure buddy beat (a failed Bash call, D-238)@PostToolUseFailure " ] ||
+[ "$added" = "buddy busy@UserPromptSubmit buddy tidy@SessionStart buddylist presence@SessionEnd buddy beat (browser tools, #71)@PreToolUse buddy beat (browser tools, #71)@PostToolUseFailure buddy beat (a failed Bash call, D-238)@PostToolUseFailure " ] ||
 	fail "QA-16b: added '$added':
 $out"
-echo "$out" | grep -qxF "install: hooks: all eight tokens found in $W16/b/settings.json by a text search; $LOADS" || fail "QA-16b: the report after wiring:
+echo "$out" | grep -qxF "install: hooks: all nine tokens found in $W16/b/settings.json by a text search; $LOADS" || fail "QA-16b: the report after wiring:
+$out"
+echo "$out" | grep -qF 'install: tidy:' && fail "QA-16b: README's tidy line was called custom:
 $out"
 python3 -I - "$WORK/settings.orig" "$W16/b/settings.json" <<'PY' || fail "QA-16b: an existing entry changed (above)"
 import json, sys
@@ -2364,6 +2370,12 @@ a, b = (json.load(open(p)) for p in sys.argv[1:])
 bad = [ev for ev, es in a["hooks"].items() if b["hooks"][ev][:len(es)] != es]
 if bad or set(b) != set(a):
     print("QA-16b: existing entries or top-level keys changed: %r" % bad)
+    sys.exit(1)
+# D-300: tidy's line is an entry of its own after hello's, and in the background:
+# without `async` every session start would wait for a pass of seconds to minutes.
+new = b["hooks"]["SessionStart"][len(a["hooks"]["SessionStart"]):]
+if len(new) != 1 or [h.get("async") for h in new[0]["hooks"]] != [True] or '"$HOME/bin/buddy" tidy --auto' not in new[0]["hooks"][0]["command"]:
+    print("QA-16b: the tidy entry: %r" % new)
     sys.exit(1)
 PY
 cp "$W16/b/settings.json" "$W16/b.after"
@@ -2390,7 +2402,7 @@ $out"
 cmp -s "$W16/off.json" - <<'EOF' || fail "QA-16d: a refused argument wrote the settings"
 {}
 EOF
-# Claims-only: the six buddy lines, the browser pair and the failure beat
+# Claims-only: the seven buddy lines, the browser pair and the failure beat
 # (D-238), never a buddylist line.
 E16="BUDDY_CHAT=off"
 out=$(inst16 "$W16/off.json" --wire-hooks 2>&1) || fail "QA-16d: the claims-only install failed:
@@ -2398,7 +2410,7 @@ $out"
 E16=""
 if echo "$out" | grep -q 'added buddylist'; then fail "QA-16d: claims-only added a buddylist line:
 $out"; fi
-[ "$(echo "$out" | grep -c '^install: hooks: --wire-hooks added ')" = 9 ] || fail "QA-16d: claims-only did not add the six, the pair and the failure beat:
+[ "$(echo "$out" | grep -c '^install: hooks: --wire-hooks added ')" = 10 ] || fail "QA-16d: claims-only did not add the seven, the pair and the failure beat:
 $out"
 echo "$out" | grep -q '^install: hooks: --wire-hooks added buddy beat (a failed Bash call, D-238) on PostToolUseFailure (matcher "Bash")' || fail "QA-16d: claims-only did not add the failure beat:
 $out"

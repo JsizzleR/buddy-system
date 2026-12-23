@@ -82,7 +82,7 @@
 # chat off (BUDDY_CHAT trimmed and lower-cased, exactly `off`, or that posture
 # kept; below) steps 1, 2 and 4 touch only the claims half: buddy is built and
 # verified, no buddylist is built anywhere, the daemon step is skipped, and the
-# hook report counts the six buddy lines. It is CONFIGURATION, never a probe:
+# hook report counts the seven buddy lines. It is CONFIGURATION, never a probe:
 # a socket file, a buddylist beside buddy or an MCP registration each lie in
 # both directions (a stale socket; a daemon mid-restart under launchd; a
 # different HOME). And "off" describes THIS INSTALL, not the machine: a
@@ -562,14 +562,15 @@ if [ -n "$gcg" ]; then
 fi
 
 # 6. What is wired, reported. Absent is not an error: busy is optional
-# (D-016), and the chat lines are the visibility half. Claims-only counts the
-# six buddy lines: a report that nagged about two chat hooks a deployment
+# (D-016), so is tidy, which does nothing until `buddy tidy init` (D-300), and
+# the chat lines are the visibility half. Claims-only counts the
+# seven buddy lines: a report that nagged about two chat hooks a deployment
 # forbids would be a report nobody read.
-wanted="buddy hello buddy gate buddy beat buddy idle buddy bye buddy busy"
-count=six
+wanted="buddy hello buddy gate buddy beat buddy idle buddy bye buddy busy buddy tidy"
+count=seven
 if [ -z "$chat_off" ]; then
 	wanted="$wanted buddylist alert buddylist presence"
-	count=eight
+	count=nine
 fi
 # hooks_missing <file>: the report's test, a token anywhere in the file's
 # bytes. --wire-hooks runs it on a snapshot and the writer refuses unless the
@@ -637,7 +638,7 @@ else
 		# is the tail, spelled again here because this line needs no python3.
 		say "hooks: all $count tokens found in $SETTINGS by a text search; whether Claude Code loads the file is not checked here; the user's check is claude doctor"
 	else
-		say "hooks: NOT wired in $SETTINGS:$missing (README \"Hook wiring\"; busy is optional)"
+		say "hooks: NOT wired in $SETTINGS:$missing (README \"Hook wiring\"; busy and tidy are optional)"
 	fi
 	# 6a. The gate's own line, judged (D-107). The grep above finds `buddy\" gate`
 	# in the old fail-open line and the new one alike, and anywhere in the file;

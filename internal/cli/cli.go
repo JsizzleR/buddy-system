@@ -83,6 +83,9 @@ type Env struct {
 	// (memslot.go); nil means the real sysctl reading, which a test must never
 	// take: the suite would be judged by the box's real pressure.
 	MemReading func() (memReading, error)
+	// TidyTmp is Claude Code's temporary root as tidy reads it (tidy.go); ""
+	// means the real one, which a test must never move or make anything in.
+	TidyTmp string
 	// opened is every ledger path this verb asked SQLite to open: errVerb
 	// sets it, and it is nil everywhere else, the gate included. After a
 	// failed write ledgeraccess.go looks for a refused -wal or -shm beside
@@ -207,7 +210,10 @@ var verbs = map[string]verb{
 	"authority":   {usageAuthority, heardVerb("authority", cmdAuthority)},
 	"ids":         {idsUsage, heardVerb("ids", cmdIDs)},
 	"mem":         {usageMem, errVerb("mem", cmdMem)},
-	"wait":        {usageWait, waitVerb},
+	// errVerb, never heardVerb: tidy reads ledgers from private copies and a
+	// listing must write to none, the caller's own row included (D-300).
+	"tidy": {usageTidy, errVerb("tidy", cmdTidy)},
+	"wait": {usageWait, waitVerb},
 	// fleet runs another verb of this table, so Run hands it the table
 	// (cmdFleetVerb): naming it here would be an initialization cycle, and its
 	// run is never called.
@@ -662,6 +668,11 @@ type hookInput struct {
 	// that reads it is beat's context accounting (internal/cli/transcript.go);
 	// nothing in the safety path has any business in a file the harness owns.
 	TranscriptPath string `json:"transcript_path"`
+	// ScratchpadDir is the session's own scratch folder, on SessionStart: what
+	// `buddy tidy` may clear once the session has ended (tidy_record.go,
+	// D-300). RAW like the fields below: the gate decodes this struct too, and
+	// a path tidy alone reads must not be able to fail that decode.
+	ScratchpadDir json.RawMessage `json:"scratchpad_dir"`
 	// PromptID names the turn a Stop or a prompt belongs to; the harness
 	// writes the same id as `promptId` on that turn's own user records
 	// (measured, 2.1.283: typed prompts, tool results, peer messages). The
@@ -2454,6 +2465,8 @@ func cmdHello(args []string, env Env) (err error) {
 	var proc store.ProcRef
 	terminal := ""
 	hookDriven := false
+	// tidyNote is what the scratch folder's half has to say (D-300).
+	tidyNote := ""
 	codex := env.getenv(EnvCodexThread) != "" || env.getenv(EnvHarness) == "codex"
 	// A supplied --session does not turn hook input into a manual act. Skipping
 	// this read let a delayed Codex SessionStart refresh a live successor or
@@ -2505,6 +2518,10 @@ func cmdHello(args []string, env Env) (err error) {
 			terminal = terminalHandle(env)
 		}
 		hookDriven = true
+		// BEFORE THE LEDGER, and whether or not there is one (D-300): a
+		// session resumed in a directory with no ledger is exactly the start
+		// no row will ever show, and its scratch folder may be lying aside.
+		tidyNote = tidyStart(env, session, rawString(h.ScratchpadDir), h.TranscriptPath, dir, a)
 	} else if !errors.Is(herr, errNoHookInput) {
 		return herr // malformed/mismatched hook input is not a manual hello
 	}
@@ -2522,7 +2539,17 @@ func cmdHello(args []string, env Env) (err error) {
 	}
 	st, rc, err := openSessionLedger(dir, env)
 	if errors.Is(err, errNoLedger) {
-		return nil // feature off
+		// Feature off. Tidy's is the machine's, not the ledger's: what it says
+		// is said here too, and it is "" wherever `tidy init` never ran.
+		// Never this hook's failure: it said nothing and failed at nothing here
+		// before, and a pipe nobody reads must not change that.
+		io.WriteString(env.Stdout, tidyNote) //nolint:errcheck
+		return nil
+	}
+	if err != nil {
+		// Said ahead of whatever follows: a ledger that will not open is no
+		// reason to keep a session from hearing where its files are.
+		io.WriteString(env.Stdout, tidyNote) //nolint:errcheck // the ledger's own error is what is returned
 	}
 	if line := fleetLine(err); line != "" {
 		// A fleet that did not open (D-191, the plan's 5.2): one line on
@@ -2536,6 +2563,9 @@ func cmdHello(args []string, env Env) (err error) {
 		return fencedOpenErr(err)
 	}
 	defer st.Close()
+	if hookDriven {
+		tidyLedgerSeen(env, session, rc.ledger)
+	}
 	// The fleet beside a home ledger (stage 2, D-193): nil with BUDDY_FLEET
 	// unset, so every line below is today's; a fleet that does not open costs
 	// the home half nothing and is said in the digest (besideHelloLine).
@@ -2643,6 +2673,7 @@ func cmdHello(args []string, env Env) (err error) {
 	}
 	// In b, before the claims list takes the room left: the budget counts it.
 	b.WriteString(labelNote)
+	b.WriteString(tidyNote)
 	if codex {
 		b.WriteString(codexHelloHelpLine)
 	} else {
@@ -2964,6 +2995,10 @@ func cmdBye(args []string, env Env) error {
 			force = false // a hook is never forced, whatever its line says
 			a, _ := hookAnchor(h, env)
 			from = a.Ref
+			// What the session leaves running, for `buddy tidy` (D-300).
+			// Deferred, so it runs last: SessionEnd hooks are cut short
+			// (documented, 1.5 s), and the row that says "ended" comes first.
+			defer tidyScan(env, session, a, true)
 		case !errors.Is(err, errNoHookInput):
 			// Only a decode failure carries the remedy (D-218): an identity
 			// refusal from classifyHook is a real hook's, and names its own.
@@ -3110,6 +3145,13 @@ func cmdIdle(args []string, env Env) error {
 	if h.subagent() {
 		return nil
 	}
+	// Tidy's two halves (D-300), ledger or none. Deferred: the idle mark and
+	// the mail come first.
+	defer func() {
+		tidyLook(env, h.SessionID)
+		a, _ := hookAnchor(h, env)
+		tidyScan(env, h.SessionID, a, false)
+	}()
 	st, rc, err := openSessionLedger(h.Cwd, env)
 	if errors.Is(err, errNoLedger) || quietFleet(err) {
 		return nil
@@ -3188,6 +3230,7 @@ func cmdBusy(args []string, env Env) error {
 	if h.Harness == "codex" {
 		return unsupportedCodexLifecycle("busy")
 	}
+	tidyLook(env, h.SessionID) // before the ledger, which may not be one (D-300)
 	st, rc, err := openSessionLedger(h.Cwd, env)
 	if errors.Is(err, errNoLedger) {
 		return nil
@@ -3350,6 +3393,7 @@ func cmdBeat(args []string, env Env) error {
 	if h.Harness == "codex" {
 		return unsupportedCodexLifecycle("beat")
 	}
+	tidyLook(env, h.SessionID) // before the ledger, which may not be one (D-300)
 	// The memory slot's release (memslot.go, D-238), before anything that
 	// returns early: a shell call that ended, PostToolUse or
 	// PostToolUseFailure, drops its foreground booking, ledger or none.

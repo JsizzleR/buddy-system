@@ -20283,3 +20283,93 @@ Codex@xhigh code, one pass on the finished diff: 10 raised, 10 fixed, 8 reproduc
 - docs: USAGE "Landing through an orchestrator"
 - index: CLAUDE.md "Launching" line; charter GIVEN 83
 - amends: D-056 (a lane's effort is no longer fixed at its launch)
+
+## D-300 — `buddy tidy` clears what finished sessions leave behind: their scratch folders by itself, once the operator switches it on; leftover processes and landed worktrees only when typed; everything else is shown (amends D-027 and D-065)
+
+2026-12-23 (UTC) · lane cleanup, six sessions (Opus 5.6), class code, tier full, base 71181de (run r1223b's tree). The operator, in the orchestrator's pane that day:
+- first (the brief writes about 04:15Z, which is later than the answer below, so one of the two clocks is off), naming three projects: "repeatedly in sessions across [them], we've ran into disk space issues from not cleaning up or leaving processes behind ertc , buddy system should help avoid that and manage that/clean that up so i dont have to keep figuring it out";
+- 03:57Z, to a plain-words list of what follows under "By itself", "Typed" and "Shown", with what it can lose: "yes, build the cleanup as listed";
+- about 06:37Z: "switching cleanup on should also have a dry run or test command for the operator to see results without change".
+
+**The gap.** 460 GB of disk, 34 GB free, and nothing in buddy said so. Claude Code gives each session a folder, `/private/tmp/claude-<uid>/s/<12 digits>`, and leaves it: 25.4 GB in 385 of them, 22.7 GB touched within a day and none older than three. So age cannot say what may go; "this session has ended" can, and the ledger is what knows it. `$TMPDIR` held 6.1 GB with no owner anybody could prove. `leftover-report.sh` found 29 orphaned processes and could tie one to a session.
+
+**Decided: off until `buddy tidy init`, and a check that cannot be made is a reason to keep.** With no `~/.buddy/tidy/config.json` each hook looks for that one file and does nothing else. macOS only; elsewhere the verb says so and does nothing. The state is files under `~/.buddy/tidy`, not the ledger: a folder and a process belong to the machine, a ledger to one repository, and no schema moves.
+
+**By itself, once on: a finished session's scratch folder, and nothing else.** A SessionStart hook line, `buddy tidy --auto`, runs one pass at most hourly for the machine. It renames the folder to `~/.buddy/tidy/aside`; a later pass, an hour or more on, asks everything again and deletes it. A session that comes back is given it back. It keeps the folder unless all of this holds:
+- *Whose:* the start hook recorded the path and the folder's identity (inode, birth); or, for a folder older than the switch, its number is the one Claude Code computes from the session id and it was made during that session. A folder made later with no record is only shown.
+- *Ended:* the session's row says so, 6 hours ago or more, in every ledger tidy knows: this repository's, the home and fleet ones, and every ledger over a directory the session's own transcript names. A start or a process its row knows and its record does not keeps: nothing is recorded while tidy is off. A ledger that was copied proves no end, though its "live" still keeps. A ledger that is gone or unreadable keeps.
+- *Not back:* no start recorded since, no lost note about one, not on Claude Code's own list of running sessions, transcript not written since the end.
+- *Its processes gone:* the Claude process it ran in (a `/clear` leaves it running), every process recorded under it, and any orphan born during it that nobody can place. No recorded scan keeps.
+- *Nobody uses or names it:* no process of this user's has a file or its working directory in it, or names it in its arguments or environment; no open claim (slug, scopes, description), open run, undelivered mail, mail of the last 24 hours, `--keep` path, or `.md`/`.txt` note under `~/.buddy/{briefs,work,msgs}`, three levels deep, names the folder's number or the session.
+- *Still:* nothing in it changed for 6 hours by the newest of change, modification and birth time, and no file in it is another user's.
+- *No work only there:* for each git repository in it, bare ones too, every commit object is also in every repository the session worked in, no known repository borrows its objects, no worktree elsewhere hangs on it, and no ledger in it has a live session. Uncommitted edits in such a copy do go: the operator was told and said yes.
+- *A plain folder:* this user's, no link followed, no other disk mounted in it, and still the one that was judged after each move.
+- What is asked last is asked after the judging: the log line is written and synced, then the session's start is looked for once more, then the rename.
+
+**6 hours, and 1 more.** At 24 hours only 0.9 GB was old enough; at 2 hours a successor was still reading its predecessor's files, twice the day this was asked for. The hour aside is counted on a clock nobody sets, and starts again after a restart.
+
+**Beside that, also only once on:** a session's Bash calls get a `TMPDIR` inside its own scratch folder, so what a test leaves there goes with it; turn ends and session ends record which processes came from the session (pid, start time, boot, name); and a session start and `buddy status` say when under 40 GB is free. That line refuses nothing (invariant 10).
+
+**Typed, listed first, and done only with `--yes`:**
+- `--scratch`: the same, now, by the same checks.
+- `--processes`: SIGTERM, never SIGKILL, to a process recorded under a session that has ended. Its parent must have died and launchd must not have started it; pid, start time, name, the session's record and Claude Code's own list are read again just before. Never Claude, Codex, an adapter's worker, buddy, tmux, herdr or anything with one beneath it. A server that is listening goes only if it runs in that session's own scratch folder and nobody outside its tree is connected, or when named by `--pid`.
+- `--worktrees`: `git worktree remove`, never `--force`, the branch kept. Clean, with files git was told to ignore changes in counted as not clean; ignored files listed first, by name or by top directory with a count, no line cut, and unchanged since; every session in it ended; no claim, process, lock or unfinished merge; its commit on main, or its branch's exact patch.
+- A coordinator may do these for a lane it closed, by that lane's session id, the processes only with `--own-folders`. A lane never does.
+
+**Shown only:** caches with their owners' own prune commands, old `$TMPDIR` leftovers, `~/.buddy`'s evidence and brief folders, folders and processes nobody can be shown to own, worktrees that fail a check. Each with its reason.
+
+**Keep, and off.** `--keep` takes a folder where it is or where it lies aside, by either path. `--off` is off at once, whatever pass runs, and the settings and the keep list come back with the next `init`.
+
+**See it first.** `buddy tidy` lists; `buddy tidy init --dry-run` answers what switching it on would do, by the code the pass runs: every folder of the first pass, what stays and why, when. On a fake machine in five states, the real `init` and pass then took exactly the folders it had named, and the dry run changed no file. It is not a promise: time passes, and a pass sees the repository and `CLAUDE_CONFIG_DIR` of the session that starts it.
+
+**The hook line is its own, and `"async": true`.** Claude Code runs a start's hooks side by side and waits for the synchronous ones, and a pass takes 12 s on a quiet machine and 46 s on a busy one. So the pass leaves alone the folder of the very session whose start runs it: that session's `buddy hello` may not have written yet that it is back. `claude -p` kills a background hook at its end, so a pass that did not finish holds the hour for 15 minutes only, and a lock the system drops with the process keeps a second pass from running beside a slow one.
+
+**Amends, on the operator's word above and no further.**
+- *D-027, "buddy ends nothing":* `buddy tidy --processes --yes`, typed, asks a leftover process of an ended session to quit. Buddy still ends no session, harness or pane, nothing by itself, and nothing on a peer's request.
+- *D-065, "do not propose signalling a session's processes":* what a session's hooks record about its processes is one condition of that act, never enough alone. `status`, `who` and `leftover-report.sh` still end nothing.
+- Invariants 10 and 11 stand: no claim is touched, and a silent session is not an ended one.
+
+**Measured, 2026-12-23.** Switched on nowhere, and it has deleted nothing yet. The real dry run: 97 folders, 4.4 GB, would be set aside. It keeps 3.0 GB named in mail, 2.6 GB changed under 6 h ago, 2.3 GB of sessions with no ledger, 2.0 GB ended under 6 h ago, 1.5 GB named in a note, 1.4 GB of live sessions, 0.7 GB with commits found nowhere else, and 205 empty folders nobody is known to own. Before older folders could be tied to a session (by the ledgers over the directories its transcript names, and by the process its row names) the same list held one folder, 10 MB.
+
+**Refused, with the reason.**
+- *An age rule:* above. macOS clears `/tmp` by age already, and the disk was full.
+- *A daemon:* session starts come often enough, and one more thing to keep alive can fail.
+- *The pass inside `hello`, or behind it on one line:* every start would wait for it, and hello's line, which three scripts and the README hold equal, would change.
+- *A detached process:* it would outlive a `claude -p`, where the hook does not, but nobody would own it: the leftover this is meant to end.
+- *The list and the disk line only* (the Codex design pass's advice): the operator asked for the clearing. Its cases became the checks.
+- *Deleting in one step:* a session that comes back would find nothing.
+- *SIGKILL, `--force`, or any clearing of what has no proven owner.*
+
+**Not covered, and shipped as such.**
+- A file somebody still needs, which nothing above names and nobody opened for 6 hours, is lost. `--keep` protects one.
+- A process of another user, root included, that holds a file open in the folder: macOS shows this user's only.
+- A note more than three levels under those folders is not read: 3,323 files, 42 MB on this machine, nearly all in copies of repositories, naming no folder. A day-old mail that was read no longer keeps.
+- Between the last look and the signal macOS could reuse the pid: microseconds, with no call that closes it.
+- A repository copied elsewhere, its original renamed and the session's worktree gone, and that session resumed there without a word.
+- Where nearly every start is a short `claude -p`, no pass ever ends.
+- A session already running when tidy is switched on: its start was not recorded, so its folder is only ever shown.
+- A transcript whose last line Claude Code writes more than a second after the session's end keeps the folder for good. Measured 0 to 0.9 s, with tidy off; with it on, the end hook does more first, and that was not measured.
+- Whether Claude Code's `~/.claude/sessions/<pid>.json` follows a `/resume` typed inside a running process: it cannot be told for 2.1.357, whose program is compiled and whose documents do not say; in an old copy of its source a `/resume` rewrites it and a `/clear` does not. Three of the four checks that read that file only keep by it. The fourth lets a process off as another session's when the file says so, and only for a folder from before the switch.
+- A program in the session's name that no record, ledger row or list ties to it, and that holds nothing open there.
+
+**Tests.** Fake machines only: every reading and act goes through a seam, no test reads, moves or signals anything of the machine it runs on, and each refusal is one change away from a folder that goes. Mutation, over the checks that keep, stop or skip: 173 killed in the first round; then the survivors of the deleting and signalling code were each given a test, or named as a second guard or an I/O error of a kind already tested (100 of 116, 11 of 17, 30 of 30 killed in the later rounds; the last fold's: 37 of 37).
+
+**Review (full).** Each finding became a test, or is answered here.
+- Codex@xhigh design: 10 raised, 8 fixed, 2 answered. A Fable read of the design: 12 raised, 12 fixed, all toward keeping.
+- Fable on tying older folders: 7 raised, 5 fixed, 2 answered. A copied ledger said "ended" of sessions it had only copied; a commit is asked of every repository the session worked in.
+- Panel@fable, five lenses (owner, races, paths, failed checks, folds): 37 raised, 29 fixed, 8 answered. Codex@xhigh code: 12 raised, 10 fixed, 2 answered. The worst, found by both: a session coming back between the check and the delete lost its folder; now asked last.
+- Fable on that fold: 9 raised, 7 fixed, 2 answered. Fable on the dry run and the hook line: 14 raised, 11 fixed, 3 answered: `--off` forgot what was kept, and a killed pass cost an hour.
+- Final cross-check, Fable, three lenses (deleting; signals, worktrees and owners; hooks, scripts and texts): 21 raised (1 must, 9 should, 11 notes), 16 fixed, 5 answered. The must: a folder lying aside, kept by the path the list prints, was deleted all the same. `--off` waited for a running pass and gave up; on again it forgot 24 hours for 6; a session resumed while tidy was off read as over; ignored files were agreed to on a line that was cut.
+- Codex@xhigh re-verify one: 7 of its 12 still open, 7 new; 14 raised, 11 fixed, 3 answered (root's processes and the depth of notes, both under "Not covered"; a `config.off.json` written by hand).
+- Fable on that fold: 5 raised (1 should, 4 notes), 3 fixed, 2 answered: no new way to delete, move or remove. A session that ran when tidy was switched on read as "started once more than was recorded".
+- Codex@xhigh re-verify two, the last: 12 raised, 7 fixed, 5 answered. One was the fold's own: `init` removed the file a concurrent `--off` had just made of the config, and with it the keep list. Fable read the fold of these two passes: 2 raised (notes), 1 fixed (a session with no recorded start is held to its recorded end), 1 answered (an alternates file that leads nowhere keeps every scratch folder with a repository in it, until it is mended: no such file was found on this machine).
+- Answered there, each a sequence that needs a person's hand inside `~/.buddy/tidy` or a directory renamed under a worktree's recorded name: a tree put where a judged one lay goes to its session's place when that session returns, and is not deleted; a file called `.tidy-…` put into `trash/` is taken for tidy's own; a row whose path came to mean another worktree speaks for it. And a session resumed with tidy off within 60 seconds of its recorded start.
+- Answered, of the final cross-check: the log may name a move that a second line then takes back, because syncing it is the slow step and what is asked last must come after; with tidy off, a session whose folder lies aside gets it back at its first tool call and not at its start; that give-back is one unbounded rename walk on a hook, over what a session made since; `--scratch --session` also finishes a deletion another pass was killed in; a list entry left by a crash is written over by the next Claude process of that number.
+
+### Where it lives
+- code: `internal/cli/tidy*.go`, `internal/store/tidy.go` (private copies of ledgers), `internal/cli/transcript.go` (`transcriptPlaces`), the hook lines in `cli.go`; `scripts/{gate-hook,wire-hooks}.py`, `scripts/{install,uninstall}.sh`
+- tests: `internal/cli/tidy*_test.go`, `internal/store/tidy_test.go`; `scripts/check-{gate-line,install,uninstall}.sh`
+- skill: core `tidy.md`; a pointer in core and fleet
+- docs: USAGE "What finished sessions leave behind"; README "Everyday use" and the hook table
+- index: CLAUDE.md "Launching" and "Views" lines and the `transcript.go` map line; charter GIVENs 58 and 67
+- amends: D-027 and D-065, as far as said above; the rest of both stands

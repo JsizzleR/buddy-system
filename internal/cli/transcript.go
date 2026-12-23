@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/JsizzleR/buddy-system/internal/store"
 )
 
 // transcript.go — the ONE place buddy reads a Claude Code transcript, and the
@@ -23,7 +25,9 @@ import (
 // and no round trip.
 //
 // WHAT IT TAKES: one record — the newest assistant turn's token accounting,
-// its model, and the turn's own timestamp. NEVER ANY CONTENT. The transcript
+// its model, and the turn's own timestamp — and, for `buddy tidy`, the
+// directories its first and last records name and the first one's date
+// (transcriptPlaces). NEVER ANY CONTENT. The transcript
 // is the operator's entire session, and everything this feature produces lands
 // in OTHER sessions' context windows; a design that could leak a prompt into a
 // peer's listing would be a worse bug than the blindness it cures.
@@ -496,4 +500,89 @@ func reportedWindow(h hookInput) int64 {
 		return 0
 	}
 	return w.Size
+}
+
+// transcriptWhere is where a session ran and when it first did, as the two ends
+// of its transcript say it.
+type transcriptWhere struct {
+	Dirs  []string // the working directories, each once
+	First int64    // unix seconds of the session's earliest record read; 0 when none is dated
+	Blind bool     // one end names no directory: it may have been another one
+}
+
+// placeLine is the sliver of a record that says so. Each is a field of the
+// record itself: a `cwd` inside a tool's input or answer is somebody's text and
+// is never looked at, and neither is any other field.
+type placeLine struct {
+	Cwd       string `json:"cwd"`
+	Timestamp string `json:"timestamp"`
+	SessionID string `json:"sessionId"`
+}
+
+// transcriptPlaces reads both ends of session's transcript for the directories
+// it ran in (D-300). A session that ended before tidy was switched on left no
+// record of which ledger it was in, and this is the one place that says: its
+// first record names where it started, its last where its end was written.
+//
+// THE ENDS, NOT THE FILE: of 205 transcripts of one machine (1.4 GB) both ends
+// of each held a directory, and the middle of one named a ledger its ends did
+// not. A session that only passed through a directory has its end written
+// elsewhere, so what that ledger would add is a row nobody ever closes.
+//
+// FIRST counts only the session's own records: a forked session's file opens
+// with the ones it was copied from.
+func transcriptPlaces(path, session string) (transcriptWhere, error) {
+	var w transcriptWhere
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return w, err
+	}
+	if !fi.Mode().IsRegular() {
+		return w, errors.New("not a plain file") // readTurn says why this is asked first
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return w, err
+	}
+	defer f.Close()
+	own, seen := store.Fold(session), map[string]bool{}
+	take := func(line []byte) (placed bool) {
+		var r placeLine
+		if !bytes.Contains(line, []byte(`"cwd"`)) || json.Unmarshal(line, &r) != nil {
+			return false
+		}
+		if r.Cwd != "" && !seen[r.Cwd] {
+			seen[r.Cwd] = true
+			w.Dirs = append(w.Dirs, r.Cwd)
+		}
+		if at, err := time.Parse(time.RFC3339, r.Timestamp); err == nil && store.Fold(r.SessionID) == own && (w.First == 0 || at.Unix() < w.First) {
+			w.First = at.Unix()
+		}
+		return r.Cwd != ""
+	}
+	for _, tail := range []bool{false, true} {
+		placed := false
+		for _, window := range [...]int64{tailBytes, maxTailBytes} {
+			from := int64(0)
+			if tail {
+				from = max(0, fi.Size()-window)
+			}
+			b, err := io.ReadAll(io.NewSectionReader(f, from, window))
+			if err != nil {
+				return w, err
+			}
+			// A record cut by the window's edge does not parse, so neither edge
+			// needs care: it is one more line that says nothing.
+			for _, ln := range bytes.Split(b, []byte("\n")) {
+				placed = take(ln) || placed
+			}
+			// One escalation, as above, for an end whose record is longer than
+			// the window.
+			if placed || window >= fi.Size() {
+				break
+			}
+		}
+		w.Blind = w.Blind || !placed
+	}
+	return w, nil
 }

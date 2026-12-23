@@ -60,9 +60,8 @@ the command lines this report keeps out.
 VERDICTS. OWNED: a session whose ledger row is open (leave it; tell that
 session, `buddy msg`). STALE: every session tied to it has ended. UNKNOWN: no
 tie, or a session id in none of the ledgers read: the operator's. A verdict
-is a description, never permission (D-027): reaping is the orchestrator's
-act, by pid, re-checked just before; whether it may reap without asking is
-the operator's standing decision. Not listed, and said so in a count:
+is a description, never permission (D-027): what may ask one to quit is
+`buddy tidy --processes`, typed (D-300); the rest is the operator's. Not listed, and said so in a count:
 launchd's own processes (the chat daemon among them, D-122), other users'.
 
 HOW A LEDGER IS READ: a private copy, as fleet-report.sh does. A buddy verb

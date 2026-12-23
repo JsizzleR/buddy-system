@@ -102,8 +102,15 @@ def _cmd(binary, verb):
     return {"type": "command", "command": _guarded(binary, verb)}
 
 
+# `buddy tidy --auto` (D-300) may read every ledger and lsof and delete gigabytes,
+# seconds to minutes, so it is `async`: a session start waits for its synchronous
+# hooks and for no other (Claude Code's hooks reference; no timeout is enforced
+# on one). A line of its own, never behind hello's in one command: hello's line
+# must do what it did, and Claude Code runs a start's hooks side by side whatever
+# their order, so tidy leaves the starting session alone itself.
+_TIDY = dict(_cmd("buddy", "tidy --auto"), **{"async": True})
 README_HOOKS = {
-    "SessionStart": [{"hooks": [_cmd("buddy", "hello")]}],
+    "SessionStart": [{"hooks": [_cmd("buddy", "hello"), _TIDY]}],
     "PreToolUse": [ENTRY],
     "PostToolUse": [{"matcher": "*", "hooks": [_cmd("buddy", "beat"), _cmd("buddylist", "alert")]}],
     "Stop": [{"hooks": [_cmd("buddy", "idle")]}],
@@ -123,6 +130,7 @@ BROWSER_HOOKS = {ev: [{"matcher": BROWSER_MATCHER, "hooks": [_cmd("buddy", "beat
 # browser token names the event its beat goes on.
 TOKENS = [("buddy hello", "SessionStart"), ("buddy gate", "PreToolUse"), ("buddy beat", "PostToolUse"),
           ("buddy idle", "Stop"), ("buddy bye", "SessionEnd"), ("buddy busy", "UserPromptSubmit"),
+          ("buddy tidy", "SessionStart"),
           ("buddylist alert", "PostToolUse"), ("buddylist presence", "SessionEnd"),
           ("browser PreToolUse", "PreToolUse"), ("browser PostToolUseFailure", "PostToolUseFailure"),
           ("failure beat", "PostToolUseFailure")]
@@ -609,6 +617,29 @@ def gone_tokens(settings):
 UNREADABLE = (ValueError, RecursionError, AttributeError, TypeError)
 
 
+TIDY_RE = re.compile(r'buddy\\?"?\s+tidy\s+--auto')
+
+
+def tidy_report(settings):
+    """A line for each `buddy tidy --auto` hook that a session waits for (D-300):
+    install.sh's grep finds the token on any event and in any form, and one that
+    is not `async`, or stands on a prompt, holds it up for a whole pass."""
+    out = []
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    for ev, es in (hooks.items() if isinstance(hooks, dict) else ()):
+        for e in es if isinstance(es, list) else ():
+            hs = e.get("hooks") if isinstance(e, dict) else None
+            for h in hs if isinstance(hs, list) else ():
+                c = h.get("command") if isinstance(h, dict) else None
+                if not isinstance(c, str) or not TIDY_RE.search(c) or (ev == "SessionStart" and h.get("async") is True):
+                    continue
+                line = ("tidy: the `buddy tidy --auto` hook on %s is custom (%s): a session waits for its pass, seconds to minutes; "
+                        "README \"Hook wiring\" has the line" % (json.dumps(ev), 'no "async": true' if h.get("async") is not True else "not SessionStart"))
+                if line not in out:
+                    out.append(line)
+    return out
+
+
 def browser_report(settings):
     # Each line read on its own: the heredoc this replaced printed the first
     # before a shape the second cannot read ("PreToolUse": 1) ended it, and
@@ -787,7 +818,8 @@ def main(argv):
         try:
             with open(argv[1], encoding="utf-8") as f:
                 text = f.read()
-            lines = browser_report(decode(text))
+            settings = decode(text)
+            lines = browser_report(settings) + tidy_report(settings)
         except (OSError,) + UNREADABLE:
             lines = []
         for l in lines:

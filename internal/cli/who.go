@@ -69,6 +69,7 @@ func cmdStatus(args []string, env Env) error {
 	// exit status is the report's.
 	st.Close()
 	sidecarStatusLine(env, rc.ledger)
+	tidyStatusLine(env) // the machine's disk, never the ledger's (D-300)
 	return err
 }
 

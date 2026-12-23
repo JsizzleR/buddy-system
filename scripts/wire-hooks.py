@@ -495,7 +495,8 @@ def check(path):
 # line carries or adds without changing what runs: `timeout`, `statusMessage`,
 # `onFailure` (the developing machine's eight lines carry the first two,
 # measured 2026-11-11, so exact object equality would have removed none of
-# them). A hook naming a token in any other spelling (the legacy fail-open
+# them). A key the table's own hook carries must be there with its value: tidy's
+# `async` (D-300). A hook naming a token in any other spelling (the legacy fail-open
 # gate, an absolute path, an `if`, `shell` or `async` key) is not judged: it
 # is left and named, since a guess that removed a hand-wired line would be the
 # edit D-050 refused to risk.
@@ -523,7 +524,8 @@ _COSMETIC = {"timeout", "statusMessage", "onFailure"}
 def _is(h, want):
     """h is the table's hook `want` (see above)."""
     return (isinstance(h, dict) and h.get("type") == "command" and h.get("command") == want["command"]
-            and set(h) <= {"type", "command"} | _COSMETIC)
+            and all(h.get(k) == v for k, v in want.items() if k not in _COSMETIC)
+            and set(h) <= set(want) | _COSMETIC)
 
 
 def _mentions(cmd, token):

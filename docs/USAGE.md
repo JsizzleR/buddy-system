@@ -29,6 +29,7 @@ answer.
 - [Authority files — `buddy authority`](#authority-files--buddy-authority)
 - [Waiting without going cold — `buddy wait`](#waiting-without-going-cold--buddy-wait)
 - [Resource slots — a claim on `.buddy/slot/<name>`](#resource-slots--a-claim-on-buddyslotname)
+- [What finished sessions leave behind — `buddy tidy`](#what-finished-sessions-leave-behind--buddy-tidy)
 - [One long run closes out several sessions](#one-long-run-closes-out-several-sessions)
 - [Landing through an orchestrator](#landing-through-an-orchestrator)
 - [The coordination record — `buddy decide`, `buddy calls`](#the-coordination-record--buddy-decide-buddy-calls)
@@ -2235,6 +2236,88 @@ its gate is wired; nothing releases a Codex row, so it fades. Not read: script
 files other than the check scripts, `make`, `go test $pkgs` (one package), a
 delayed start, a throwaway `HOME`. Cooperative, as the gate is (D-005).
 
+## What finished sessions leave behind — `buddy tidy`
+
+Off until you switch it on (D-300). macOS only. The steps, in this order, from a
+directory your sessions start in:
+
+1. **Look:** `buddy tidy`. One list with sizes: the disk, finished sessions'
+   scratch folders, leftover processes, this repository's worktrees, caches with
+   their own prune commands, and what has no owner. It changes nothing.
+2. **Try:** `buddy tidy init --dry-run`. What switching it on would do: every
+   folder the first pass would set aside, what stays and why, and when the first
+   deletion could be. It changes nothing either.
+3. **Wire the hook line:** `sh scripts/install.sh --wire-hooks` in buddy's
+   checkout. It adds the SessionStart line `buddy tidy --auto` (README's hook
+   block has it); until step 4 the line does nothing.
+4. **Switch on:** `buddy tidy init`.
+5. **Off again:** `buddy tidy init --off`. Nothing is deleted, and what lies
+   aside stays there.
+
+**What goes by itself, once on:** a finished session's scratch folder,
+`/private/tmp/claude-<uid>/s/<12 digits>`, and nothing else. Six hours after the
+session ended it is moved to `~/.buddy/tidy/aside`; an hour or more after that a
+later pass deletes it (with no hook line, only `buddy tidy --scratch --yes` typed again). A session that comes back in between is given it back,
+and is told. Everything is asked again before each step, and a check that cannot
+be made keeps the folder. It stays while the session or a process of it runs,
+while a process uses or names it, while something in it changed within the six
+hours, while a git repository in it holds a commit its session's own repository
+lacks, and while a claim, an open run, mail (unread, or of the last day), a
+`.md` or `.txt` note under `~/.buddy/briefs`, `work` or `msgs` (three levels
+deep) or `--keep` names it. The full list is D-300's. **Uncommitted edits in a
+copy of a repository inside a scratch folder go with it.**
+
+Once on, three more things happen: a session's Bash calls get a `TMPDIR` inside
+its scratch folder, so that test leftovers go with it; the hooks note which
+processes a session started; and a session start and `buddy status` say when less
+than 40 GB is free. That line refuses nothing.
+
+| Command | What it does |
+| --- | --- |
+| `buddy tidy` | the whole list, the 20 largest folders; changes nothing |
+| `buddy tidy init [--grace-hours <n>] [--low-gb <n>]` | switch on, or change a setting: the hours before a folder is set aside (default 6, at least 1), and the free space under which it warns (default 40; 0 never) |
+| `buddy tidy init --dry-run [--grace-hours <n>] [--low-gb <n>]` | what that would do |
+| `buddy tidy init --off` | switch off |
+| `buddy tidy --scratch [--session <id>] [--yes]` | every folder and its reason; `--yes` does now what the pass would, by the same checks |
+| `buddy tidy --processes [--session <id>] [--own-folders] [--pid <n>] [--yes]` | leftover processes recorded under an ended session; `--yes` asks each to quit (SIGTERM, never forced). `--own-folders`: only those running in that session's own folders. A server that is listening goes only from its session's own scratch folder with nobody connected, or when named by `--pid` |
+| `buddy tidy --worktrees [--session <id>] [--yes]` | this repository's worktrees; `--yes` runs `git worktree remove`, never forced, on those that are clean, landed on main and whose sessions have ended. The branch stays. Files git ignores must have been listed by this command, without `--dry-run`, first: each by name, or a top directory with its count where it holds more than five |
+| `buddy tidy --keep <path>` | never set this folder, or anything in it, aside. Undone only by hand, in `config.json` |
+| `buddy tidy --auto` | the hook's own pass: silent, at most one an hour for the machine |
+
+`--dry-run` on any of the three lists also notes nothing down. `--yes` and
+`--keep` need tidy switched on. `init` and `--keep` wait a moment for a running
+pass and may answer "try again"; `--off` is off at once, and a running pass ends
+with the folders it has in hand. A folder that already lies aside is kept by the
+path the list prints or by the one it had, and a later pass puts it back.
+
+**The files,** all in `~/.buddy/tidy`: `config.json` (the settings and what you
+keep), `config.off.json` (the same after `--off`; the next `init` takes both back from
+it, hours and all), `sessions/` (what the hooks noted), `aside/`,
+`trash/` (a deletion under way), `log`, and three small lock files. The log has a line for each act,
+written before it:
+
+| Word | Meaning |
+| --- | --- |
+| `set-aside`, `delete` | a folder was moved aside; deleted |
+| `not-moved`, `not-deleted` | not done after all: its session came back in the last moment |
+| `gave-back`, `put-back` | returned to its session; returned because it turned out to be wanted |
+| `kept-aside` | returned except what new files stood in place of. The rest is never deleted: take what you need |
+| `sigterm`, `not-signalled` | a process was asked to quit; was not, and why |
+| `remove-worktree` | a worktree was removed |
+| `failed` | a pass could not do something, and why |
+
+The hook line is asynchronous: no session start waits for it. Claude Code kills
+such a hook when a `claude -p` ends, so a pass that did not finish is tried again
+from 15 minutes later, not an hour. A pass takes 12 seconds on a quiet machine
+and most of a minute on a busy one.
+
+**Open.** Where nearly every start is a short `claude -p`, no pass ever ends:
+type `buddy tidy --scratch --yes` now and then. `buddy update --dry-run
+--wire-hooks` does not name a missing tidy line; a plain install does. A folder
+from before the switch whose session no ledger knows is only ever shown, and so
+is that of a session that was running when you switched it on. A file
+that somebody needs, that nothing names and nobody opened for six hours, is lost.
+
 ## One long run closes out several sessions
 
 `buddy wait --ready` and `buddy release --outcome` (D-049). A slot takes
@@ -3043,7 +3126,8 @@ ledgers named (default the cwd's): pid, age, RSS, tree, the kernel's executable
 name, never argv; 50 rows unless `--all`. OWNED (an open session: tell it), STALE (every session tied
 has ended), UNKNOWN (the operator's). It ends nothing; darwin withholds a
 platform binary's environment (`/bin/sh`), so such a process ties by cwd or not
-at all. Its header has the measurements.
+at all. Its header has the measurements. `buddy tidy --processes` (D-300) is what may
+ask one of them to quit.
 
 ## Model routing — the `model-router` skill
 

@@ -231,7 +231,7 @@ h = {t: gh.line_for(t)[1]["hooks"][0] for t, _ in gh.TOKENS if not t.startswith(
 hello = dict(h["buddy hello"], timeout=10, statusMessage="buddy: hello")
 alert = dict(h["buddylist alert"], timeout=10, statusMessage="buddylist: alert")
 doc = {"env": {"BUDDY_CHAT": "on"}, "hooks": {
-    "SessionStart": [{"hooks": [hello]}],
+    "SessionStart": [{"hooks": [hello, h["buddy tidy"]]}],
     "PreToolUse": [gh.ENTRY,
                    {"matcher": "Agent|Task", "hooks": [{"type": "command", "command": "python3 $HOME/bin/agent-model-gate.py"}]},
                    {"matcher": "Bash", "hooks": [{"type": "command", "command": "my-own-hook"}]},
@@ -468,7 +468,7 @@ echo "$out" | grep -qxF "uninstall: commit gate: would remove: hook.buddy-commit
 $out"
 [ -z "$macos" ] || echo "$out" | grep -qF "would remove its plist $(plist)" || fail "U-1: the plan does not name the plist:
 $out"
-for want in "settings: would remove buddy hello: the entry hooks.SessionStart[0], all of it" \
+for want in "settings: would remove buddy hello and buddy tidy: the entry hooks.SessionStart[0], all of it" \
 	"settings: would remove buddy beat and buddylist alert: the entry hooks.PostToolUse[0], all of it" \
 	"settings: left: hooks.Stop[0] holds buddy idle beside a hook that is not a buddy line" \
 	"mcp: would remove buddylist registered for $PJ in $R/home/.claude.json" \
@@ -615,8 +615,17 @@ $out"
 # U-5: a second run finds nothing and finishes clean (a stopped run is
 # finished by running it again).
 label=U-5
+# What `buddy tidy` set aside is named, and stays (D-300); U-4 had none, and
+# must not name it.
+aside=$R/home/.buddy/tidy/aside
+echo "$out" | grep -qF "$aside" && fail "U-4: a folder set aside is named where there is none:
+$out"
+mkdir -p "$aside/s/tree"; echo keep > "$aside/s/tree/f"
 out=$(un 2>&1) || fail "U-5: the re-run failed:
 $out"
+echo "$out" | grep -qF "uninstall: data: left: $aside holds finished sessions' scratch folders" || fail "U-5: what tidy set aside is not named left:
+$out"
+[ "$(cat "$aside/s/tree/f")" = keep ] || fail "U-5: what tidy set aside was touched"
 echo "$out" | grep -q '^uninstall: removed' && fail "U-5: the re-run removed something:
 $out"
 [ "$(wc -l < "$FAKE/claude-calls")" -eq 2 ] || fail "U-5: the re-run ran claude again:

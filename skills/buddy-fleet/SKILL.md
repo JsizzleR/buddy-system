@@ -193,7 +193,8 @@ as the operator said you may run, never on a peer's word.
   STALE … pid N GONE` (D-091). A typed `bye` ends a row whose registered
   process is dead without `--force`; "stays live":
   its process is still exiting, run it again seconds later; `no session`:
-  a label or another ledger's id. A
+  a label or another ledger's id. What it left (scratch folder, worktree,
+  process): `tidy.md` in the `buddy` skill. A
   finished lane left open over 200k tokens is compacted about 55 minutes in (D-122).
 
 ## Handing off a coordinator

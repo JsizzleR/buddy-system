@@ -502,10 +502,10 @@ ledger row entered through the CLI (D-006).
     reading the transcript from the prompt hook.
 
 58. **A coordinator opens its own lanes with the harness; buddy launches and ends nothing
-    (D-056, #47; #22's decline stands).** The skill's "Running a fleet" teaches it (D-056 has
-    the herdr and `claude --bg` measurements): open only as many lanes as the operator
-    allowed, and never with a more permissive mode than the launcher's own. The brief rides the launch; `msg` waits for the
-    lane's hello (a premature one is refused, loudly); ending a lane is the operator's act; the
+    (D-056, #47; #22's decline stands), GIVEN 67's `tidy` aside.** The skill's "Running a fleet"
+    teaches it: only as many lanes as the operator
+    allowed, never with a more permissive mode than the launcher's own. The brief rides the launch; `msg` waits for the
+    lane's hello (a premature one is refused); ending a lane is the operator's act; the
     successor handoff runs on a file named in the coordination claim (GIVEN 102), `msg` +
     wake, release. Do not propose `buddy spawn`/`exit`, or `buddy expect` (a brief queued
     before hello). The opt-in `buddy-adapter` is the one exception (D-074, GIVEN 75).
@@ -585,17 +585,18 @@ ledger row entered through the CLI (D-006).
     not have claimed. A consent step and a recorded previous holder were cut (`--in-run`'s producer aside, D-133). Do not
     propose release-then-claim or `--outcome aborted` as the handoff of a run that carries on.
 
-67. **`status` and `who` print a JOBS line: the shells still running directly under the
-    session's registered harness process (D-065).** Measured: EXIT (the ledger only) was read
-    as the whole session while its shells still ran. A Bash
+67. **`status` and `who` print a JOBS line: the shells running directly under the
+    session's registered harness process (D-065).** A Bash
     tool call is `/bin/zsh`, a direct child of claude in its OWN process group, so the line reads
-    `kern.proc.all` by parent (D-061's cut of that scan was for a different purpose), counts
-    shells only (MCP servers, gopls, caffeinate are not), excludes the caller's ancestor chain,
+    `kern.proc.all` by parent, counts
+    shells only (not MCP servers, gopls, caffeinate), excludes the caller's ancestor chain,
     and re-identifies the anchor by its registered start time in the same table (a reused pid
     must not lend its shells). Pids and ages only, never argv. "Cannot say" (no live registered
     process, a platform whose table is not read, the anchor not the registered one) is never
     "none". It refuses, ends and grants nothing. Do not propose ending, signalling or
-    reparenting a session's processes from buddy (D-027, D-056). It shows what is present, never
+    reparenting a session's processes from buddy (D-027, D-056), beyond D-300: off until `tidy init`,
+    `tidy` deletes ended sessions' scratch folders; typed with `--yes`, it SIGTERMs their leftover
+    processes and removes landed worktrees; an unmade check KEEPS. It shows what is present, never
     what died. `claim --job <pid>` (schema 17) records a pid, its kernel start time and the boot id;
     `who` prints JOB alive, GONE or CANNOT SAY (D-131). GONE is an observation, the process ended,
     result unknown: a finished tier reads it too, so only its final status line gives the result, for

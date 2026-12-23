@@ -264,6 +264,8 @@ by itself, so decide BEFORE you end a turn that something else will end:
 - **Who is who:** `buddy sessions`, `buddy who <target>` (its EXIT line is the
   close test), `buddy whose <path>`, `buddy status`; **shared ids** (decision
   records): `buddy ids take`. Read `verbs.md` beside this file first.
+- **What finished sessions left, a disk nearly full, a file that must outlive
+  you:** `buddy tidy` lists it. Read `tidy.md` beside this file first.
 - **A resource only one session may use at a time** (a port, the live test leg,
   main during a land): claim `.buddy/slot/<name>`. It refuses, waits, and
   releases like any claim.

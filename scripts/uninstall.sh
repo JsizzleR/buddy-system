@@ -806,7 +806,7 @@ goes() { # goes <path> <planned list>: absent now, or planned to be removed
 	{ [ ! -e "$1" ] && [ ! -L "$1" ]; } || case "$NL$2$NL" in *"$NL$1$NL"*) return 0 ;; *) return 1 ;; esac
 }
 CHAT_TOKENS="buddylist alert${NL}buddylist presence"
-BUDDY_TOKENS="buddy hello${NL}buddy gate${NL}buddy beat${NL}buddy idle${NL}buddy bye${NL}buddy busy"
+BUDDY_TOKENS="buddy hello${NL}buddy gate${NL}buddy beat${NL}buddy idle${NL}buddy bye${NL}buddy busy${NL}buddy tidy"
 hook_toks="" hook_snap=""
 if [ -f "$SETTINGS" ] || [ -L "$SETTINGS" ]; then
 	if [ -z "$bin_home" ]; then
@@ -1305,7 +1305,7 @@ fi
 # and stays, so it greps only where no plan ran.
 if [ -f "$SETTINGS" ] && { [ -z "$dry" ] || [ -z "$hook_snap" ]; }; then
 	wanted="buddylist alert buddylist presence"
-	[ -n "$chat_only" ] || wanted="buddy hello buddy gate buddy beat buddy idle buddy bye buddy busy $wanted"
+	[ -n "$chat_only" ] || wanted="buddy hello buddy gate buddy beat buddy idle buddy bye buddy busy buddy tidy $wanted"
 	found=""
 	IFS=' '
 	set -- $wanted
@@ -1355,6 +1355,9 @@ if [ -z "$chat_only" ]; then
 	common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
 	[ -z "$common" ] || [ ! -e "$common/buddy.db" ] || say "data: left: this checkout's ledger $common/buddy.db"
 	say "data: left: every other repo's ledger (<git-common-dir>/buddy.db, wherever buddy init ran; not findable from here); each is inert without buddy"
+	# What `buddy tidy` set aside (D-300): gigabytes, perhaps, that nothing
+	# deletes or gives back once buddy is gone.
+	[ -z "$(ls -A "$HOME/.buddy/tidy/aside" 2>/dev/null)" ] || say "data: left: $HOME/.buddy/tidy/aside holds finished sessions' scratch folders that \`buddy tidy\` set aside and nothing will delete now; each one's meta.json says where it was"
 	# The model router's state is 1e's and the act's: every verdict is said
 	# there (D-179; named and left here until then, D-178).
 fi

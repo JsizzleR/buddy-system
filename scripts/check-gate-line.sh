@@ -487,9 +487,61 @@ if got != "gate: %s is nested deeper than this report can walk; not checked" % f
 sys.exit(1 if bad else 0)
 EOF
 
+# D-300: the background line, `buddy tidy --auto`. Run with STUBS alone: a real
+# buddy here would look at this machine's own scratch folders, whatever HOME says
+# (Go's tests give it a machine of its own). It must reach the binary with the
+# hook's payload, be silent and exit 0 whatever becomes of it, and be async.
+TIDY=$(python3 -I -B - scripts/gate-hook.py <<'EOF'
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("gh", sys.argv[1]); gh = importlib.util.module_from_spec(s); s.loader.exec_module(gh)
+ev, e = gh.line_for("buddy tidy")
+h = e["hooks"][0]
+if ev != "SessionStart" or len(e["hooks"]) != 1 or h.get("async") is not True or set(h) != {"type", "command", "async"}:
+    sys.exit("the tidy line is not one async SessionStart hook: %r" % e)
+if "tidy" in gh.line_for("buddy hello")[1]["hooks"][0]["command"]:
+    sys.exit("hello's line runs tidy")
+print(h["command"])
+EOF
+) || fail "the tidy line's shape (above)"
+stub tidyok 'echo "$*" > "$HOME/args"; cat > "$HOME/stdin"'
+stub tidyold 'echo "unknown command \"tidy\"" >&2; exit 1'
+for sh in $shells; do
+	h="$HOMES/tidyok"
+	rm -f "$h/args" "$h/stdin"
+	run "$sh" "$TIDY" "$h" "$PLAIN"
+	expect "the tidy line" 0 empty empty
+	[ "$(cat "$h/args")" = "tidy --auto" ] && [ "$(cat "$h/stdin")" = "$(payload "$PLAIN")" ] || fail "the tidy line under $sh ran '$(cat "$h/args")' on '$(cat "$h/stdin")'"
+	for s in tidyold absent noexec interp exit1 exit2 hostile kill panic; do
+		run "$sh" "$TIDY" "$HOMES/$s" "$PLAIN"
+		# The shell itself may say "Killed: 9" on stderr, as for every line here.
+		[ "$rc" = 0 ] && [ ! -s "$WORK/out" ] || fail "the tidy line on $s under $sh: exit $rc, stdout $(cat "$WORK/out")"
+	done
+done
+# Uninstall takes back exactly that hook: one that is not async, or carries
+# another key, is somebody's own spelling, left and named.
+python3 -I -B - scripts/wire-hooks.py <<'EOF' || fail "the tidy line's removal (above)"
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("wh", sys.argv[1]); wh = importlib.util.module_from_spec(s); s.loader.exec_module(wh)
+gh = wh.gate_hook()
+tidy = gh.line_for("buddy tidy")[1]["hooks"][0]
+hello = gh.line_for("buddy hello")[1]["hooks"][0]
+bad = 0
+bare = {k: v for k, v in tidy.items() if k != "async"}
+for name, h, goes in (("README's", tidy, True), ("with a timeout", dict(tidy, timeout=600), True), ("not async", bare, False),
+                      ("async false", dict(tidy, **{"async": False}), False), ("with an if", dict(tidy, **{"if": "x"}), False),
+                      ("hello's", hello, False), ("an async hello", dict(hello, **{"async": True}), False)):
+    cuts, left = wh.unplan({"hooks": {"SessionStart": [{"hooks": [h]}]}}, ["buddy tidy"], gh)
+    said = any("buddy tidy" in x for x in left)
+    if bool(cuts) != goes or said != (not goes and "tidy" in h["command"]):
+        print("unwire of a tidy line, %s: cuts %r left %r" % (name, cuts, left), file=sys.stderr)
+        bad = 1
+sys.exit(bad)
+EOF
+
 echo "check-gate-line: GREEN (README's entry is gate-hook.py's; under $n shell(s) [$shells]: real deny and two real allows pass through,"
 echo "  absent and non-executable stay silent, exits 1/2/126/127, a Go panic, SIGKILL before and after partial JSON, deny-then-exit-1,"
 echo "  hostile stderr and a missing interpreter each exit 2 with only the fixed line, every HOME holding a space; the old line still"
 echo "  lets the killed stub through; the install report judges 26 settings shapes (each README or custom gate line saying the file's loading is not checked) and 14 nested ones: past gate-hook.py's depth cap not checked, at it read, strings never counted, one pass;"
 echo "  NaN, Infinity and -Infinity not checked by the report and browser-report, as a string, a key, 1e400 read;
-  README's matcher names Monitor, and matcher-action names a tool no gate hook selects in 9 shapes (README's single entry the fix beside LEGACY) and none in 12, nor in 4 unreadable files; D-245)"
+  README's matcher names Monitor, and matcher-action names a tool no gate hook selects in 9 shapes (README's single entry the fix beside LEGACY) and none in 12, nor in 4 unreadable files; D-245;
+  the tidy line is one async SessionStart hook that hands its payload on, silent and 0 over nine ways to fail, and uninstall takes only that spelling; D-300)"

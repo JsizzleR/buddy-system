@@ -2,8 +2,9 @@
 # leftover-report.sh — the operator's processes that outlived the process that
 # started them and were adopted by launchd, each tied to a buddy session where
 # the kernel lets it: pid, ppid, age, RSS, tree, verdict. Never argv. It ends,
-# signals and grants nothing (D-027): reaping stays the orchestrator's act, by
-# pid, and whether it may reap without asking is the operator's decision.
+# signals and grants nothing (D-027). The operator's answer on reaping (D-300):
+# `buddy tidy --processes`, typed, for what is recorded under an ended session,
+# which a coordinator may use for a lane it closed. The rest stays the operator's.
 #
 #   sh scripts/leftover-report.sh [--all] [<repo> ...]   # ledgers to read; default the cwd's
 #

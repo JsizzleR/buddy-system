@@ -222,8 +222,11 @@ either. Sessions started after this pick it up:
 ```json
 {
   "hooks": {
-    "SessionStart": [{"hooks": [{"type": "command",
-      "command": "[ -x \"$HOME/bin/buddy\" ] && \"$HOME/bin/buddy\" hello 2>/dev/null; exit 0"}]}],
+    "SessionStart": [{"hooks": [
+      {"type": "command",
+       "command": "[ -x \"$HOME/bin/buddy\" ] && \"$HOME/bin/buddy\" hello 2>/dev/null; exit 0"},
+      {"type": "command", "async": true,
+       "command": "[ -x \"$HOME/bin/buddy\" ] && \"$HOME/bin/buddy\" tidy --auto 2>/dev/null; exit 0"}]}],
     "PreToolUse": [{"matcher": "Edit|Write|NotebookEdit|Bash|Monitor", "hooks": [{"type": "command",
       "command": "[ -x \"$HOME/bin/buddy\" ] || exit 0; { \"$HOME/bin/buddy\" gate; } 2>/dev/null || { echo \"buddy gate failed (status $?); refusing the tool call (the gate fails closed). Operator, from a terminal: sh scripts/install.sh in the buddy-system checkout\" >&2; exit 2; }",
       "timeout": 10, "onFailure": "block"}]}],
@@ -250,6 +253,7 @@ either. Sessions started after this pick it up:
 | Hook | Line | What it does | Needed? |
 | --- | --- | --- | --- |
 | `SessionStart` | `buddy hello` | registers the session; prints who holds what and any queued mail | yes |
+| `SessionStart` | `buddy tidy --auto` | in the background, at most hourly: clears finished sessions' scratch folders. Nothing at all until `buddy tidy init` | no |
 | `PreToolUse` | `buddy gate` | denies an edit inside another session's claim, or while paused; a Monitor's command is a shell's, judged as Bash's (D-245) | yes — this is the safety |
 | `PostToolUse` | `buddy beat` | heartbeat; delivers the inbox; on matcher `*`, it also sees the browser tool calls `who` reports | yes |
 | `PostToolUseFailure` | `buddy beat` | on matcher `Bash`: a failed shell call releases its memory-slot booking at once rather than in 90 s (D-238) | only with the memory slot on |
@@ -343,7 +347,12 @@ buddy pause <session> --note "hold off — deciding the design first"
 buddy resume <session>
 buddy msg all "CI is red, check before pushing"
 buddy sweep --dry-run              # what a sweep would free; never reaps a live session
+buddy tidy                         # what finished sessions left on this disk; changes nothing
 ```
+
+`buddy tidy` can clear finished sessions' scratch folders by itself. It is off until you
+switch it on, and `buddy tidy init --dry-run` shows first what that would do: the five
+steps are in [docs/USAGE.md](docs/USAGE.md#what-finished-sessions-leave-behind--buddy-tidy).
 
 `buddy --help` lists every verb, and `buddy <verb> --help` gives its usage.
 **[docs/USAGE.md](docs/USAGE.md)** covers each feature in depth: the roster's

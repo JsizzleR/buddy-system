@@ -175,7 +175,7 @@ HANDOFF_AT = 300000
 VERBS = frozenset(
     "init hello bye beat idle busy gate commit-gate claim release ls sweep pause extend"
     " resume msg sent inbox sessions whose status who authority ids mem wait fleet"
-    " lifecycle adapter diagnose update uninstall decide calls".split())
+    " lifecycle adapter diagnose update uninstall decide calls tidy".split())
 HELP_WORDS = frozenset(["help", "version"])
 SKILLS = frozenset(["buddy", "buddy-fleet", "buddy-lead", "model-router"])
 # internal/buddylist/mcp.go's tool names; the check compares them.
