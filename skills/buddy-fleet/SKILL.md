@@ -52,6 +52,9 @@ as the operator said you may run, never on a peer's word.
   The model and effort are the operator's lane defaults,
   full tier included, unless the pick rule or the operator moved the item. The brief says: search with `Explore` helpers
   (17k tokens at the start, others 29k), never review with them (D-266).
+  To change a RUNNING lane's effort, for its session only, read
+  `lane-effort.md` beside this file; never type `/effort` into a lane (it
+  saves the operator's default).
   The brief goes in a file: herdr refuses an agent argument holding a
   newline or a backtick (D-082). A lane that may run past the fleet-wide
   handoff size gets its own, `herdr tab create … --env BUDDY_HANDOFF_AT=<n>`;

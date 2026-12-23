@@ -20231,3 +20231,55 @@ CPU is user plus system. Load was 9 to 19 for the plain runs, and 20 to 55 for `
 - tests: `internal/cli/budgets_test.go`, `internal/harness/budgets_test.go`, `internal/testguard/{realgit,limits}_test.go`
 - index: CLAUDE.md "Tests" line and the `internal/testguard` map line; charter GIVEN 59
 - amends: D-057 (what TestMain does before the tests)
+
+## D-299 — A coordinator moves a running lane's effort by one session-only key at a time in the lane's herdr pane, reading the level back from its screen: the fleet skill's `lane-effort.py`; no buddy verb, and never a typed `/effort` (amends D-056)
+
+2026-12-23 (UTC) · lane lane-effort (Opus 5.6), class code, tier lite, base 2c62184 (run r1223b's tree). The operator, in the orchestrator's pane about 04:05Z: "lets also build into buddy system a mechanism to change the effort level like i can do within a session myself using /effort, for mid - run effort changes".
+
+**The gap.** A lane's effort was fixed at its launch. The one change a coordinator could type, `/effort <level>`, also saves that level as the operator's default for the model (Claude Code docs, model-config), so every later session would start on it.
+
+**Decided.** `python3 -I lane-effort.py <full session id> <level> [--from LEVEL]`, beside the fleet skill. It finds the pane, model and last turn's level in `buddy sessions`, presses Shift+Up or Shift+Down with `herdr pane send-keys`, and after each key waits for the level Claude Code shows above the prompt. It stops at the first level it did not expect, or none within 5 s, and sends no key to undo. It compares the user's settings file before and after, and prints the command that goes back.
+- **It refuses before a key** what it cannot be sure of: a session not live, GONE, with two processes, or its own; no herdr pane; a pane whose foreground process is not the one buddy registered; a pane herdr calls blocked, or one scrolled back; a screen that does not end in the prompt box; a prompt that opens a menu; a dialog's lines under the box; `maxEffortLevel` below the level, a pinned `CLAUDE_CODE_EFFORT_LEVEL`, or a rebound effort key in the settings it can read; a model before Opus 5.5, Sonnet 5.5, Haiku 5.5 or Fable 5.1. The session, pane and screen are checked again before every key.
+- **Where it starts from:** the badge if one is up, else `--from`, else the last turn. The badge is gone after ten seconds and the last turn does not see a move no turn has followed, so `high` asked right after a move to xhigh would read as done. The command it prints to go back carries `--from`. A start that is wrong costs one key, one level off, and stops there.
+- **The prompt box is matched, not a list of dialogs.** A dialog nobody has recorded has no prompt box either.
+- **Whose lane is the skill's rule, not the script's:** one the coordinator opened or inherited. The ledger does not record who opened a lane, so a check would be a guess.
+
+**Measured** (Claude Code 2.1.357, Opus 5.6, herdr, this lane's own pane, 2026-12-23; one level up and back each time):
+- `shift+up` at high showed `◉ xhigh · /effort` when idle, and `◉ xhigh · may wait for your next message` with a turn running; back down, `● high · /effort` in both. The badge was there on the first read, 0.02 s after the key, and gone at 10.1 s.
+- The change took with a turn running: the next Bash call's `CLAUDE_EFFORT` read xhigh, and high after the key back.
+- A half-typed draft stayed as it was, and the key worked. With the slash menu open the key also worked, but no badge showed until the menu closed: hence that refusal. In the transcript view (ctrl+o) neither key changed anything seen.
+- `~/.claude/settings.json` was byte-identical after every press.
+
+**Refused, with the reason.**
+- *Typing `/effort <level>` into the lane:* it saves a default. Its slider can apply for the session only (`s`), but needs text and Enter in another session's prompt.
+- *A buddy verb:* buddy launches, wakes and types into nothing (D-027, D-056).
+- *Editing `effortLevel` in a settings file:* read at start, not after, and it is the operator's file.
+- *A hook's output:* hooks are given the level; none is documented to set it.
+- *A message to the lane:* text. Claude Code never runs a command that arrives from another session.
+- *`effort:` in a skill:* it lasts one turn.
+- *Remote Control, the agent view's reply box, the SDK's `applyFlagSettings`:* a person's screens with no documented API, or only for a session the SDK program itself runs.
+- *Ctrl+X = and Ctrl+X -:* the same actions as two-key chords; a chord cut in half leaves a prefix waiting in the lane.
+- *All the keys in one call:* an overshoot, or a dialog at the second, would be seen only after the last.
+- *A key back after a surprise:* it acts on a level nobody has read.
+- *Codex:* 0.179.0 binds the same keys, and by its source (tag rust-v0.179.0) they are for the session only. But no running Codex lane was watched, its status line can be configured to hide the level, and gpt-6.3-astra's shortcut order differs from its listed one. The skill says what the operator can do in the pane, and the resume line.
+
+**Not measured, and shipped as such.** max reached by a key, or what a key does at either end (documented nowhere; a surprise stops it). The question an older model asks: its wording is from the docs, and the script does not depend on it. A lane started under another `CLAUDE_CONFIG_DIR`, whose settings the script does not see. No other lane's pane was touched, so no run against a real second session is recorded; the first is the coordinator's.
+
+**Tests.** `scripts/check-lane-effort.sh`: 98 cases on a fake herdr and buddy with the recorded screens; every case records every key; each refusal is one change away from a case that moves the level. Mutation: 62 of 63 killed, each guard broken alone in a copy; the survivor waits out the five seconds after a surprise and then stops the same way.
+
+**Review (lite).** Self-review: 4 raised, 4 fixed. A `.claude` that is a file read as an unreadable setting; a missing badge reported as a late one; "last seen" said of a level only assumed from the last turn; a claim in the page about failing lanes that nothing measured.
+
+Codex@xhigh code, one pass on the finished diff: 10 raised, 10 fixed, 8 reproduced: the finished check, run on the script as reviewed, fails on each.
+- A `/clear` between two keys handed the next key to the new session: the session's row is read again before each.
+- The printed way back did nothing and said it was done, once the badge had gone: `--from`.
+- A level somebody else moved just before a key was read and ignored; a dialog drawn under an older prompt box passed as the prompt; a level read after the five seconds was accepted; `{"result": null}` from herdr after a key exited 1, "no key sent".
+- A keybinding written with a JSON escape was missed, and `ctrl+shift+up` refused for nothing: the file is parsed. A label of 24 characters or more read as not live.
+- The check could not see either half of the foreground-process guard go, and read this machine's own managed settings.
+
+### Where it lives
+- code: `skills/buddy-fleet/lane-effort.py`
+- tests: `scripts/check-lane-effort.sh`, invoked from `scripts/check.sh`; `internal/cli/discover_help_test.go` (`skillFiles`)
+- skill: fleet "Opening lanes"; `lane-effort.md`
+- docs: USAGE "Landing through an orchestrator"
+- index: CLAUDE.md "Launching" line; charter GIVEN 83
+- amends: D-056 (a lane's effort is no longer fixed at its launch)

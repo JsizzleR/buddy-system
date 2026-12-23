@@ -2372,6 +2372,13 @@ sides. What the operator sees, and where each fact lives:
   descriptions in. Keep an item for one lane with `--keep connectors`
   after `lean-lane.py claude`; for every lane, or all of it (`all`), set
   `BUDDY_LANE_KEEP` in the settings `env` block. `lean-lane.py --help` lists the items.
+- **A running lane's effort can be moved, for its session only** (D-299). A coordinator
+  runs `python3 -I ~/.claude/skills/buddy-fleet/lane-effort.py <full session id> <level>`,
+  which presses Shift+Up or Shift+Down in the lane's herdr pane, one key at a time, and
+  reads the level back from its screen. It saves nothing: your default for the model stays
+  (a typed `/effort <level>` changes it). It refuses, with no key sent, whatever it cannot read:
+  a dialog, a scrolled pane, a cap, a rebound key, an older model that would ask first.
+  Claude Code in herdr only; `lane-effort.md` beside it has the rest, and Codex.
 - **A handoff moves the claims, not their ids**: the outgoing orchestrator
   runs `buddy release <run> orc-<project> <parked riders> --to <successor>` (D-063,
   D-093), all or nothing. Riders stay READY on `who <run>` and land on the successor's

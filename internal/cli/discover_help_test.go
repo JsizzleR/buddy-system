@@ -183,6 +183,8 @@ var skillFiles = []string{
 	"../../skills/buddy-fleet/handoff.md",
 	"../../skills/buddy-fleet/land-by-push.md",
 	"../../skills/buddy-fleet/land-by-push.sh",
+	"../../skills/buddy-fleet/lane-effort.md",
+	"../../skills/buddy-fleet/lane-effort.py",
 	"../../skills/buddy-fleet/launch-batch.md",
 	"../../skills/buddy-fleet/lean-lane.py",
 	"../../skills/buddy-fleet/model-pick.md",
@@ -455,7 +457,8 @@ func TestSkillNamesOnlyWhatHelpAnswers(t *testing.T) {
 		// floor, which only proves the parser read the file, is zero. The
 		// landing script and its page (D-295) are git's side of a landing:
 		// the script names no verb and the page two. lean-lane.py (D-296)
-		// prints a harness's launch arguments and names no verb.
+		// prints a harness's launch arguments and names no verb;
+		// lane-effort.py (D-299) reads two verbs and its page teaches them.
 		floor := 20
 		if i >= 3 {
 			floor = 5
@@ -463,7 +466,7 @@ func TestSkillNamesOnlyWhatHelpAnswers(t *testing.T) {
 		switch skillFiles[i] {
 		case "../../skills/buddy/review.md", "../../skills/buddy-fleet/land-by-push.sh", "../../skills/buddy-fleet/lean-lane.py":
 			floor = 0
-		case "../../skills/buddy-fleet/land-by-push.md":
+		case "../../skills/buddy-fleet/land-by-push.md", "../../skills/buddy-fleet/lane-effort.md", "../../skills/buddy-fleet/lane-effort.py":
 			floor = 2
 		}
 		if checked < floor {
@@ -529,7 +532,11 @@ func TestSkillSplitPointsAtTheFleetSkill(t *testing.T) {
 		}
 		for _, f := range skillFiles[3:] {
 			dir, base := filepath.Split(f)
-			if page, ok := strings.CutSuffix(base, ".sh"); ok && dir == sk.dir {
+			page, ok := strings.CutSuffix(base, ".sh")
+			if !ok && base == "lane-effort.py" { // D-299: a script with a page, like the .sh one
+				page, ok = strings.CutSuffix(base, ".py")
+			}
+			if ok && dir == sk.dir {
 				if body, err := os.ReadFile(dir + page + ".md"); err != nil || !strings.Contains(string(body), sk.dir[len("../../"):]+base) {
 					t.Errorf("%s ships beside the %s and %s.md beside it does not say to run %s (err %v)", f, sk.name, page, sk.dir[len("../../"):]+base, err)
 				}
