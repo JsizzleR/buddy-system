@@ -135,6 +135,28 @@ func sameLedgerFile(a, b *store.Store) bool {
 // ok reports a fleet half that is open and has not failed.
 func (fb *fleetBeside) ok() bool { return fb != nil && fb.st != nil }
 
+// noOther says the fleet beside a home knows no live process of the session
+// but from: true where there is no fleet at all, false where one is named and
+// cannot be read, since it then vouches for nothing (D-301).
+func (fb *fleetBeside) noOther(session string, from store.ProcRef, env Env) bool {
+	if fb == nil {
+		return true
+	}
+	if !fb.ok() {
+		return false
+	}
+	procs, err := fb.st.SessionProcs()
+	if err != nil {
+		return false
+	}
+	for _, p := range procs[session] {
+		if p != from && env.procAlive(p) {
+			return false
+		}
+	}
+	return true
+}
+
 func (fb *fleetBeside) close() {
 	if fb.ok() {
 		fb.st.Close()
@@ -583,8 +605,14 @@ func busyBesideNote(fb *fleetBeside, h hookInput, known bool, env Env) string {
 // home's bye is by its own. Only the session's own SessionEnd calls it, which
 // never forces (a hand-run bye is the home's alone: cmdBye). Silent in every
 // arm: the home's verdict is the hook's.
-func byeBeside(fb *fleetBeside, session string, from store.ProcRef, env Env) {
+// exiting frees the session's fleet claims too, when the fleet's own
+// registrations confirm the exit (store.ExitFrom, D-301).
+func byeBeside(fb *fleetBeside, session string, from store.ProcRef, exiting bool, env Env) {
 	if !fb.ok() {
+		return
+	}
+	if exiting {
+		_, _ = fb.st.ExitFrom(session, from, env.procAlive)
 		return
 	}
 	_, _ = fb.st.ByeFrom(session, from, env.procAlive, false)

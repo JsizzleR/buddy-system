@@ -78,7 +78,7 @@ ledger row entered through the CLI (D-006).
 10. **Sessions are identified by `(session_id, incarnation)` (D-003).** A delayed `bye`
     from a dead incarnation must not orphan a live one; a delayed `beat` must not resurrect
     an ended session. The pid is never identity — but since D-025 it is AUTHORITATIVE for
-    exactly one decision, a hook-driven `bye` (GIVEN 29). On the roster it is diagnostic only.
+    one decision, a hook-driven `bye` (GIVEN 29). On the roster it is diagnostic only.
 11. **Dirty paths are OBSERVATIONS and may never refuse anything.** `dirty_paths` records
     which session's tool call named which file. It exists so a message about an
     uncommitted hunk can be ADDRESSED to someone. Attribution comes only from a tool call
@@ -192,11 +192,10 @@ ledger row entered through the CLI (D-006).
     and a holder that has SAID BYE does not (D-026).** `scopeConflicts` tests
     `state='open'` and `owner not ended` — staleness has no bearing, positive `ended`
     does. What frees a scope: the holder's `release`, orphaning of an ended owner (in
-    `hello`, `sweep`, first inside `claim`'s own transaction (D-026) and inside `wait
-    check`'s (D-033), the same statement), and `sweep --force`. **`bye` itself still touches no claim row** (invariant 12). The
+    `hello`, `sweep`, first in `claim` (D-026) and `wait check` (D-033), the same
+    statement), and `sweep --force`. **`bye` frees its own session's only on a CONFIRMED exit (D-301, GIVEN 29).** The
     dry run excludes ended owners by the same predicate so it forecasts the claim, and
-    prints a `note:` line for each ended holder it would displace — "acquirable after
-    cleanup" is not "unreserved". The PreToolUse gate and the commit gate still read
+    prints a `note:` line for each ended holder it would displace. The PreToolUse gate and the commit gate still read
     `state='open'` alone (hot path, deny is the safe direction); the deny names the plain
     `buddy sweep` as the remedy for a holder that has said bye. A refusal and the dry run
     both annotate an unrenewed claim by its HOLDER (D-090, GIVEN 91), and a refusal prints
@@ -233,10 +232,11 @@ ledger row entered through the CLI (D-006).
     `hello` and `beat` register the hook's `claude` ancestor (up to 16 hops, by exec path
     or argv[0], never depth; `p_comm` only failing both; `$CLAUDE_PID` names it,
     D-261); `bye` drops its own registration and ends the session only when no other
-    registered process is alive, by pid AND start time. Several registrations are legal
+    registered process is alive, by pid AND start time. Several are legal
     (`--resume`), one with none is UNBOUND and ended by any bye, a manual `bye` needs
-    `--force` past a live one, nothing auto-ends on `GONE` (an idle `--bg` stop sends no
-    bye, D-261), and off darwin no anchor is recorded.
+    `--force` past a live one, nothing auto-ends on `GONE` (D-261), and off darwin no
+    anchor is recorded. CONFIRMED (D-301): SessionEnd's reason is in `exitReasons`, both
+    start times recorded and equal, none other alive.
 
 30. **`buddy status` / `buddy who <target>` REPORT and grant nothing (D-027).** One
     renderer, every register the ledger holds about one session (roster row, claims held
@@ -794,9 +794,9 @@ ledger row entered through the CLI (D-006).
 
 91. **STALE keys on the holder, not only on the claim's renewal (D-090).** One judgement,
     `holders.judge`, renders in every claim view (refusal, dry run, `ls`, hello, `who`/`status`,
-    `whose`, commit gate). Renewal fresh or unrecorded: nothing. Unrenewed past StaleAfter with
-    the holder ended, every registered process GONE, or not seen past StaleAfter: STALE, ask
-    the operator. Holder seen: "claim unrenewed; holder seen ... ask the holder: buddy msg
+    `whose`, commit gate). Holder ended: said at any age (D-301). Renewal fresh
+    or unrecorded: nothing. Past StaleAfter, every registered process GONE or the holder
+    not seen: STALE, ask the operator. Holder seen: "claim unrenewed; holder seen ... ask the holder: buddy msg
     <slug>". A live holder's all-slot claim: no mark. Words only: D-022/D-026 verdicts, renewal,
     orphaning and sweeping are unchanged. Do not propose renewing slots or parked claims to
     clear the mark, or reaping on GONE.

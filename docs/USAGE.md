@@ -150,7 +150,13 @@ JSON names a session id and no incarnation, and `claude --resume` keeps the id,
 so a late `bye` from a dead incarnation would end the live one and orphan its
 claims mid-edit. `hello` and a completed call's `beat` register the `claude`
 process the hook was spawned by, and `bye` ends the session only when no
-registered process is still alive. A hand-run `buddy bye <id>` is refused by a live registration and
+registered process is still alive. Where it can also confirm the exit, it frees the
+session's claims and closes its waits in the same step (D-301): the payload's `reason`
+says the process is exiting (`prompt_input_exit`), and that process is registered with
+the same start time. `/clear` and a switch by `/resume` keep the process, and `logout`,
+`other` or an unknown reason is not known to end it: those leave the claims open, as
+does every end off macOS, where no process is registered, and one beside a fleet ledger
+(`BUDDY_FLEET`) that names another live process or cannot be read. A hand-run `buddy bye <id>` is refused by a live registration and
 names the process; `--force` is the operator's act. A typed `bye <id>` reads no stdin (D-234),
 so a stdin left open (a harness's socket for a Bash call with a heredoc or `<`) costs it nothing,
 and an id with no row in this directory's ledger (a label, a typo) refuses, exit 1; an ended one
@@ -885,14 +891,16 @@ only one of them is `buddy claim` again:
 A claim renews only when a tool call names a path it covers, so a working
 holder's claim goes unrenewed whenever it is parked or editing elsewhere; that
 is the first line, and the holder is the one to ask. STALE means the holder
-itself has gone quiet: not seen for 30 minutes, every registered process
-`GONE`, or ended. A `.buddy/slot/` claim names a resource no tool call can
+itself has gone quiet: not seen for 30 minutes, or every registered process
+`GONE`. A holder that ENDED is said to have at any age (`open ENDED` in `ls`),
+with what frees its claim. A `.buddy/slot/` claim names a resource no tool call can
 renew, so a live holder's slot carries no mark at all. `ls`, `who`, `whose`, the
 hello digest and the commit gate use the same judgement.
 
 A scope is freed by `buddy release`, by orphaning of a holder that has **said
-`bye`** — which runs at any session's `hello`, at a plain `buddy sweep`, and
-first inside every `buddy claim` — or, for a holder that went silent without
+`bye`** — which runs in the `bye` itself when that confirms the exit (D-301),
+and otherwise at any session's `hello`, at a plain `buddy sweep`, and first
+inside every `buddy claim` — or, for a holder that went silent without
 saying so, by the operator: a holder whose every registered process is `GONE`
 (a crashed pane) with a plain `buddy bye <id>`, which refuses while any of them
 runs, and then `buddy sweep`; any other with `buddy release <slug> --session
@@ -904,11 +912,13 @@ ledger gets there) still refuses at every door, is shown as MISSING, and is
 freed only by `buddy hello --session <id> </dev/null`, then `buddy bye <id>`,
 then a plain `buddy sweep`, the recipe each of them prints (D-211); a `bye`
 refused because a registered process still runs means the holder is alive: ask
-it to release, or end it with `buddy bye <id> --force`. `bye` itself records the
-ending and deliberately touches no claim row, so `buddy ls` still shows an
-exited session's claims as `open` until something orphans them, and the
-PreToolUse gate still denies an unclaimed edit under them until then (the deny
-says which command frees them). A `claim --dry-run` says what it would
+it to release, or end it with `buddy bye <id> --force`. After a `bye` that did
+not confirm an exit (`/clear`, a typed one), `buddy ls` shows the claims `open
+ENDED` until something orphans them, and the PreToolUse gate still denies an
+unclaimed edit under them until then (the deny says which command frees them).
+After a confirmed one peers may edit those files at once, uncommitted changes
+and all. `release --session <ended id>` releases nothing and says, for each claim
+it named, whether it is still open and what frees it. A `claim --dry-run` says what it would
 displace:
 
 ```
@@ -1433,7 +1443,7 @@ buddy who <target> --exit         # its EXIT line alone: a pipe (`| grep EXIT`) 
 # INBOX        1 undelivered
 # NONE         adapter, wait, waiters, authority
 # JOBS         1 shell(s) running directly under its harness process (pid 30479) when sampled: pid 81311 12m — untracked by the ledger; closing its pane may end them
-# EXIT         2 claim(s) held; no wait declared; 1 shell(s) running under it (JOBS above) — ending now would leave the claim(s) held; `buddy release <slug>` first: api-work, docs-pass
+# EXIT         2 claim(s) held; no wait declared; 1 shell(s) running under it (JOBS above) — ending now would free the claim(s) with no outcome, or leave them held; `buddy release <slug>` first: api-work, docs-pass
 ```
 
 An unrenewed claim's note is written to its reader: "yours" when the session

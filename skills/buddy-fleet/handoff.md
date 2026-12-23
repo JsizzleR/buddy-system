@@ -103,11 +103,22 @@ this file says `orc-<project>` (D-294).
      operator you are done, naming any job still running and any browser slot you keep; they end your
      session, or your successor does once it holds your claims (Ending a lane).
 
-  Closing down with no successor: point the coordination claim at your
-  handoff file and leave it open for the operator to release, by re-claiming
-  it with the same scopes:
-  `buddy claim orc-<project> --desc "CLOSED: read <file>" --scope <each path you hold>`.
-  A released claim is shown to nobody's `hello`.
+  Closing down with no successor: leave no claim behind. Your exit may free
+  what you still hold, with no outcome, or may not (a closed pane often runs
+  no exit hook), and then it refuses everyone until the operator acts. In order:
+  1. Write the handoff file (step 2) and account for every job (step 5).
+  2. Release each claim but the coordination one. First every rider still parked
+     with you (its branch, commit and READY message are in the file),
+     `buddy release <item> --outcome <pass|fail|aborted> --note "<where it is>"`;
+     then the run, the same way; then `buddy release <the other slugs>`.
+     `.buddy/slot/browser` only once its work is over: until then stay open.
+  3. Point the coordination claim at the file, then release it, last:
+     `buddy claim orc-<project> --desc "CLOSED: read <file>" --scope .buddy/slot/orc-<project> && buddy release orc-<project>`.
+     `buddy who <your id> --exit` then says no claims held.
+  4. Give the operator the file's path in your closing words. The next
+     coordinator finds it with `buddy ls --all orc-<project>` (the newest
+     row; a `sweep` drops it a day after the release), else from the operator
+     or where your repo keeps such files.
 
   Compaction (`/compact`, `claude --autocompact <size>`) is the other road; hand
   off when it would lose what the next coordinator must know.

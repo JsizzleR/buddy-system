@@ -515,6 +515,12 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 	// read ~33 times a day, for facts the skill and the ledger's own verbs
 	// already hold. The slugs to release stay, whole.
 	if !si.Live() {
+		// --exit prints no CLAIMS HELD, so an ended session's open claims are
+		// said here too (D-301).
+		if len(held) > 0 {
+			fmt.Fprintf(env.Stdout, "EXIT         already ended; %d claim(s) still open: %s\n", len(held), endedRemedy(buddyCmd(env)))
+			return nil
+		}
 		fmt.Fprintln(env.Stdout, "EXIT         already ended")
 		return nil
 	}
@@ -541,7 +547,10 @@ func sessionReport(env Env, st *store.Store, rc repoContext, si store.SessionInf
 		for _, c := range held {
 			slugs = append(slugs, c.Slug)
 		}
-		tail = fmt.Sprintf(" — ending now would leave the claim(s) held; `%s release <slug>` first: %s",
+		// Both, since who cannot tell which: a confirmed exit frees them
+		// (D-301), any other end leaves them. Neither reports an outcome, so
+		// the release comes first.
+		tail = fmt.Sprintf(" — ending now would free the claim(s) with no outcome, or leave them held; `%s release <slug>` first: %s",
 			buddyCmd(env), joinCapped(slugs, 512))
 	}
 	fmt.Fprintln(env.Stdout, "EXIT         "+strings.Join(clauses, "; ")+tail)

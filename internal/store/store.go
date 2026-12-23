@@ -1152,8 +1152,8 @@ func (s *Store) helloFrom(sessionID, label, worktree string, pid int, proc ProcR
 			return err
 		}
 		// Housekeeping every session start: claims of ended sessions become
-		// orphaned here (Bye no longer does it — see Bye), and their waits
-		// are closed as ended with them.
+		// orphaned here (a bye does it only for a confirmed exit, ExitFrom),
+		// and their waits are closed as ended with them.
 		if err := cleanupEnded(tx, now); err != nil {
 			return err
 		}
@@ -1222,12 +1222,15 @@ func ShortID(sessionID string) string {
 	return "s-" + string(b)
 }
 
-// Bye marks a session ended — and does NOTHING to claims. It deliberately
-// does not orphan them: orphaning happens in Hello/Sweep/Claim, where it is
-// idempotent and keyed to rows still ended when they run, so a bye that is
-// wrong about WHICH incarnation it ends is recoverable (the next hello
-// reopens) where an inline orphan would not be. A non-empty incarnation
-// fences the update; "" ends whichever incarnation is live.
+// Bye marks a session ended — and does NOTHING to claims: they stay open,
+// and refuse at the gate, until a hello, claim, wait check or sweep orphans
+// them. This comment used to say that made a wrong bye recoverable, because
+// the next hello reopens the session. It does not reopen the CLAIMS: helloFrom
+// orphans a revived session's own before it clears `ended`. What waiting buys
+// is only that peers stay refused until one of those runs, which is the right
+// side to be on when nothing proves the session is over, and this caller
+// proves nothing. The end that does is ExitFrom (D-301). A non-empty
+// incarnation fences the update; "" ends whichever incarnation is live.
 //
 // This is the incarnation-fenced end, for a caller that HAS an incarnation
 // (tests, and anything that resolved the session first). The SessionEnd hook
@@ -1257,6 +1260,10 @@ type ByeResult struct {
 	Ended    bool      // it was ended
 	Blocking []ProcRef // registered processes still alive that kept it open
 	Stranger bool      // from names a process the session never registered
+	// Confirmed: ExitFrom proved the exit, so the session's claims were
+	// orphaned and its waits closed in the same transaction. Never set by
+	// ByeFrom.
+	Confirmed bool
 }
 
 // ByeFrom ends a session ON BEHALF OF the process `from`, and refuses while
@@ -1293,6 +1300,41 @@ type ByeResult struct {
 // cost of a wrong "alive" is a session that stays live until the operator
 // looks, and the cost of a wrong "dead" is this defect.
 func (s *Store) ByeFrom(sessionID string, from ProcRef, alive func(ProcRef) bool, force bool) (ByeResult, error) {
+	return s.byeFrom(sessionID, from, alive, force, false)
+}
+
+// ExitFrom is ByeFrom for a caller that knows `from` is EXITING (the
+// SessionEnd hook, on a reason that says so: cli's exitReasons), and it frees
+// the session's claims with the end when the ledger can confirm it (D-301,
+// the operator, 2026-12-23; amends D-026). Before, a session that exited
+// cleanly went on refusing its peers at the gate until some other session's
+// hello, claim, wait check or sweep happened to run.
+//
+// CONFIRMED is stricter than ByeFrom's "mine", because an end can be taken
+// back by a hello and a freed scope cannot:
+//
+//   - a registered row matches `from` by pid AND birth time, both recorded.
+//     ByeFrom lets an unrecorded birth time match; here it proves nothing;
+//   - no other registered process is alive (Blocking is empty);
+//   - the pid is not some OTHER process by now. A beat of the dead process
+//     that commits late writes its old birth time over a replacement's row
+//     under the same recycled pid (registerProc), and the match above would
+//     then be with a row that no longer describes who is there (Codex design
+//     pass); nor may the pid of any OTHER registered process be (re-verify). A pid that names nobody is an exit that has finished;
+//     one the kernel will not describe reads as alive, so as itself.
+//
+// Anything else is exactly ByeFrom: an unbound session, a stranger, a second
+// live process. There is no force: a forced end proves nothing.
+//
+// ONE TRANSACTION with the end, and the statements hello runs, narrowed to
+// this session: a hook killed half way leaves both or neither, and another
+// ended session's claims keep waiting for the housekeeping that always freed
+// them.
+func (s *Store) ExitFrom(sessionID string, from ProcRef, alive func(ProcRef) bool) (ByeResult, error) {
+	return s.byeFrom(sessionID, from, alive, false, true)
+}
+
+func (s *Store) byeFrom(sessionID string, from ProcRef, alive func(ProcRef) bool, force, exiting bool) (ByeResult, error) {
 	var res ByeResult
 	err := s.tx(func(tx *sql.Tx) error {
 		var one int
@@ -1321,13 +1363,16 @@ func (s *Store) ByeFrom(sessionID string, from ProcRef, alive func(ProcRef) bool
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		mine := false
+		mine, exact, reused := false, false, false
 		for _, p := range regs {
 			if from.PID != 0 && p.PID == from.PID && (from.Born == 0 || p.Born == 0 || p.Born == from.Born) {
 				mine = true
+				exact = from.Born != 0 && p.Born == from.Born
 			} else if alive(p) {
 				res.Blocking = append(res.Blocking, p)
 				continue
+			} else if alive(ProcRef{PID: p.PID}) {
+				reused = true // dead by its birth time, and somebody has the pid
 			}
 			if _, err := tx.Exec(`DELETE FROM session_procs WHERE session_id=? AND pid=?`, sessionID, p.PID); err != nil {
 				return err
@@ -1337,14 +1382,22 @@ func (s *Store) ByeFrom(sessionID string, from ProcRef, alive func(ProcRef) bool
 		if len(res.Blocking) > 0 && !force {
 			return nil
 		}
-		if _, err := tx.Exec(`UPDATE sessions SET ended=? WHERE session_id=? AND ended IS NULL`, s.now().Unix(), sessionID); err != nil {
+		now := s.now().Unix()
+		if _, err := tx.Exec(`UPDATE sessions SET ended=? WHERE session_id=? AND ended IS NULL`, now, sessionID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM session_procs WHERE session_id=?`, sessionID); err != nil {
 			return err
 		}
 		res.Ended = true
-		return nil
+		if !exiting || !exact || reused || len(res.Blocking) > 0 {
+			return nil
+		}
+		if !alive(from) && alive(ProcRef{PID: from.PID}) {
+			return nil // the pid is somebody else's now
+		}
+		res.Confirmed = true
+		return cleanupEndedOf(tx, now, sessionID)
 	})
 	return res, err
 }
@@ -1368,11 +1421,16 @@ func (s *Store) SessionProcs() (map[string][]ProcRef, error) {
 	return out, rows.Err()
 }
 
+// anyEnded is the `only` of the two cleanup statements that means every ended
+// session. No row carries it: hello refuses an empty id (ValidSessionID).
+const anyEnded = ""
+
 // orphanEnded orphans open claims whose owner session is ended, stamping
-// renewed so a later TTL delete cannot fire in the same pass.
-func orphanEnded(tx *sql.Tx, now int64) (int, error) {
-	res, err := tx.Exec(`UPDATE claims SET state='orphaned', renewed=? WHERE state='open' AND session_id IN
-		(SELECT session_id FROM sessions WHERE ended IS NOT NULL)`, now)
+// renewed so a later TTL delete cannot fire in the same pass: every ended
+// session's, or only's alone (ExitFrom).
+func orphanEnded(tx *sql.Tx, now int64, only string) (int, error) {
+	res, err := tx.Exec(`UPDATE claims SET state='orphaned', renewed=? WHERE state='open' AND (?='' OR session_id=?) AND session_id IN
+		(SELECT session_id FROM sessions WHERE ended IS NOT NULL)`, now, only, only)
 	if err != nil {
 		return 0, err
 	}
@@ -1645,10 +1703,9 @@ func (s *Store) ClaimDeclared(sessionID, incarnation string, r ClaimRequest) (gr
 		// same idempotent orphaning hello and sweep run, here first, in this
 		// transaction: a session that finished, exited cleanly and still held
 		// two scopes blocked a peer with green work for hours, until some
-		// other session happened to start. This is invariant 12's "orphaning
-		// happens in hello/sweep, never inline in bye" with one more of the
-		// former; `ended` is positive evidence and bye still touches no claim
-		// row. The conflict scan below excludes ended owners for the dry
+		// other session happened to start. `ended` is positive evidence, and
+		// a bye frees the claims itself only for a confirmed exit (D-301), so
+		// this is still what frees every other ended holder's. The conflict scan below excludes ended owners for the dry
 		// run's sake, so this is what keeps an ended holder's row from being
 		// left OPEN beside the new claim — two open rows over one scope,
 		// which the gate would then adjudicate against the new holder.
@@ -1847,6 +1904,7 @@ type ErrNoRelease struct {
 	Claimant string        // owner label, when Exists
 	Yours    bool          // owned by the releasing session id
 	Since    time.Duration // since it was last touched
+	Ended    bool          // its owner has ended: nobody to ask, a plain sweep frees it
 }
 
 func (e ErrNoRelease) Error() string {
@@ -1860,6 +1918,10 @@ func (e ErrNoRelease) Error() string {
 		}
 		return fmt.Sprintf("claim %q is already %s (%s, %s ago) — nothing to release",
 			e.Slug, e.State, whose, humanAge(e.Since))
+	case !e.Yours && e.Ended:
+		// Not "ask them", and not --force, which is for the silent (D-301).
+		return fmt.Sprintf("claim %q is open and held by %s, which has ENDED, so it is not yours to release — a plain `sweep` of this ledger frees it",
+			e.Slug, e.Claimant)
 	case !e.Yours:
 		return fmt.Sprintf("claim %q is open and held by %s, not you — ask them to release it, or `buddy sweep --force` if they are gone",
 			e.Slug, e.Claimant)
@@ -1892,6 +1954,7 @@ func (s *Store) whyNotReleased(tx *sql.Tx, sessionID, slug string) error {
 	e.Exists = true
 	e.Yours = owner == sessionID
 	e.Claimant, _ = s.labelOf(tx, owner)
+	_ = tx.QueryRow(`SELECT ended IS NOT NULL FROM sessions WHERE session_id=?`, owner).Scan(&e.Ended)
 	e.Since = s.now().Sub(time.Unix(renewed, 0))
 	return e
 }
@@ -2306,7 +2369,7 @@ func (s *Store) Sweep(ttl, forceAfter time.Duration, opts SweepOpts) (SweepResul
 		if err != nil {
 			return err
 		}
-		n, err := orphanEnded(tx, now)
+		n, err := orphanEnded(tx, now, anyEnded)
 		if err != nil {
 			return err
 		}
@@ -2314,7 +2377,7 @@ func (s *Store) Sweep(ttl, forceAfter time.Duration, opts SweepOpts) (SweepResul
 		// Waits of ended sessions close with their claims (D-033). A LIVE
 		// session's wait is never closed here, --force or not: it is not a
 		// reservation, and it expires by its own deadline.
-		if err := clearEndedWaits(tx, now); err != nil {
+		if err := clearEndedWaits(tx, now, anyEnded); err != nil {
 			return err
 		}
 

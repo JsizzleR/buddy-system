@@ -132,8 +132,16 @@ func TestWhoExitPrintsTheExitLineAlone(t *testing.T) {
 	if _, errw, code := f.run(t, f.wtB, "", "bye", "sess-b"); code != 0 {
 		t.Fatal(errw)
 	}
-	if out, _, code := f.run(t, f.repo, "", "who", "bravo", "--exit"); code != 0 || out != "EXIT         already ended\n" {
-		t.Fatalf("who bravo --exit after bye: %d %q", code, out)
+	// Its claim is still open after a typed bye, and the line says so (D-301);
+	// once a sweep has freed it, only that it ended.
+	for _, want := range []string{
+		"EXIT         already ended; 1 claim(s) still open: a plain `buddy sweep` frees it, and so does any successful `buddy claim`\n",
+		"EXIT         already ended\n",
+	} {
+		if out, _, code := f.run(t, f.repo, "", "who", "bravo", "--exit"); code != 0 || out != want {
+			t.Fatalf("who bravo --exit after bye: %d %q, want %q", code, out, want)
+		}
+		f.run(t, f.repo, "", "sweep")
 	}
 
 	// Usage: --help names the flag, an unknown flag and a second target refuse.

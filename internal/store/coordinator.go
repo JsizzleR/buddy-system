@@ -51,8 +51,8 @@ func CoordRoleOf(slug, coordSlug string) CoordRole {
 
 // coordRole is the highest role one incarnation's OPEN claims give it; a
 // released, orphaned or handed-on one gives none. It does not ask whether the
-// session is still live: a claim stays open past its session's end until it is
-// swept, and the record's facts about a hand-on's recipient are about the role
+// session is still live: a claim can stay open past its session's end (any but
+// a confirmed exit, D-301), and the record's facts about a hand-on's recipient are about the role
 // it had. Whoever acts on the strength of it asks that too (liveCoordRole).
 func coordRole(q querier, sessionID, incarnation, coordSlug string) (CoordRole, error) {
 	rows, err := q.Query(`SELECT slug FROM claims WHERE state='open' AND session_id=? AND incarnation=?`,

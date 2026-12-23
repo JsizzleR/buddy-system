@@ -257,7 +257,7 @@ either. Sessions started after this pick it up:
 | `PreToolUse` | `buddy gate` | denies an edit inside another session's claim, or while paused; a Monitor's command is a shell's, judged as Bash's (D-245) | yes — this is the safety |
 | `PostToolUse` | `buddy beat` | heartbeat; delivers the inbox; on matcher `*`, it also sees the browser tool calls `who` reports | yes |
 | `PostToolUseFailure` | `buddy beat` | on matcher `Bash`: a failed shell call releases its memory-slot booking at once rather than in 90 s (D-238) | only with the memory slot on |
-| `SessionEnd` | `buddy bye` | ends the session once no registered harness process for it is alive, so its claims can be freed | yes |
+| `SessionEnd` | `buddy bye` | ends the session once no registered harness process for it is alive; on macOS an exit at the prompt that it can confirm frees its claims at once, and after any other end the next session's start, claim or `buddy sweep` does | yes |
 | `Stop` | `buddy idle` | marks the session idle at its prompt, for the roster | optional |
 | `UserPromptSubmit` | `buddy busy` | clears idle, and carries queued mail into the prompt | optional |
 | `PostToolUse` | `buddylist alert` | tells a session a chat message named it (counts only, no text) | chat only |

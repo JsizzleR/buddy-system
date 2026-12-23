@@ -339,7 +339,7 @@ From any terminal in the repository:
 
 ```sh
 buddy sessions                     # the roster (--all adds dead rows)
-buddy who <session|label|slug>     # one session in full; --exit says what ending it now would leave held
+buddy who <session|label|slug>     # one session in full; --exit says what to release before ending it
 buddy pause <session|all> --note "hold off: deciding the design first"
 buddy resume <session|all>
 buddy msg all "CI is red; check before pushing"

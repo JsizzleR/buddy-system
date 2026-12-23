@@ -224,7 +224,7 @@ func TestMailWaitLandedByIsTheWaitsOwnPredicate(t *testing.T) {
 	if _, errw, code := b.run(t, b.wtC, hookJSON("sess-c", b.wtC, "", ""), "bye"); code != 0 {
 		t.Fatalf("bye: %s", errw)
 	}
-	// bye touches no wait (invariant 12): the row stays open until a hello,
+	// a bye that confirms no exit touches no wait (D-301): the row stays open until a hello,
 	// check or sweep closes it, and an ended session's wait lands nothing.
 	if w := waitRow(t, b); !w.IsOpen() {
 		t.Fatal("control: the row is still open after bye")

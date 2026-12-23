@@ -27,7 +27,12 @@ on the machine is resuming too, so other repositories' lanes count.
    id> --session <dead id>` (its own claim's name: a second one's is
    `orc-<project>-<n>`). It is the same one-call hand-on as a handoff
    (`handoff.md` beside this file): each claim stays open with its scopes,
-   riders stay PARKED and READY, and every wait follows (D-063). Then
+   riders stay PARKED and READY, and every wait follows (D-063). Refused
+   because it has ENDED? Its claims are orphaned, or go at your next claim:
+   claim `orc-<project>`, the run and each rider's item afresh, park the items
+   (`buddy release <item> --in-run <run>`), and tell each waiter to declare
+   again. A lane whose `buddy claim --based-on` named the old run refuses such an item:
+   have it release that path first, and claim again on the new run. Then
    `buddy bye <dead id>`, which ends a row whose process is gone; one that
    says the session "stays live" is still running somewhere: stop and tell
    the operator, it is not dead. Then re-point its lanes: `buddy msg` each,

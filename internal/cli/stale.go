@@ -19,11 +19,14 @@ package cli
 //
 // THE RULE. Renewal still decides whether there is anything to say: a claim
 // renewed inside StaleAfter, or whose renewal was never recorded, says
-// nothing, exactly as before. Past it, the HOLDER decides the words:
+// nothing, unless its holder ENDED or is MISSING. Past it, the HOLDER decides the words:
 //
-//   - the holder has ended, every process it registered is GONE, or it has
-//     not been seen past StaleAfter: STALE, and "ask the operator" — the
-//     wording issue #18 introduced, for the case it was written about;
+//   - the holder has ENDED: said at any age, with the plain sweep or the
+//     successful claim that frees it. It said "ask the operator", who has
+//     nothing to decide there (D-301);
+//   - every process it registered is GONE, or it has not been seen past
+//     StaleAfter: STALE, and "ask the operator" — the wording issue #18
+//     introduced, for the case it was written about;
 //   - otherwise the holder is live and seen: "claim unrenewed 34m; holder
 //     seen 5s ago", and the move is to ask the HOLDER, `buddy msg <slug>`;
 //   - a claim whose every scope is a `.buddy/slot/` path, held by a live
@@ -69,7 +72,7 @@ type staleKind int
 const (
 	staleNone      staleKind = iota // nothing to say
 	staleUnrenewed                  // the claim is unrenewed, its holder is live: ask the holder
-	staleQuiet                      // the claim is unrenewed and its holder quiet: STALE, ask the operator
+	staleQuiet                      // the claim is unrenewed and its holder quiet: STALE, ask the operator; or its holder ended (endedRemedy) or missing
 )
 
 // staleness is one claim's judgement with the facts its words quote.
@@ -81,6 +84,7 @@ type staleness struct {
 	seen    time.Time // when the holder was last seen
 	ended   time.Time // when the holder ended, if it did
 	mine    bool      // the reader IS the holder, by session id (readBy)
+	cmd     string    // how buddy names itself in a remedy (buddyCmd)
 }
 
 // holders is what one view reads, once, to judge every claim it prints: the
@@ -164,11 +168,14 @@ func (h holders) allGone(sessionID string) bool {
 func (h holders) judge(now time.Time, c store.ClaimInfo) staleness {
 	s := staleness{session: c.Owner.SessionID, renewed: c.Renewed, seen: c.Owner.LastSeen,
 		ended: c.Owner.Ended, holder: h.state(now, c.Owner),
-		mine: h.reader != "" && h.reader == c.Owner.SessionID}
+		mine: h.reader != "" && h.reader == c.Owner.SessionID, cmd: buddyCmd(h.env)}
 	// A holder with no session row is said whatever the claim's age: a claim
 	// renewed a minute ago otherwise prints as a plain row, and nothing would
 	// say its holder does not exist (Codex design pass, #126).
-	if c.State == "open" && s.holder == holderMissing {
+	//
+	// So is an ENDED one's (D-301): its claim is over whatever its age, and
+	// for its first half hour the row read as a working session's.
+	if c.State == "open" && (s.holder == holderMissing || s.holder == holderEnded) {
 		s.kind = staleQuiet
 		return s
 	}
@@ -277,6 +284,13 @@ func attachCmd(session string) string {
 	return "claude attach <the first 8 hex of its id>"
 }
 
+// endedRemedy names what frees a claim whose holder has ENDED (D-301): both
+// run orphanEnded. A SUCCESSFUL claim, because a refused one rolls back and
+// frees nothing (Codex design pass). Any session may run either.
+func endedRemedy(cmd string) string {
+	return "a plain `" + cmd + " sweep` frees it, and so does any successful `" + cmd + " claim`"
+}
+
 // missingRemedy names what frees a claim whose holder has no session row
 // (issue #126): a hand-run hello writes the row back, a plain bye ends it (no
 // process is registered, so nothing refuses), and a plain sweep orphans an
@@ -323,6 +337,9 @@ func (s staleness) refusalNote(now time.Time, msgTarget string) string {
 			return fmt.Sprintf("  — STALE: claim unrenewed %s, %s; it still refuses, so ask the operator: %s",
 				age(now, s.renewed), s.holderPhrase(now), byeRemedy(s.session))
 		}
+		if s.holder == holderEnded {
+			return fmt.Sprintf("  — %s; it still refuses until freed: %s", s.holderPhrase(now), endedRemedy(s.cmd))
+		}
 		return fmt.Sprintf("  — STALE: claim unrenewed %s, %s; it still refuses, so ask the operator",
 			age(now, s.renewed), s.holderPhrase(now))
 	case staleUnrenewed:
@@ -353,6 +370,9 @@ func (s staleness) rowNote(now time.Time) string {
 		if s.holder == holderGone {
 			return fmt.Sprintf("  STALE (claim unrenewed %s, %s; still refuses — ask the operator: %s)", age(now, s.renewed), s.holderPhrase(now), byeRemedy(s.session))
 		}
+		if s.holder == holderEnded {
+			return fmt.Sprintf("  %s (still refuses until freed: %s)", s.holderPhrase(now), endedRemedy(s.cmd))
+		}
 		return fmt.Sprintf("  STALE (claim unrenewed %s, %s; still refuses — ask the operator)", age(now, s.renewed), s.holderPhrase(now))
 	case staleUnrenewed:
 		if s.mine {
@@ -369,6 +389,9 @@ func (s staleness) rowNote(now time.Time) string {
 func (s staleness) helloMark(now time.Time) string {
 	if s.kind != staleQuiet {
 		return ""
+	}
+	if s.holder == holderEnded {
+		return " [" + s.holderPhrase(now) + "]"
 	}
 	return " [STALE: " + s.holderPhrase(now) + "]"
 }
@@ -465,7 +488,7 @@ func (h holders) gateHolder(now time.Time, c store.ClaimInfo) string {
 	case holderMissing:
 		return "session row MISSING from the ledger — nobody will answer; ask the operator: " + missingRemedy(c.Owner.SessionID)
 	case holderEnded:
-		return "session ENDED — nobody will answer; a plain `buddy sweep` releases it"
+		return "session ENDED — nobody will answer; " + endedRemedy(buddyCmd(h.env))
 	case holderGone:
 		return "live but its harness process is GONE, last seen " + age(now, c.Owner.LastSeen) + " — ask the operator: " + byeRemedy(c.Owner.SessionID)
 	case holderSilent:

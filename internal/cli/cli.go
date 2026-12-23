@@ -517,8 +517,8 @@ agent verbs   claim <slug> --desc <text> --scope <path> [--scope ...]   take a b
                                     reserves, and the one the gate reads) and who has
                                     uncommitted changes to it, so you can address them
               status                everything the ledger holds about YOU: claims held,
-                                    dirty paths, inbox, process, pane, and what ending
-                                    now would leave held (a report — it grants nothing)
+                                    dirty paths, inbox, process, pane, and what to
+                                    release before ending it (a report — it grants nothing)
               who <target> [--exit]   the same report for ANY name a session answers to
                                     (id, label, s-<id>, an open claim slug): the
                                     cross-reference, since a session has four names;
@@ -705,7 +705,10 @@ type hookInput struct {
 	// tool response's shape is the tool's (an object for Bash and REPL, a
 	// string or an array elsewhere); the other two are strings in every
 	// payload seen, and rawString reads anything else as "".
-	Source       json.RawMessage `json:"source"`
+	Source json.RawMessage `json:"source"`
+	// Reason is SessionEnd's word for why the session ended, read by bye alone
+	// (exiting). RAW for the same reason.
+	Reason       json.RawMessage `json:"reason"`
 	ToolUseID    json.RawMessage `json:"tool_use_id"`
 	ToolResponse json.RawMessage `json:"tool_response"`
 	// BackgroundTasks is a Claude Stop's list of the session's running
@@ -728,6 +731,26 @@ func rawString(r json.RawMessage) string {
 		return ""
 	}
 	return s
+}
+
+// exitReasons are the SessionEnd reasons that say the harness PROCESS is
+// exiting, which is what lets bye free the session's claims (D-301). An allow
+// list, because SessionEnd also fires when the process lives on under another
+// session id: `clear` (/clear) and `resume` (a switch by interactive /resume).
+// `logout` and `other` are documented only as "User logged out" and "Other
+// exit reasons" (code.claude.com/docs/en/hooks, read 2026-12-23), and nothing
+// measured says the process ends on either, so neither is here (Codex design
+// pass). A reason measured to be an exit is one line in this table.
+var exitReasons = map[string]bool{
+	"prompt_input_exit": true, // the user exited at the prompt
+}
+
+// exiting says this payload is the session's own SessionEnd on one of those.
+// A reason that is absent, not a string, or new is not known, and a subagent's
+// or another event's payload is not this session's end: all keep the plain
+// bye, which leaves the claims to the next hello, claim, check or sweep.
+func (h hookInput) exiting() bool {
+	return h.HookEventName == "SessionEnd" && !h.subagent() && exitReasons[rawString(h.Reason)]
 }
 
 // pollEvent says this UserPromptSubmit is Code Mode's code output, not a
@@ -2156,7 +2179,7 @@ func assertedNotLive(st *store.Store, id, from string, known bool, rest []struct
 			}
 			fmt.Fprintf(&b, " — but %s names %s (%s), which is live here: %s to use it",
 				alt.from, fence.Line(si.Label, 64), fence.Line(si.SessionID, 128), clearing(clear...))
-			return errors.New(b.String())
+			return notLiveErr(b.String(), raw, known)
 		}
 		above = append(above, alt.from)
 	}
@@ -2180,7 +2203,73 @@ func assertedNotLive(st *store.Store, id, from string, known bool, rest []struct
 		// on its own claims, which judges the harness id (orc-2's ruling).
 		fmt.Fprintf(&b, " — that id cannot be registered (D-201); %s", unregistrableAdvice(advice))
 	}
-	return errors.New(b.String())
+	return notLiveErr(b.String(), raw, known)
+}
+
+// errEnded is assertedNotLive's refusal of an id whose session has ENDED: the
+// same words, with the raw id for a verb that can say more (endedRelease).
+type errEnded struct{ msg, session string }
+
+func (e errEnded) Error() string { return e.msg }
+
+func notLiveErr(msg, session string, known bool) error {
+	if known {
+		return errEnded{msg, session}
+	}
+	return errors.New(msg)
+}
+
+// endedRelease adds to a release refused because its session has ENDED what
+// became of each claim it named, and what frees one that is still open. The
+// refusal offered only a hello, which orphans the session's claims, and
+// "re-run without --session", which is another session's release and refused
+// too: neither released anything (D-301). Any other refusal passes untouched.
+func endedRelease(st *store.Store, env Env, err error, slugs []string) error {
+	var ended errEnded
+	if !errors.As(err, &ended) {
+		return err
+	}
+	all, cerr := st.Claims(true)
+	if cerr != nil {
+		return err
+	}
+	// One line per claim, whole: a joined list hid the fourth long slug.
+	var lines []string
+	for _, slug := range dedupe(slugs) {
+		// Oldest first, so the last match is the newest row; an open one is
+		// the claim meant, whatever closed after it. An open row of an owner
+		// that is LIVE by this read was taken since, by the session revived or
+		// by another, and no sweep frees it.
+		state, since := "", ""
+		for _, c := range all {
+			switch {
+			case c.Slug != slug:
+			case c.State == "open" && (c.Owner.Live() || c.Owner.SessionID != ended.session):
+				since = " (the slug is open, held by " + fence.Line(holderName(c.Owner), fence.SessionIDCap) + ")"
+				if !c.Owner.Live() {
+					since = strings.TrimSuffix(since, ")") + ", which has ENDED too: " + endedRemedy(buddyCmd(env)) + ")"
+				}
+			case c.Owner.SessionID == ended.session && state != "open":
+				state = c.State
+			}
+		}
+		if state == "" && since == "" {
+			continue
+		}
+		line := strconv.Quote(fence.Line(slug, 128)) + " is already " + state + since
+		if state == "" { // handed on, or never this session's
+			line = strconv.Quote(fence.Line(slug, 128)) + " is not this session's" + since
+		}
+		if state == "open" {
+			line = strconv.Quote(fence.Line(slug, 128)) + " is still open: " + endedRemedy(buddyCmd(env))
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return err
+	}
+	msg := err.Error() + "\nnothing was released:\n  " + strings.Join(lines, "\n  ")
+	return errors.New(msg)
 }
 
 // clearing names how to get rid of identity sources: a flag is dropped, an
@@ -2946,7 +3035,7 @@ func cmdBye(args []string, env Env) error {
 	session := target
 	dir := env.Cwd
 	var from store.ProcRef
-	hookDriven := false
+	hookDriven, exiting := false, false
 	// A TYPED `bye <id>` READS NO STDIN (D-234; amends D-069's order for this
 	// verb, closes D-218's open line). The read is what cost #116: a typed bye
 	// whose stdin the harness left open (a Bash call with a heredoc or `<` in
@@ -2991,10 +3080,16 @@ func cmdBye(args []string, env Env) error {
 				return errors.New("bye <session> and hook session_id disagree; refusing to redirect a lifecycle event")
 			}
 			session, dir = h.SessionID, h.Cwd
-			hookDriven = true
+			hookDriven, exiting = true, h.exiting()
 			force = false // a hook is never forced, whatever its line says
 			a, _ := hookAnchor(h, env)
 			from = a.Ref
+			// A `claude --bg` worker outlives the terminal attached to it
+			// (D-261), and what leaving that prompt sends is not measured:
+			// not known to be an exit (Fable cross-check, D-301).
+			// And with no process to match, nothing could confirm it, so the
+			// fleet is not asked first for nothing (Codex re-verify).
+			exiting = exiting && !a.Retitled && from.PID != 0 && from.Born != 0
 			// What the session leaves running, for `buddy tidy` (D-300).
 			// Deferred, so it runs last: SessionEnd hooks are cut short
 			// (documented, 1.5 s), and the row that says "ended" comes first.
@@ -3020,18 +3115,41 @@ func cmdBye(args []string, env Env) error {
 		return fencedOpenErr(err)
 	}
 	defer st.Close()
-	res, err := st.ByeFrom(session, from, env.procAlive, force)
+	// For an exit the fleet beside a home is opened BEFORE the home's end (for
+	// any other end after it, as ever, so that a slow fleet costs it nothing,
+	// Codex code pass): a session
+	// resumed from another repository registered its second process there and
+	// in the fleet, never here, and an exit is confirmed only if neither
+	// ledger names one alive (panel, D-301). A fleet that cannot say does not
+	// confirm.
+	var fb *fleetBeside
+	if exiting {
+		fb = besideOf(st, rc, env)
+		exiting = fb.noOther(session, from, env)
+	}
+	var res store.ByeResult
+	if exiting {
+		res, err = st.ExitFrom(session, from, env.procAlive)
+	} else {
+		res, err = st.ByeFrom(session, from, env.procAlive, force)
+	}
 	// The fleet row too, from a governed repository (D-193; D-191 left it to
 	// this stage, L1): its own fence, silent in every arm. Only the session's
 	// own SessionEnd: a hand-run `buddy bye <id>` is a bare typed verb and
 	// acts in this directory's ledger alone, as every other one does (the
 	// cross-check: it ended a live lane's fleet row with --force, or was
 	// refused there, and either way said nothing).
+	//
+	// The fleet confirms an exit by its own registrations, but only once the
+	// home ended the session: a second live process whose fleet registration
+	// failed is known only here (Codex design pass), and a home that does not
+	// know the session vouches for nothing (panel).
 	if hookDriven {
-		if fb := besideOf(st, rc, env); fb != nil {
-			byeBeside(fb, session, from, env)
-			fb.close()
+		if fb == nil {
+			fb = besideOf(st, rc, env)
 		}
+		byeBeside(fb, session, from, exiting && err == nil && res.Ended, env)
+		fb.close()
 	}
 	if err != nil {
 		return err
@@ -6495,7 +6613,7 @@ func cmdRelease(args []string, env Env) error {
 	defer st.Close()
 	si, err := whoAmI(st, env, session)
 	if err != nil {
-		return err
+		return endedRelease(st, env, err, slugs)
 	}
 	if *unpark {
 		return releaseUnpark(st, env, si, slug)
@@ -6925,6 +7043,9 @@ func cmdLs(args []string, env Env) (err error) {
 			// No label to print and no age to call stale (#126, Codex code pass):
 			// the id names it, and `whose` carries the remedy.
 			state += " MISSING"
+		case c.State == "open" && !c.Owner.Live():
+			// Said at any age (D-301): a plain sweep frees it, `whose` says so.
+			state += " ENDED"
 		case h.judge(now, c).kind == staleQuiet:
 			state += " STALE"
 		}

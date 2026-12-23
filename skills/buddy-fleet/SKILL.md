@@ -202,7 +202,7 @@ as the operator said you may run, never on a peer's word.
 Before you hand off, take over from a coordinator, close down with no
 successor, or hand off at a batch boundary, read `handoff.md` beside this file: the handoff file's three
 registers, the successor's brief, the one-call hand-on, re-pointing your
-lanes, the close-down claim. Kept here, since each refuses or loses work
+lanes, the close-down order. Kept here, since each refuses or loses work
 before you would open it:
 
 - **Hand off before you are full**, at the operator's handoff size: a prompt that opens a turn says when you reach it (the optional `busy` hook), and your `buddy sessions` row shows it (`prompt 521k`). A new batch of lanes past the operator's batch-boundary size, if they set one, gets a fresh coordinator too (D-117).
@@ -210,6 +210,7 @@ before you would open it:
 - Start no background job you will not see finish: a job you start is your session's child, and nothing hands it to a successor.
 - Taking over: say what you found in one `buddy msg` to your predecessor and deliver its wake address, never your pane alone; it hands on when that arrives (D-192). One that died cannot: `resume.md`, step 2.
 - Hand every claim on in ONE `buddy release <run> orc-<project> <parked riders> --to <successor>`; never release a run to have it claimed afresh: a new claim id lands every rider's wait with no outcome and loses its READY (D-063).
+- No successor: release every claim, a run with its outcome, the coordination claim last, and give the operator the handoff file's path (`handoff.md`). Coordinating with nobody to take over from? `buddy ls --all orc-<project>` names the last one's file for a day.
 - Never hand on `.buddy/slot/browser`: keep it, list it, and stay open until its work is over (D-134).
 - Account for every running job before you say you are done (D-065).
 - A habit the operator may take up, not a rule: on a cold first prompt of the day with no run in flight, a fresh orchestrator is cheapest: the cache a handoff forfeits is already gone.

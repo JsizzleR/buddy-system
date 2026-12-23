@@ -618,15 +618,14 @@ func (s *Store) MarkWaitTold(sessionID, decl string) error {
 // `ended` before its housekeeping runs, so the first arm cannot see that row,
 // and an explicit clear in the revival branch was the same rule written
 // twice (removing it was a mutation that survived — D-033).
-// It runs wherever orphanEnded runs (hello, claim, sweep): cleanup of a
-// positively-ended session happens there and nowhere else (invariant 12's
-// placement), and a wait of a live session that merely went quiet is never
+// It runs wherever orphanEnded runs, narrowed to one session as it is
+// (invariant 12's placement), and a wait of a live session that merely went quiet is never
 // closed early — it expires by its own deadline, computed at read time
 // (invariant 11: staleness marks, it never reaps).
-func clearEndedWaits(tx *sql.Tx, now int64) error {
-	_, err := tx.Exec(`UPDATE session_waits SET cleared=?, reason='ended' WHERE cleared IS NULL AND session_id IN
+func clearEndedWaits(tx *sql.Tx, now int64, only string) error {
+	_, err := tx.Exec(`UPDATE session_waits SET cleared=?, reason='ended' WHERE cleared IS NULL AND (?='' OR session_id=?) AND session_id IN
 		(SELECT s.session_id FROM sessions s WHERE s.session_id=session_waits.session_id
-			AND (s.ended IS NOT NULL OR s.incarnation<>session_waits.incarnation))`, now)
+			AND (s.ended IS NOT NULL OR s.incarnation<>session_waits.incarnation))`, now, only, only)
 	return err
 }
 
@@ -643,13 +642,17 @@ func clearEndedWaits(tx *sql.Tx, now int64) error {
 // pass). A check is already an immediate write transaction; the statement is
 // the same idempotent one hello, claim and sweep run, keyed to rows still
 // ended when it runs, so it adds no new way for a scope to be freed —
-// only one more of the places D-026 already frees it from. `bye` itself
-// still touches nothing (invariant 12).
+// only one more of the places D-026 already frees it from. A bye runs
+// it for its own session alone, on a confirmed exit (ExitFrom, D-301).
 func cleanupEnded(tx *sql.Tx, now int64) error {
-	if _, err := orphanEnded(tx, now); err != nil {
+	return cleanupEndedOf(tx, now, anyEnded)
+}
+
+func cleanupEndedOf(tx *sql.Tx, now int64, only string) error {
+	if _, err := orphanEnded(tx, now, only); err != nil {
 		return err
 	}
-	return clearEndedWaits(tx, now)
+	return clearEndedWaits(tx, now, only)
 }
 
 // waitsWhere reads waits and their targets in ONE statement, so a reader

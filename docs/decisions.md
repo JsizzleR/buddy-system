@@ -20373,3 +20373,42 @@ Codex@xhigh code, one pass on the finished diff: 10 raised, 10 fixed, 8 reproduc
 - docs: USAGE "What finished sessions leave behind"; README "Everyday use" and the hook table
 - index: CLAUDE.md "Launching" and "Views" lines and the `transcript.go` map line; charter GIVENs 58 and 67
 - amends: D-027 and D-065, as far as said above; the rest of both stands
+
+## D-301 — A session whose exit buddy can confirm frees its claims in that same `bye`; a claim whose holder ENDED says so at any age and names what frees it; a coordinator closing with no successor leaves no claim (amends D-026, D-025, D-090 and invariant 12)
+
+2026-12-23. THE OPERATOR, in the coordinator's pane, about 22:28Z. Asked "Should I change that rule so a confirmed exit frees the session's claims immediately, and build all three?", having been told that after an exit with uncommitted edits other sessions could edit those files at once: "yes". The terms agreed to: "only when buddy can confirm that the session's own process is the one exiting and no other is still running under it. Anything less certain keeps today's behaviour."
+
+**What was wrong.** Measured in a throwaway repository on 53b1174: after a `bye` the claims stayed open, and a running peer with no claim of its own was DENIED at the gate until some session's `hello`, `claim`, `sweep` or `wait check` ran. `who` told the peer to "ask the operator", `ls` printed plain `open`, and `release <slug> --session <ended id>` offered a `hello` or "re-run without --session", and neither releases anything.
+
+**The reasoning it overturns.** `Bye`'s comment (and invariant 12, DESIGN.md) kept orphaning out of `bye` because a wrong `bye` is recoverable by the next `hello` and an inline orphan is not. That is true of the session and false of its claims: `hello` orphans a revived session's own claims before it clears `ended`. So waiting never gave a wrongly ended session its claims back; it only kept peers refused until the next event. That is still right where nothing proves the exit.
+
+**What shipped.**
+- `store.ExitFrom`, which is `ByeFrom` plus: the end is CONFIRMED when a registered row matches the exiting process by pid AND start time, both recorded; no other registered process is alive; and neither its pid nor a dead registration's is another process by now. Then `orphanEnded` and `clearEndedWaits`, the statements `hello` runs, run for this one session in the same transaction. Another ended session's claims are not touched.
+- `cmdBye` calls it only for a `SessionEnd` payload of the session itself whose `reason` is in the table `exitReasons`: today `prompt_input_exit` alone. The documented reasons (code.claude.com/docs/en/hooks, read 2026-12-23) are `clear`, `resume`, `logout`, `prompt_input_exit` and `other`. The first two leave the process running under another id. `logout` ("User logged out") and `other` ("Other exit reasons") do not say the process ends, no payload of either is recorded here, and the 2.1.357 program is compiled and shows no exit path. One that is measured to be an exit is one line in that table.
+- A `claude --bg` worker is left out: it outlives the terminal attached to it (D-261), and what leaving its prompt sends is not measured.
+- `reason` is raw JSON in the hook's struct, because the gate decodes the same struct and a typed field could turn an allow into a deny.
+- Both ledgers (D-193): each confirms by its own registrations, and neither against the other's. The home frees nothing while the fleet names another live process (a session resumed from another repository) or cannot be read; the fleet frees nothing unless the home ended the session.
+- Words. A claim whose holder ENDED is said to be so at any age (it took 30 minutes): `ls` prints `open ENDED`; `who`, `whose`, the refusal and the commit gate name a plain `buddy sweep` or any successful `buddy claim`. A refused `release` says of each claim it named whether it is still open and what frees it, or that it is already closed. `who`'s EXIT line says ending frees the claims with no outcome, or leaves them held.
+- The fleet skill's close with no successor: release every claim, a run with its outcome, the coordination claim last, pointed at the handoff file first; `buddy ls --all orc-<project>` shows it for a day, and the operator is given the path. It used to leave that claim open on purpose, for the operator to release.
+- The calls register no longer records a run as `closed` by a narrowing `release --scope` when its holder's exit orphaned it a moment later.
+
+**What keeps today's behaviour,** each with a test beside the confirmed exit: every other reason, none, or one that is no string; another event or a subagent's; a `--bg` worker; a second live process; an unbound session; a stranger; a pid with another start time, or none recorded; a typed `bye`, `--force`; the incarnation-fenced `Bye`; a logical session (D-069).
+
+**What a waiter or peer sees.** Nothing new, only sooner. A coordinator that exits holding a run takes the run, its slots and its parked riders with it, all being its claims: a waiter reads ORPHANED and no outcome, as it did after the next event. The gate's verdict code is unchanged, and so is the schema.
+
+**Rejected.** Freeing on every `bye` (a `/clear` keeps the process, a late one races a resume). Counting `other` because it is probably what a closed pane sends: probably is not confirmed; and a pane close ran no SessionEnd at all for 68 of 119 lanes (D-091), so it would reach only part of them. A sweep of one session, and anything for a session that dies without SessionEnd: not asked for.
+
+**Open.**
+- Which reason a closed pane, a signal and `claude stop` send, and whether the process then ends. Until measured, those exits keep today's behaviour.
+- A second process on the id that registered nothing (off macOS, an npm-installed harness) cannot be seen; its claims go at the first one's confirmed exit. Off macOS neither registers, so nothing is ever confirmed there.
+- `prompt_input_exit` itself is taken from the documented words ("User exited while prompt input was visible"), not measured here.
+- A ledger neither the hook's directory nor `BUDDY_FLEET` leads to is not asked: a session resumed from a second repository with no fleet, or an exit from a directory with no ledger of its own.
+- The home and the fleet are two databases: a second process that registers in the fleet alone in the milliseconds between the fleet's answer and the home's end is missed.
+- For a confirmable exit the fleet's ledger is opened before the home's end. One that first has to be migrated, under another writer's lock, could outlast the 1.5 s the hook has, and leave the session live. A session's own hello has migrated it before.
+- A `--bg` worker is told by its `argv[0]`. Where macOS would not give that for a process of the same user (never seen here), it reads as an interactive session.
+- P and Q share one session id. P's `/clear` hook stalls, P resumes the id in the same process, and the stalled hook then removes P's fresh registration; if Q exits before P's next tool call, the claims go under P. It needs three events inside a hook the harness gives 1.5 s; not closed, because the removal is `ByeFrom`'s own bookkeeping (D-025).
+- `buddy tidy` keeps a folder that an open claim names. That protection now ends at the exit and not at the next session's start; the handoff file and the last day's mail still name it.
+
+**Tests.** `internal/store/exit_test.go`, `internal/cli/exitclaims_test.go`; `TestRecordEachGuardAlone` (a run orphaned after a narrowing), `TestStaleJudgementKeysOnTheHolder`, `TestWhoExitPrintsTheExitLineAlone`, `TestCommitGateNamesAnEndedOwnerAsEnded`. Mutation in private copies over `ExitFrom`, the two statements, the reason table, both ledgers' vetoes and every changed word: each mutant killed at its last run, two respelled first because they did not compile or apply.
+
+**Review (full).** Codex@xhigh design: 10 raised, 8 fixed, 2 answered (the stalled `/clear` hook and tidy's earlier end, both Open). Panel@opus, three lenses: 16 raised, 15 fixed, 1 answered (the gate's deny keeps its generic words: they name the plain sweep and are not untrue). Fable: 6 raised, 6 fixed (the `--bg` worker was its find). Codex@xhigh code: 7 raised, 5 fixed, 2 answered (both Open). Re-verify one: 3 raised, 3 fixed. Re-verify two, the last: 2 raised, 2 fixed, each toward keeping the claims or saying more; no pass read that last fold.

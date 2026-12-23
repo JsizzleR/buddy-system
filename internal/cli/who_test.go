@@ -54,7 +54,7 @@ func TestStatusReportsEveryRegisterAndWhatExitWouldLeave(t *testing.T) {
 		"DIRTY PATHS  1 recorded to this session (observations, not locks): internal/api/x.go",
 		"INBOX        1 undelivered",
 		// One line answers the close test (D-092): claims, wait, jobs.
-		"EXIT         2 claim(s) held; no wait declared; its shells: cannot say (JOBS above) — ending now would leave the claim(s) held; `buddy release <slug>` first: ",
+		"EXIT         2 claim(s) held; no wait declared; its shells: cannot say (JOBS above) — ending now would free the claim(s) with no outcome, or leave them held; `buddy release <slug>` first: ",
 		"`buddy release <slug>` first: api-work, docs-pass",
 	} {
 		if !strings.Contains(out, want) {

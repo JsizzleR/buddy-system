@@ -46,7 +46,9 @@ func TestStaleJudgementKeysOnTheHolder(t *testing.T) {
 		{"unrenewed, one of two processes gone is still there", old, live("half"), files, "open", staleUnrenewed},
 		{"unrenewed, holder not seen: STALE", old, silent, files, "open", staleQuiet},
 		{"unrenewed, every process GONE though seen: STALE", old, live("gone"), files, "open", staleQuiet},
-		{"unrenewed, holder ended: STALE", old, ended, files, "open", staleQuiet},
+		{"unrenewed, holder ended: said, not STALE", old, ended, files, "open", staleQuiet},
+		{"renewed a minute ago, holder ended: said too", now.Add(-time.Minute), ended, files, "open", staleQuiet},
+		{"a released claim of an ended holder says nothing", old, ended, files, "released", staleNone},
 		{"a slot of a live holder says nothing", now.Add(-6 * time.Hour), live("up"), slot, "open", staleNone},
 		{"a slot of a quiet holder is STALE", old, silent, slot, "open", staleQuiet},
 		{"a slot beside a file is a file claim", old, live("up"), append([]string{"internal/api"}, slot...), "open", staleUnrenewed},
@@ -72,6 +74,13 @@ func TestStaleJudgementKeysOnTheHolder(t *testing.T) {
 					t.Fatalf("the hello digest marks only a quiet holder: %q", s.helloMark(now))
 				}
 			case staleQuiet:
+				if !tc.owner.Live() {
+					// Nobody to ask and nothing for the operator to decide (D-301).
+					if !strings.Contains(note, "a plain `buddy sweep` frees it") || strings.Contains(note+s.rowNote(now)+s.helloMark(now), "STALE") || strings.Contains(note, "operator") {
+						t.Fatalf("an ended holder's claim names what frees it: %q", note)
+					}
+					break
+				}
 				if !strings.Contains(note, "STALE") || !strings.Contains(note, "ask the operator") {
 					t.Fatalf("a quiet holder is the operator's: %q", note)
 				}

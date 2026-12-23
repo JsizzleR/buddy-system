@@ -605,6 +605,10 @@ func TestRecordEachGuardAlone(t *testing.T) {
 			[]string{"herm", "--outcome", "pass"},
 			[]act{{"sess-a", []string{"release", "herm", "--to", "bravo"}}, {"sess-b", []string{"release", "herm", "--outcome", "fail", "--note", "reds=1 abc"}}},
 			"run-state:fail"},
+		{"a run orphaned by A's exit after A narrowed it (close needs released, D-301)", run,
+			[]string{"herm", "--scope", ".buddy/slot/main"},
+			[]act{{"sess-a", []string{"release", "herm", "--scope", ".buddy/slot/main"}}, {"", []string{"bye", "sess-a", "--force"}}, {"", []string{"sweep"}}},
+			""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := callsFixture(t)
@@ -618,6 +622,12 @@ func TestRecordEachGuardAlone(t *testing.T) {
 			}
 			base := kinds(f.callRows(t))
 			for _, a := range tc.between {
+				if a.session == "" { // the operator's: no --session
+					if _, errw, code := f.run(t, f.repo, "", a.args...); code != 0 {
+						t.Fatalf("%v: %s", a.args, errw)
+					}
+					continue
+				}
 				f.must(t, a.session, a.args...)
 			}
 			n := len(f.callRows(t))

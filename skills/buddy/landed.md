@@ -56,7 +56,7 @@ without asking.
 - ABORTED: that run landed nothing; its note says what happened and who
   reruns, so declare again on the run it names, or ask.
 - A release that came with NO outcome, or a claim ORPHANED (its
-  integrator ended), says nothing about your work going in: ask.
+  integrator ended, at its exit if that was confirmed), says nothing about your work going in: ask.
 
 Parked until LANDED, then told no restack needs you: `buddy wait clear`, then
 step 3's READY+DONE call (clearing takes your READY row out of `buddy who <run>`;

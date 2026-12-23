@@ -44,11 +44,14 @@ a checkout without ever appearing in `git status`.
 Identity is `(session_id, incarnation)` — a random token minted at session
 hello — because a session id alone can't distinguish "this session" from "a
 dead earlier run of the same session," and process ids are recycled lies. The
-end-of-session hook deliberately only *marks* a session ended and never
-orphans its claims inline: a delayed `bye` racing a re-hello of the same
-session id would otherwise orphan a live session's work. Orphaning happens in
-`hello`, `sweep`, `claim` and `wait check`, where it's idempotent and keyed to rows still ended when
-they run.
+end-of-session hook frees the session's claims only when it can confirm the
+exit: the harness says its process is exiting, that process is the one
+registered, by pid and start time, and no other registered one is alive
+(D-301). While another registered one is alive the session stays live.
+Otherwise it is only *marked* ended, and its claims refuse peers until the next
+event: the safe side when nothing proves the exit.
+Every other orphaning happens in `hello`, `sweep`, `claim` and `wait check`,
+where it's idempotent and keyed to rows still ended when they run.
 
 Sweeps are conservative on principle: staleness *marks*, it never reaps. A
 session that thinks for an hour without touching a file looks identical to a

@@ -272,7 +272,7 @@ func TestCommitGateNamesAnEndedOwnerAsEnded(t *testing.T) {
 
 	var errw string
 	f.asSession("sess-b", func() { _, errw, _ = f.run(t, f.wtB, "", "commit-gate") })
-	if !strings.Contains(errw, "ENDED") || !strings.Contains(errw, "a plain `buddy sweep` releases it") || strings.Contains(errw, "sweep --force") {
+	if !strings.Contains(errw, "ENDED") || !strings.Contains(errw, "a plain `buddy sweep` frees it") || strings.Contains(errw, "sweep --force") {
 		t.Fatalf("an ended owner must be named as ended and point at sweep, got:\n%s", errw)
 	}
 }

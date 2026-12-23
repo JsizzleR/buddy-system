@@ -117,7 +117,7 @@ hooks around the one that decides:
 | `PostToolUse` | `buddy beat` | Heartbeat; delivers the inbox; records the path the call named as a dirty-path observation |
 | `UserPromptSubmit` | `buddy busy` | Clears idle; carries queued mail into the prompt |
 | `Stop` | `buddy idle` | Marks the session idle at its prompt; hands over mail that arrived as the turn ended |
-| `SessionEnd` | `buddy bye` | Ends the session once no registered harness process for it is alive |
+| `SessionEnd` | `buddy bye` | Ends the session once no registered harness process for it is alive; a confirmed exit frees its claims at once |
 
 A Codex session takes part through the gate and its native identity, without
 these lifecycle hooks ([USAGE.md](USAGE.md#codex-participation)).

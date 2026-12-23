@@ -236,8 +236,11 @@ func releaseCallRows(st *store.Store, pre *callsPre) ([]store.CallRow, error) {
 				rows = append(rows, r)
 			}
 		case before.Run:
-			if after.State == "open" || !mine {
-				continue // handed on, or a partial --scope release: the run goes on
+			if after.State != "released" || !mine {
+				// Handed on, or a partial --scope release: the run goes on. Or
+				// ORPHANED since by its holder's exit, which this release did
+				// not do (D-301; Codex design pass).
+				continue
 			}
 			r := callRow(store.CallRunState, pre, before)
 			r.State = "closed"
